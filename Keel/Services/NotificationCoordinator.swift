@@ -30,10 +30,15 @@ final class NotificationCoordinator: NSObject, UNUserNotificationCenterDelegate 
         let slotRaw = info["slot"] as? String
         let day = response.notification.date
         let action = response.actionIdentifier
+        let requestID = response.notification.request.identifier
 
         // Do the work AND finish on the main thread (see the type note above).
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
+                // A tap on the daily check-in reminder opens a new check-in.
+                if requestID == NotificationService.dailyCheckInID, action == UNNotificationDefaultActionIdentifier {
+                    self?.env?.checkInRequestedFromReminder = true
+                }
                 if let idString, let id = UUID(uuidString: idString) {
                     let slot = slotRaw.flatMap { $0.isEmpty ? nil : $0 }
                     switch action {

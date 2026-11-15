@@ -53,7 +53,24 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** A backup file she chose, before she confirms replacing her data with it. */
-data class BackupPreview(val checkIns: Int, val symptoms: Int, val medications: Int, val exportedAt: Instant)
+data class BackupPreview(val checkIns: Int, val medications: Int, val cycleEntries: Int, val exportedAt: Instant)
+
+/**
+ * The restore card's sentences, counting what she would recognise as hers (check-ins,
+ * medicines, period days) with singular and plural forms. iOS counts the symptom list here
+ * and always uses the plural ("1 check-ins"); this wording is an Android addition.
+ */
+internal object RestoreWording {
+    private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
+    private fun checkIns(n: Int) = count(n, "check-in", "check-ins")
+    private fun cycleEntries(n: Int) = count(n, "cycle entry", "cycle entries")
+
+    fun confirm(preview: BackupPreview, made: String): String =
+        "This restores ${checkIns(preview.checkIns)}, ${count(preview.medications, "medication", "medications")} and ${cycleEntries(preview.cycleEntries)} from a backup made $made. Your current data will be overwritten."
+
+    fun done(summary: RestoreSummary): String =
+        "${checkIns(summary.checkIns)} · ${count(summary.medications, "med", "meds")} · ${cycleEntries(summary.cycleEntries)}"
+}
 
 /** What a restore brought back (iOS `BackupService.Summary`, the parts shown). */
 data class RestoreSummary(val checkIns: Int, val medications: Int, val cycleEntries: Int)
@@ -124,7 +141,7 @@ fun BackupRestoreScreen(actions: BackupActions, onBack: () -> Unit) {
                 RestoreStage.IDLE -> RestoreRow { choose.launch(arrayOf("*/*")) } // not-copy: MIME filter (.keelbackup has no registered type)
                 RestoreStage.CONFIRM -> ConfirmCard(
                     detail = pending?.let {
-                        "This restores ${it.checkIns} check-ins, ${it.symptoms} symptoms and ${it.medications} medications from a backup made ${formats.dateAndTime(it.exportedAt)}. Your current data will be overwritten."
+                        RestoreWording.confirm(it, formats.dateAndTime(it.exportedAt))
                     } ?: "Your current data will be overwritten.",
                     onCancel = { stage = RestoreStage.IDLE; pending = null; actions.discardPending() },
                     onRestore = {
@@ -264,7 +281,7 @@ private fun DoneBanner(summary: RestoreSummary?, onDone: () -> Unit) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Data restored", style = KeelFont.body, color = theme.text)
             if (summary != null) {
-                Text("${summary.checkIns} check-ins · ${summary.medications} meds · ${summary.cycleEntries} cycle entries", style = KeelFont.caption, color = theme.muted)
+                Text(RestoreWording.done(summary), style = KeelFont.caption, color = theme.muted)
             }
         }
         Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onDone).padding(horizontal = 4.dp), contentAlignment = Alignment.Center) {

@@ -180,6 +180,15 @@ struct MainView: View {
             guard !env.settings.notificationExplainerPending else { return }
             healthOffer = await env.checkHealthAccessOnLaunch()
         }
+        .task(id: env.checkInRequestedFromReminder) {
+            // A tap on the daily check-in reminder: today's mood slide, unless an entry is already open.
+            guard env.checkInRequestedFromReminder else { return }
+            env.checkInRequestedFromReminder = false
+            guard checkInRequest == nil, !showEntrySheet else { return }
+            pendingEntryDate = .now
+            pendingEditingID = nil
+            showEntrySheet = true
+        }
         .task(id: env.settings.notificationExplainerPending) {
             // Let Home settle first so the explanation doesn't land mid-transition.
             guard env.settings.notificationExplainerPending else { return }

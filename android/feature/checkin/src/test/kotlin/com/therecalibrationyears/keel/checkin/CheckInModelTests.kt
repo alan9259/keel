@@ -37,4 +37,12 @@ class CheckInModelTests {
         assertEquals(true, intimacy.isSensitive)
         assertEquals(true, intimacy.items.isEmpty())
     }
+
+    /** Regression: at the largest text size "Drained" and "Charged" were cut to "Drain" and "Char". */
+    @Test fun energyLabelsStopGrowingPastOnePointThree() {
+        org.junit.Assert.assertEquals(1.0f, energyLabelScale(1.0f), 0f)
+        org.junit.Assert.assertEquals(1.15f, energyLabelScale(1.15f), 0f)
+        org.junit.Assert.assertEquals(1.3f, energyLabelScale(1.3f), 0f)
+        org.junit.Assert.assertEquals(1.3f, energyLabelScale(2.0f), 0f)
+    }
 }

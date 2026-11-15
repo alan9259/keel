@@ -76,6 +76,15 @@ object ReminderPoster {
     const val ACTION_ALWAYS_TAKEN = "com.therecalibrationyears.keel.ALWAYS_MARK_TAKEN"
     /** A tap on a medication reminder's body: opens Keel and marks the dose taken (D20). */
     const val ACTION_TAP_MEDICATION = "com.therecalibrationyears.keel.TAP_MEDICATION_REMINDER"
+    /** A tap on the daily check-in reminder: opens Keel on a new check-in for today. */
+    const val ACTION_TAP_CHECK_IN = "com.therecalibrationyears.keel.TAP_CHECK_IN_REMINDER"
+
+    /** What a tap on this reminder's body does beyond opening Keel, if anything. */
+    fun tapAction(payload: ReminderPayload): String? = when {
+        payload.isMedication -> ACTION_TAP_MEDICATION
+        payload.kind == com.therecalibrationyears.keel.domain.ReminderKinds.DAILY_CHECK_IN -> ACTION_TAP_CHECK_IN
+        else -> null
+    }
 
     fun post(context: Context, payload: ReminderPayload) {
         if (!ReminderChannels.enabled(context)) return
@@ -102,7 +111,11 @@ object ReminderPoster {
         val intent = Intent(context, MainActivity::class.java)
             .setData(Uri.fromParts("keel-reminder", payload.id, null))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        if (payload.isMedication) payload.toIntent(intent.setAction(ACTION_TAP_MEDICATION))
+        when (val action = tapAction(payload)) {
+            ACTION_TAP_MEDICATION -> payload.toIntent(intent.setAction(action))
+            null -> Unit
+            else -> intent.setAction(action)
+        }
         return PendingIntent.getActivity(context, payload.id.hashCode(), intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 

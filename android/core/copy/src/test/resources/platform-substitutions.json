@@ -42,12 +42,6 @@
     "note": "Cycle screen (iOS CycleTrackingView). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. Shown only once period days are imported (M7). Log sheet, for a day only imported, with its level."
   },
   {
-    "ios": "From Apple Health",
-    "android": "From Health Connect",
-    "approvedByOwner": false,
-    "note": "Activities (iOS ActivitiesView). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. Section heading (day, week and month)."
-  },
-  {
     "ios": "Connect Apple Health",
     "android": "Connect to Health Connect",
     "approvedByOwner": false,

@@ -39,6 +39,9 @@ final class AppEnvironment {
     /// She has finished onboarding on this phone. Mirrors `UserProfile.onboardingCompletedAt`
     /// (the source of truth, in the database) so routing can observe it.
     private(set) var hasCompletedOnboarding = false
+    /// She tapped the daily check-in reminder: `MainView` opens a new check-in for today
+    /// once it is showing, and clears this.
+    var checkInRequestedFromReminder = false
 
     let users: UserRepository
     let symptoms: SymptomRepository

@@ -8,7 +8,9 @@ import UserNotifications
 final class NotificationService {
     private let center = UNUserNotificationCenter.current()
     private let medPrefix = "keel.med."
-    private let checkInID = "keel.dailyCheckIn"
+    /// The daily check-in reminder. A tap on it opens a new check-in (`NotificationCoordinator`).
+    static let dailyCheckInID = "keel.dailyCheckIn"
+    private let checkInID = NotificationService.dailyCheckInID
     private let hydrationPrefix = "keel.hydration."
     private let movementPrefix = "keel.movement."
     private let windDownID = "keel.winddown"

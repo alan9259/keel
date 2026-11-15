@@ -60,7 +60,7 @@ class ActivitiesScreenTests {
         show(FakeActivities()) { connect++ }
         compose.onNodeWithText("Today").assertIsDisplayed()
         compose.onNodeWithContentDescription("Next day").assertIsNotEnabled()
-        compose.onNodeWithText("From Health Connect").assertIsDisplayed()
+        compose.onNodeWithText("Sleep, activity and vitals").assertIsDisplayed()
         compose.onAllNodesWithText("No data yet").onFirst().assertIsDisplayed()
         compose.onNodeWithText("Connect to Health Connect").performClick()
         assertEquals(1, connect)

@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -116,6 +117,12 @@ fun HomeScreen(data: HomeData, now: Instant, zone: ZoneId, actions: HomeActions)
     val pack = MoodPacks.pack(data.moodPackId)
 
     var selectedEpochDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
+    // Left open past midnight, a view that was on today moves to the new today.
+    var shownTodayEpochDay by rememberSaveable { mutableLongStateOf(today.toEpochDay()) }
+    LaunchedEffect(today) {
+        selectedEpochDay = HomeModel.selectionAfterDayChange(selectedEpochDay, shownTodayEpochDay, today.toEpochDay())
+        shownTodayEpochDay = today.toEpochDay()
+    }
     val selDate = LocalDate.ofEpochDay(selectedEpochDay).let { if (it > today) today else it }
     var calMonthIndex by rememberSaveable { mutableIntStateOf(YearMonth.from(today).let { it.year * 12 + it.monthValue - 1 }) }
     val calMonth = YearMonth.of(calMonthIndex / 12, calMonthIndex % 12 + 1)

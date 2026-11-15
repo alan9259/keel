@@ -67,4 +67,16 @@ class ReminderPosterTests {
         ReminderPoster.post(app, med)
         assertTrue(shadowOf(manager).allNotifications.isEmpty())
     }
+
+    /** A tap on the check-in reminder opens a new check-in; before, it only opened Keel. */
+    @Test fun aTapOnTheCheckInReminderAsksForACheckIn() {
+        val checkIn = ReminderPayload("keel.dailyCheckIn", "dailyCheckIn", "How are you feeling today?", "A quick check-in adds to your record.", hour = 9, minute = 0)
+        assertEquals(ReminderPoster.ACTION_TAP_CHECK_IN, ReminderPoster.tapAction(checkIn))
+    }
+
+    @Test fun aTapOnAMedicationReminderMarksItTakenAndOthersOnlyOpenKeel() {
+        assertEquals(ReminderPoster.ACTION_TAP_MEDICATION, ReminderPoster.tapAction(med))
+        assertEquals(null, ReminderPoster.tapAction(ReminderPayload("keel.hydration.8", "hydration", "A glass of water?", "A small sip counts.", hour = 8, minute = 0)))
+        assertEquals(null, ReminderPoster.tapAction(ReminderPayload("keel.winddown", "winddown", "Time to wind down", "A calmer evening, whatever that looks like for you.", hour = 21, minute = 0)))
+    }
 }

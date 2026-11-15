@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
@@ -105,6 +106,7 @@ fun TreatmentDetailForm(
     var draft by remember { mutableStateOf(initial) }
     var editingTime by remember { mutableStateOf<DoseSlot?>(null) }
     var pickingStopDate by remember { mutableStateOf(false) }
+    var confirmRemove by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxWidth().imePadding()) {
         SheetHeader(title = draft.name, subtitle = title, action = "Back", onAction = onCancel)
@@ -174,7 +176,7 @@ fun TreatmentDetailForm(
                 if (onRemove != null) {
                     Box(
                         Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                            .clickable(role = Role.Button) { haptic(KeelHapticKind.LIGHT); onRemove() },
+                            .clickable(role = Role.Button) { haptic(KeelHapticKind.LIGHT); confirmRemove = true },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("Remove from my list", style = KeelFont.body, color = theme.muted)
@@ -192,6 +194,21 @@ fun TreatmentDetailForm(
             onPick = { h, m ->
                 draft = TreatmentForm.updateSlot(draft, slot.id) { it.copy(hour = h, minute = m) }
                 editingTime = null
+            },
+        )
+    }
+    if (confirmRemove && onRemove != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            containerColor = theme.card,
+            title = { Text("Remove this from your list?", style = KeelFont.serif(20.sp), color = theme.heading) },
+            text = { Text("You can add it again any time.", style = KeelFont.body, color = theme.text) },
+            // Amber, never red (brand rule).
+            confirmButton = {
+                TextButton(onClick = { confirmRemove = false; onRemove() }) { Text("Remove", style = KeelFont.button, color = theme.attention) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemove = false }) { Text("Cancel", style = KeelFont.button, color = theme.text) }
             },
         )
     }

@@ -23,7 +23,7 @@ enum MoodPacks {
 
     static let all: [MoodPack] = [
         MoodPack(id: "classic", name: "Classic Faces",
-                 detail: "The default set: warm, expressive faces.",
+                 detail: "Warm, expressive faces.",
                  price: nil, ownedByDefault: true,
                  emoji: ["😣", "😔", "😐", "🙂", "😊"]),
         MoodPack(id: "botanicals", name: "Botanicals",

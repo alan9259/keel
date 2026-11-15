@@ -191,12 +191,22 @@ fun MainShell(controller: KeelAppController) {
     var toast by remember { mutableStateOf<ToastData?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_400); toast = null } }
 
+    val checkInFromReminder by controller.checkInFromReminder.collectAsStateWithLifecycle()
+
     val flow = remember(controller) {
         object : EntryFlow {
             override fun create(day: LocalDate) { slideEditingId = null; slideDay = day }
             override fun edit(checkInId: String) {
                 scope.launch { controller.editRequest(checkInId)?.let { request = it; lastRequest = it } }
             }
+        }
+    }
+
+    // A tap on the daily check-in reminder opens today's mood slide, unless an entry is already open.
+    LaunchedEffect(checkInFromReminder) {
+        if (checkInFromReminder) {
+            controller.checkInFromReminder.value = false
+            if (request == null && slideDay == null) flow.create(controller.clock.now().atZone(controller.clock.zone()).toLocalDate())
         }
     }
 

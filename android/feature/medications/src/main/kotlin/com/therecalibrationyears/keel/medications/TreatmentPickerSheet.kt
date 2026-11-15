@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -184,7 +185,8 @@ private fun PickerList(
     val visible = TreatmentPicker.visibleGroups(catalog, kind, searchText)
     val isSearching = searchText.isNotBlank()
 
-    Column(Modifier.fillMaxWidth().imePadding()) {
+    // Full height whatever the list holds, so the sheet doesn't jump between Prescriptions and Supplements.
+    Column(Modifier.fillMaxWidth().fillMaxHeight().imePadding()) {
         SheetHeader(title = "What are you taking?", subtitle = "Pick it from the list, or add your own.", action = "Cancel", onAction = onCancel)
         Column(
             Modifier.verticalScroll(rememberScrollState())

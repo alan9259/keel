@@ -148,4 +148,22 @@ class HomeModelTests {
         assertFalse(m.isFuture(today))
         assertEquals(today, m.last7.last())
     }
+
+    /** Regression: Home left open overnight stayed on the old day, labelled "Yesterday". */
+    @Test fun homeLeftOpenOvernightFollowsTheNewDay() {
+        val yesterday = today.minusDays(1).toEpochDay()
+        assertEquals(today.toEpochDay(), HomeModel.selectionAfterDayChange(yesterday, yesterday, today.toEpochDay()))
+    }
+
+    @Test fun aDaySheChoseStaysWhenTheDateMovesOn() {
+        val yesterday = today.minusDays(1).toEpochDay()
+        val chosen = today.minusDays(5).toEpochDay()
+        assertEquals(chosen, HomeModel.selectionAfterDayChange(chosen, yesterday, today.toEpochDay()))
+    }
+
+    @Test fun nothingMovesWhileTheDayIsTheSame() {
+        val t = today.toEpochDay()
+        assertEquals(t, HomeModel.selectionAfterDayChange(t, t, t))
+        assertEquals(t - 2, HomeModel.selectionAfterDayChange(t - 2, t, t))
+    }
 }

@@ -33,7 +33,7 @@ private class FakeBackup(private val refuse: String? = null) : BackupActions {
     override suspend fun exportData() = "{\"version\":1}".toByteArray()
     override suspend fun read(bytes: ByteArray): BackupPreview? {
         val text = bytes.decodeToString().also { read += it }
-        return if (text.startsWith("{")) BackupPreview(12, 54, 3, Instant.parse("2026-10-20T08:15:00Z")) else null
+        return if (text.startsWith("{")) BackupPreview(12, 3, 7, Instant.parse("2026-10-20T08:15:00Z")) else null
     }
     override suspend fun restorePending(): RestoreOutcome {
         if (refuse != null) return RestoreOutcome.Refused(refuse)
@@ -84,7 +84,7 @@ class BackupRestoreScreenTests {
         waitForText("Replace all current data?")
         compose.onNodeWithText("Replace all current data?").assertIsDisplayed()
         compose.onNodeWithText(
-            "This restores 12 check-ins, 54 symptoms and 3 medications from a backup made", substring = true,
+            "This restores 12 check-ins, 3 medications and 7 cycle entries from a backup made", substring = true,
         ).assertIsDisplayed()
         compose.onNodeWithText("Yes, restore").performClick()
         waitForText("Data restored")

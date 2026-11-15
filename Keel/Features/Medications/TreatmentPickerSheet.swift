@@ -326,6 +326,8 @@ struct TreatmentDetailForm: View {
     @Environment(\.keelTheme) private var theme
 
     @State var draft: TreatmentDraft
+    /// "Remove from my list" asks first: one tap used to remove it with no way back.
+    @State private var confirmRemove = false
     let title: String
     /// Shown on the edit path only.
     var onRemove: (() -> Void)?
@@ -825,13 +827,19 @@ struct TreatmentDetailForm: View {
             if let onRemove {
                 Button {
                     Haptics.light()
-                    onRemove()
+                    confirmRemove = true
                 } label: {
                     Text("Remove from my list").font(KeelFont.body).foregroundStyle(theme.muted)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .alert("Remove this from your list?", isPresented: $confirmRemove) {
+                    Button("Cancel", role: .cancel) {}
+                    Button("Remove", role: .destructive) { onRemove() }
+                } message: {
+                    Text("You can add it again any time.")
+                }
             }
         }
         .padding(.top, Spacing.sm)

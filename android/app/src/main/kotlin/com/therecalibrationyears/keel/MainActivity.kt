@@ -102,6 +102,11 @@ private fun MainActivity.hideInRecents(on: Boolean) {
  * then replaced, so recreating the screen can't log it twice.
  */
 private fun MainActivity.handleReminderTap(intent: Intent?) {
+    if (intent?.action == ReminderPoster.ACTION_TAP_CHECK_IN) {
+        setIntent(Intent(this, MainActivity::class.java))
+        (application as KeelApplication).container.controller.checkInFromReminder.value = true
+        return
+    }
     if (intent?.action != ReminderPoster.ACTION_TAP_MEDICATION) return
     val payload = com.therecalibrationyears.keel.platform.ReminderPayload.from(intent) ?: return
     val medicationId = payload.medicationId ?: return

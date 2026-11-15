@@ -59,7 +59,6 @@ import com.therecalibrationyears.keel.domain.ReminderConfig
 import com.therecalibrationyears.keel.domain.ReminderDef
 import com.therecalibrationyears.keel.domain.ReminderKinds
 import java.time.ZoneId
-import java.util.Locale
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -176,8 +175,8 @@ private fun Editor(id: String, c: ReminderConfig, formats: KeelDateFormats, upda
     when (id) {
         ReminderKinds.DAILY_CHECK_IN -> TimeRow("Reminder time", c.checkInHour, c.checkInMinute, formats) { h, m -> update { it.copy(checkInHour = h, checkInMinute = m) } }
         ReminderKinds.HYDRATION -> {
-            HourRow("Start", c.hydrationStartHour) { h -> update { it.copy(hydrationStartHour = h) } }
-            HourRow("End", c.hydrationEndHour) { h -> update { it.copy(hydrationEndHour = h) } }
+            HourRow("Start", c.hydrationStartHour, formats) { h -> update { it.copy(hydrationStartHour = h) } }
+            HourRow("End", c.hydrationEndHour, formats) { h -> update { it.copy(hydrationEndHour = h) } }
             IntervalRow(c.hydrationIntervalHours) { n -> update { it.copy(hydrationIntervalHours = n) } }
         }
         ReminderKinds.MOVEMENT -> {
@@ -231,10 +230,11 @@ private fun TimeRow(label: String, hour: Int, minute: Int, formats: KeelDateForm
 
 /** Whole hours (the hydration window steps by the hour). */
 @Composable
-private fun HourRow(label: String, hour: Int, onPick: (Int) -> Unit) {
+private fun HourRow(label: String, hour: Int, formats: KeelDateFormats, onPick: (Int) -> Unit) {
     val theme = LocalKeelTheme.current
     var open by remember { mutableStateOf(false) }
-    fun text(h: Int) = String.format(Locale.ROOT, "%02d:00", h)
+    // The same 12 or 24-hour form as every other time in Keel ("8:00 am", not "08:00").
+    fun text(h: Int) = formats.time(DoseSlot(hour = h, minute = 0))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Label(label, Modifier.weight(1f))
         Box {

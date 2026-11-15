@@ -48,5 +48,20 @@
     "android": "Health Connect isn't available on this phone.",
     "approvedByOwner": false,
     "note": "Health Connect screen, Android only: under a disabled Connect button when Health Connect can't run on this phone (for example a work profile or a phone without Google Play). iOS has no such case."
+  },
+  {
+    "android": "This restores {}, {} and {} from a backup made {}. Your current data will be overwritten.",
+    "approvedByOwner": false,
+    "note": "Backup & Restore. iOS says \"This restores {} check-ins, {} symptoms and {} medications from a backup made {}.\" and \"{} check-ins · {} meds · {} cycle entries\": always plural (\"1 check-ins\"), and the symptoms figure is the whole symptom list, not what she logged. Android counts check-ins, medications and cycle entries, with singular forms. The confirm sentence; each {} is a count such as \"1 check-in\", \"2 medications\", \"1 cycle entry\"."
+  },
+  {
+    "android": "cycle entry",
+    "approvedByOwner": false,
+    "note": "Backup & Restore. iOS says \"This restores {} check-ins, {} symptoms and {} medications from a backup made {}.\" and \"{} check-ins · {} meds · {} cycle entries\": always plural (\"1 check-ins\"), and the symptoms figure is the whole symptom list, not what she logged. Android counts check-ins, medications and cycle entries, with singular forms. Singular, as in \"1 cycle entry\"."
+  },
+  {
+    "android": "cycle entries",
+    "approvedByOwner": false,
+    "note": "Backup & Restore. iOS says \"This restores {} check-ins, {} symptoms and {} medications from a backup made {}.\" and \"{} check-ins · {} meds · {} cycle entries\": always plural (\"1 check-ins\"), and the symptoms figure is the whole symptom list, not what she logged. Android counts check-ins, medications and cycle entries, with singular forms. Plural, as in \"7 cycle entries\" (iOS has it only inside the longer sentence)."
   }
 ]

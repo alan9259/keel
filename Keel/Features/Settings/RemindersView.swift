@@ -154,7 +154,7 @@ struct RemindersView: View {
             Text(label).font(KeelFont.body).foregroundStyle(theme.muted)
             Spacer()
             Picker("", selection: bind(keyPath)) {
-                ForEach(0..<24, id: \.self) { Text(String(format: "%02d:00", $0)).tag($0) }
+                ForEach(0..<24, id: \.self) { Text(ReminderHourLabel.text($0)).tag($0) }
             }
             .labelsHidden().pickerStyle(.menu).tint(theme.accent)
         }
@@ -255,5 +255,15 @@ struct RemindersView: View {
         case "winddown": env.notifications.cancelWindDown()
         default: break
         }
+    }
+}
+
+/// A whole hour written in her own 12 or 24-hour style ("8:00 am", or "08:00"), like every
+/// other time in Keel. The hydration window steps by the hour.
+enum ReminderHourLabel {
+    static func text(_ hour: Int, locale: Locale = .current, calendar: Calendar = .current) -> String {
+        let midnight = calendar.startOfDay(for: Date())
+        let date = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: midnight) ?? midnight
+        return date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).hour().minute())
     }
 }

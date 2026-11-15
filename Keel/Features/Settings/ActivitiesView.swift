@@ -192,11 +192,11 @@ struct ActivitiesView: View {
         }
     }
 
-    // MARK: From Apple Health
+    // MARK: Sleep, activity and vitals
 
     private var healthSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("From Apple Health").font(KeelFont.serif(18, weight: .semibold)).foregroundStyle(theme.heading)
+            Text("Sleep, activity and vitals").font(KeelFont.serif(18, weight: .semibold)).foregroundStyle(theme.heading)
             connectHealthPrompt
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                 ForEach(shownMetrics) { metric in
@@ -230,11 +230,11 @@ struct ActivitiesView: View {
         }
     }
 
-    // MARK: From Apple Health (week / month roll-up)
+    // MARK: Sleep, activity and vitals (week / month roll-up)
 
     private var aggregatedHealthSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("From Apple Health").font(KeelFont.serif(18, weight: .semibold)).foregroundStyle(theme.heading)
+            Text("Sleep, activity and vitals").font(KeelFont.serif(18, weight: .semibold)).foregroundStyle(theme.heading)
             connectHealthPrompt
             VStack(spacing: 12) {
                 ForEach(shownMetrics) { aggregatedMetricCard($0) }

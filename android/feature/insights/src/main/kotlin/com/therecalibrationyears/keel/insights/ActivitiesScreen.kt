@@ -218,7 +218,7 @@ private fun ConnectHealthPrompt(model: ActivitiesModel, onConnect: () -> Unit) {
 @Composable
 private fun HealthSection(model: ActivitiesModel, onConnect: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("From Health Connect")
+        SectionTitle("Sleep, activity and vitals")
         ConnectHealthPrompt(model, onConnect)
         model.shownMetrics.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -270,7 +270,7 @@ private fun MetricTile(metric: HealthMetric, model: ActivitiesModel, modifier: M
 @Composable
 private fun AggregatedHealthSection(model: ActivitiesModel, onConnect: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("From Health Connect")
+        SectionTitle("Sleep, activity and vitals")
         ConnectHealthPrompt(model, onConnect)
         model.shownMetrics.forEach { AggregatedMetricCard(it, model) }
     }

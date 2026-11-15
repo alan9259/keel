@@ -34,7 +34,7 @@ object MoodPacks {
     const val DEFAULT_ID = "ocean"
 
     val all = listOf(
-        MoodPack("classic", "Classic Faces", "The default set: warm, expressive faces.", null, true,
+        MoodPack("classic", "Classic Faces", "Warm, expressive faces.", null, true,
             listOf("😣", "😔", "😐", "🙂", "😊")),
         MoodPack("botanicals", "Botanicals", "Flowers and leaves, from full bloom to wilting.", null, true,
             listOf("🥀", "🍂", "🌾", "🌿", "🌸")),

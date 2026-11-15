@@ -540,7 +540,7 @@ class KeelAppController(
             reminders.refreshMedicationReminders()
         }
         override suspend fun setNotesAlcohol(on: Boolean) { settings.setNotesAlcohol(on) }
-        override fun eraseAllData() { scope.launch { this@KeelAppController.eraseAllData() } }
+        override fun eraseAllData() { scope.launch { this@KeelAppController.eraseAllData(); afterErase?.invoke() } }
     }
 
     /** The Profile screen's view of the app: her details and background, read and saved together. */
@@ -591,7 +591,7 @@ class KeelAppController(
         override suspend fun read(bytes: ByteArray): BackupPreview? {
             val b = runCatching { backup.decode(bytes) }.getOrNull() ?: return null
             pendingBackup = b
-            return BackupPreview(b.checkIns.size, b.symptoms.size, b.medications.size, b.exportedAt)
+            return BackupPreview(b.checkIns.size, b.medications.size, b.cycleEntries.size, b.exportedAt)
         }
 
         override suspend fun restorePending(): RestoreOutcome {
@@ -651,6 +651,19 @@ class KeelAppController(
         clearSharedFiles()
         exactTimingOffer.value = false
     }
+
+    /**
+     * She tapped the daily check-in reminder: the main screen opens a new check-in for today
+     * once it is showing (after the lock, if it's on) and clears this.
+     */
+    val checkInFromReminder = MutableStateFlow(false)
+
+    /**
+     * Runs once "Delete all my data" has finished. The app sets it to start Keel afresh: Health
+     * Connect takes Keel's access back only when the process ends, and until then the Health
+     * step would reconnect without asking her.
+     */
+    var afterErase: (() -> Unit)? = null
 
     /** Everything the first frame depends on has loaded (the launch screen waits for this). */
     val isReady: Boolean get() = hasCompletedOnboarding.value != null && appearance.value != null && lock.state.value != null

@@ -105,4 +105,14 @@ class HomeModel(private val data: HomeData, val today: LocalDate, private val zo
 
     /** Future days can't hold a check-in: the selector never lands there. */
     fun isFuture(day: LocalDate): Boolean = day > today
+
+    companion object {
+        /**
+         * The day Home shows once the date has moved on while it was open (left overnight, or
+         * across midnight): a view that was on "today" follows the new today; a day she chose
+         * herself stays where she left it.
+         */
+        fun selectionAfterDayChange(selectedEpochDay: Long, previousTodayEpochDay: Long, todayEpochDay: Long): Long =
+            if (selectedEpochDay == previousTodayEpochDay) todayEpochDay else selectedEpochDay
+    }
 }

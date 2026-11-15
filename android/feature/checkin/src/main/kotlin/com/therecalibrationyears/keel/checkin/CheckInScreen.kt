@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -223,7 +224,9 @@ fun CheckInScreen(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text("${level.level}", style = KeelFont.sans(18.sp, FontWeight.SemiBold), color = if (on) theme.onFill else theme.text.copy(alpha = 0.6f))
-                            Text(level.label, style = KeelFont.sans(10.sp), color = if (on) theme.onFill.copy(alpha = 0.9f) else theme.muted, maxLines = 1)
+                            // Five side by side: past 1.3x the label stops growing so "Drained" and "Charged" still fit.
+                            val labelSize = with(LocalDensity.current) { (10.dp * energyLabelScale(fontScale)).toSp() }
+                            Text(level.label, style = KeelFont.sans(labelSize), color = if (on) theme.onFill.copy(alpha = 0.9f) else theme.muted, maxLines = 1)
                         }
                     }
                 }
@@ -490,3 +493,6 @@ internal fun IconTap(icon: ImageVector, label: String, tint: Color, iconSize: an
         Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
+
+/** How far the energy labels follow her text size: fully up to 1.3x, then no further. */
+internal fun energyLabelScale(fontScale: Float): Float = fontScale.coerceAtMost(1.3f)
