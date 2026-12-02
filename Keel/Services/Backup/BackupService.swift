@@ -74,13 +74,34 @@ enum BackupService {
 
     /// Writes the archive to a temp file and returns its URL (for a file-based
     /// ShareLink so the user gets a real `.keelbackup` document, not raw text).
-    static func exportFile(context: ModelContext) throws -> URL {
+    /// Each file is a full, readable copy of her data; `removeExports` clears them.
+    static func exportFile(context: ModelContext,
+                           in directory: URL = FileManager.default.temporaryDirectory) throws -> URL {
         let data = try exportData(context: context)
-        let name = "Keel-backup-\(Self.fileStamp()).keelbackup"
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let name = "\(exportPrefix)\(Self.fileStamp()).\(exportExtension)"
+        let url = directory.appendingPathComponent(name)
         try data.write(to: url, options: .atomic)
         return url
     }
+
+    /// Deletes every export left in `directory`, including ones earlier builds left
+    /// behind (same name pattern; before this nothing removed them). Called at launch and
+    /// when Backup & restore opens, never while a share sheet could still be reading one:
+    /// tapping Export shares the file made on opening while writing a fresh one.
+    @discardableResult
+    static func removeExports(in directory: URL = FileManager.default.temporaryDirectory) -> Int {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        var removed = 0
+        for file in files where file.lastPathComponent.hasPrefix(exportPrefix)
+            && file.pathExtension == exportExtension {
+            if (try? fm.removeItem(at: file)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
+    static let exportPrefix = "Keel-backup-"
+    static let exportExtension = "keelbackup"
 
     // MARK: - Import
 
@@ -91,13 +112,32 @@ enum BackupService {
     }
 
     /// Replace ALL local data with the archive's contents. Wipes every model,
-    /// then reinserts and re-links. Runs inside the passed context and saves once.
+    /// then reinserts and re-links, all or nothing: it saves once at the end, and if
+    /// anything fails first, every change is rolled back so her data is as it was.
     @discardableResult
     static func restore(from backup: KeelBackup, into context: ModelContext) throws -> Summary {
         guard backup.version <= currentVersion else {
             throw BackupError.unsupportedVersion(backup.version)
         }
+        // Save what she'd already changed, so undoing a failed restore can't take it too.
+        try context.save()
+        return try allOrNothing(context) { try replaceAll(with: backup, in: context) }
+    }
 
+    /// Runs `work`, which ends by saving. If it throws, every unsaved change is rolled
+    /// back. Without this, a restore that failed after its wipe left the deletions
+    /// pending, and the main context's autosave could write them later, with none of
+    /// the backup in their place.
+    static func allOrNothing<T>(_ context: ModelContext, _ work: () throws -> T) throws -> T {
+        do {
+            return try work()
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
+    private static func replaceAll(with backup: KeelBackup, in context: ModelContext) throws -> Summary {
         // Apple Health access belongs to this device (its HealthKit grant), not to the
         // archive. Keep whatever this device has now: restoring a "connected" backup onto
         // a fresh install must not switch syncing on, or the next foreground sync would
@@ -178,7 +218,7 @@ enum BackupService {
     /// (not batch `delete(model:)`) in child→parent order, because a batch delete
     /// trips SwiftData's mandatory nullify-inverse constraint between
     /// `CheckInSymptom` and `CheckIn`. Individual deletes honour the cascade rules.
-    private static func wipeAll(_ context: ModelContext) throws {
+    static func wipeAll(_ context: ModelContext) throws {
         func purge<T: PersistentModel>(_ type: T.Type) throws {
             for object in try context.fetch(FetchDescriptor<T>()) { context.delete(object) }
         }

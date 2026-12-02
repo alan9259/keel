@@ -30,6 +30,8 @@ struct BackupRestoreView: View {
         .background(theme.background.ignoresSafeArea())
         .keelFeatureScreen()
         .onAppear {
+            // No share can be running yet: clear earlier exports, then make a fresh one.
+            BackupService.removeExports()
             refreshExport()
             #if DEBUG
             applyDebugStage()

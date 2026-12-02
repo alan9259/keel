@@ -420,11 +420,13 @@ struct ReportsView: View {
         restingHRTrend.count >= 3 || hrvTrend.count >= 3 || weightTrend.count >= 2 || bloodPressureText != nil
     }
 
-    /// "58–70" style spread, or nil when there's only one value.
-    private func vitalRangeText(_ trend: VitalTrend) -> String? {
-        let v = trend.values
-        guard let lo = v.min(), let hi = v.max(), lo != hi else { return nil }
-        return "\(Int(lo.rounded()))–\(Int(hi.rounded()))"
+    private func vitalRangeText(_ trend: VitalTrend) -> String? { Self.rangeText(trend.values) }
+
+    /// "58 to 70" style spread, or nil when there's only one value. "to", never a dash
+    /// (house style; same words as Android `StatsModel.range`).
+    static func rangeText(_ values: [Double]) -> String? {
+        guard let lo = values.min(), let hi = values.max(), lo != hi else { return nil }
+        return "\(Int(lo.rounded())) to \(Int(hi.rounded()))"
     }
 
     /// Distinct mood tones on a calm warm-to-green scale, from the active theme. Amber is

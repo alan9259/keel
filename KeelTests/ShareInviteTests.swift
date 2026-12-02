@@ -18,6 +18,17 @@ final class ShareInviteTests: XCTestCase {
         XCTAssertEqual(ShareInvite.appStoreURL.host, "apps.apple.com")
     }
 
+    /// Regression: the 1.0 code shared the placeholder `id000000000`, a dead link.
+    func testLinkIsKeelsRealListing() {
+        XCTAssertEqual(ShareInvite.appStoreURL.lastPathComponent, "id6813055804")
+        XCTAssertFalse(ShareInvite.appStoreURL.absoluteString.contains("000000000"))
+    }
+
+    /// Without a storefront the link 404s in a desktop browser, so one must be there.
+    func testLinkNamesAStorefront() {
+        XCTAssertEqual(ShareInvite.appStoreURL.pathComponents.dropFirst().first, "au")
+    }
+
     func testActivityItemsCarryTheNoteThenTheLink() {
         let items = ShareInvite.activityItems
         XCTAssertEqual(items.count, 2)

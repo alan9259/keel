@@ -140,6 +140,13 @@ struct ActivitiesView: View {
         Haptics.selection()
     }
 
+    /// A past week, "1 Dec to 7 Dec": "to", never a dash (house style; same words as
+    /// Android `ActivitiesModel.periodLabel`).
+    static func weekRangeLabel(from start: Date, to last: Date) -> String {
+        let format = Date.FormatStyle.dateTime.day().month(.abbreviated)
+        return "\(start.formatted(format)) to \(last.formatted(format))"
+    }
+
     private var periodLabel: String {
         switch period {
         case .day:
@@ -150,9 +157,7 @@ struct ActivitiesView: View {
             if isCurrentPeriod { return "This week" }
             let iv = ActivityAggregation.interval(for: .week, containing: anchor, calendar: cal)
             let last = cal.date(byAdding: .day, value: -1, to: iv.end) ?? iv.start
-            let start = iv.start.formatted(.dateTime.day().month(.abbreviated))
-            let end = last.formatted(.dateTime.day().month(.abbreviated))
-            return "\(start) – \(end)"
+            return Self.weekRangeLabel(from: iv.start, to: last)
         case .month:
             if isCurrentPeriod { return "This month" }
             return anchor.formatted(.dateTime.month(.wide).year())
