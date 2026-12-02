@@ -4,6 +4,8 @@ import SwiftData
 import HealthKit
 import UserNotifications
 import PDFKit
+import OSLog
+import UIKit
 
 /// Launch-argument hooks used only for local verification (DEBUG builds). They
 /// drive the *real* repositories so screenshots and the persistence check
@@ -22,6 +24,9 @@ enum DebugHarness {
     private static var args: Set<String> { Set(ProcessInfo.processInfo.arguments) }
 
     static var forcedOnboarded: Bool { args.contains("-uitOnboarded") }
+    /// Open the share sheet without a tap (Backup & restore export, GP Visit Summary), so
+    /// `probeShareCleanup` can check its temp file is removed once the sheet closes.
+    static var autoShare: Bool { args.contains("-uitAutoShare") }
     static var forceOnboarding: Bool { args.contains("-uitForceOnboarding") }
     /// Show the "Connect Apple Health?" launch offer, for a screenshot (HealthKit can't
     /// report a real request status on the unsigned Simulator).
@@ -1164,6 +1169,39 @@ enum DebugHarness {
             print("KEEL_BACKUP error=\(error)")
         }
         fflush(stdout)
+    }
+
+    /// `-uitAutoShare`: with the share sheet up, count the temp files of this kind, close
+    /// the sheet the way UIKit does when she closes it, then count again. Logged under
+    /// com.keel/probe (read with `log show`) as KEEL_SHARECLEAN.
+    @MainActor
+    static func probeShareCleanup(tag: String, pathExtension: String) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3))
+            let during = tempFileCount(pathExtension)
+            let top = topPresentedController()
+            top?.dismiss(animated: true)
+            try? await Task.sleep(for: .seconds(3))
+            let after = tempFileCount(pathExtension)
+            probeLog.notice("KEEL_SHARECLEAN \(tag, privacy: .public) sheetUp=\(top != nil, privacy: .public) duringShare=\(during, privacy: .public) afterClose=\(after, privacy: .public)")
+        }
+    }
+
+    private static let probeLog = Logger(subsystem: "com.keel", category: "probe")
+
+    private static func tempFileCount(_ pathExtension: String) -> Int {
+        let files = (try? FileManager.default.contentsOfDirectory(
+            at: FileManager.default.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == pathExtension }.count
+    }
+
+    @MainActor
+    private static func topPresentedController() -> UIViewController? {
+        let window = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }.flatMap(\.windows).first { $0.isKeyWindow }
+        var top = window?.rootViewController?.presentedViewController
+        while let next = top?.presentedViewController { top = next }
+        return top
     }
 }
 #endif

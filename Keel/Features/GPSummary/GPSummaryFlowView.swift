@@ -11,7 +11,10 @@ struct GPSummaryFlowView: View {
     @Environment(\.goHome) private var goHome
 
     @State private var model: GPSummaryFlowModel?
-    @State private var shareItem: ShareItem?
+    @State private var shareItem: SharedFile?
+    /// The PDF being shared, kept apart from `shareItem`: SwiftUI clears the item before
+    /// `onDismiss` runs, so reading it there never deleted anything.
+    @State private var sharedFile: URL?
     @State private var confirmLeave = false
 
     var body: some View {
@@ -23,14 +26,21 @@ struct GPSummaryFlowView: View {
                 ProgressView().tint(theme.accent)
             }
         }
-        .task { if model == nil { model = GPSummaryFlowModel(service: env.gpSummary) } }
+        .task {
+            if model == nil { model = GPSummaryFlowModel(service: env.gpSummary) }
+            #if DEBUG
+            if DebugHarness.autoShare, let model {
+                while !model.isLast { model.next() }
+                generateAndShare(model)
+                DebugHarness.probeShareCleanup(tag: "gp", pathExtension: "pdf")
+            }
+            #endif
+        }
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $shareItem, onDismiss: {
-            // Temp file lives only for the share; remove it once the sheet closes.
-            if let url = shareItem?.url { try? FileManager.default.removeItem(at: url) }
-            shareItem = nil
-        }) { item in
-            ShareSheet(items: [item.url])
+        // The PDF lives only for the share: removed when the share finishes or is
+        // cancelled, or when the sheet is swiped away, whichever comes first.
+        .sheet(item: $shareItem, onDismiss: removeSharedFile) { item in
+            ShareSheet(items: [item.url], onFinish: removeSharedFile)
         }
     }
 
@@ -69,14 +79,24 @@ struct GPSummaryFlowView: View {
         }
     }
 
+    private func generateAndShare(_ model: GPSummaryFlowModel) {
+        let url = GPSummaryPDFRenderer(document: model.document()).writeTemporaryFile()
+        sharedFile = url
+        shareItem = SharedFile(url: url)
+    }
+
+    private func removeSharedFile() {
+        if let sharedFile { try? FileManager.default.removeItem(at: sharedFile) }
+        sharedFile = nil
+    }
+
     private func bottomBar(_ model: GPSummaryFlowModel) -> some View {
         VStack(spacing: 0) {
             Rectangle().fill(theme.border).frame(height: 1)
             KeelPrimaryButton(model.isLast ? "Generate and share" : "Continue",
                               systemImage: model.isLast ? "square.and.arrow.up" : nil) {
                 if model.isLast {
-                    let url = GPSummaryPDFRenderer(document: model.document()).writeTemporaryFile()
-                    shareItem = ShareItem(url: url)
+                    generateAndShare(model)
                 } else {
                     model.next()
                 }
@@ -108,10 +128,6 @@ struct GPSummaryFlowView: View {
 }
 
 /// Wraps the temp PDF URL so the share sheet presents with fresh identity.
-private struct ShareItem: Identifiable {
-    let id = UUID()
-    let url: URL
-}
 
 // MARK: - Step 1: period
 
@@ -406,12 +422,4 @@ private struct PDFKitView: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {
         if view.document?.dataRepresentation() != data { view.document = PDFDocument(data: data) }
     }
-}
-
-private struct ShareSheet: UIViewControllerRepresentable {
-    let items: [Any]
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
-    }
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }

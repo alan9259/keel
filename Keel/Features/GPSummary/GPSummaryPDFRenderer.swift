@@ -146,6 +146,20 @@ final class GPSummaryPDFRenderer {
         return url
     }
 
+    /// Deletes every GP summary PDF left in `directory`. Builds up to 59 never removed
+    /// them (the share sheet's cleanup read an item SwiftUI had already cleared), so each
+    /// one she shared is still there. Called at launch, when nothing is being shared.
+    @discardableResult
+    static func removeTemporaryFiles(in directory: URL = FileManager.default.temporaryDirectory) -> Int {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+        var removed = 0
+        for file in files where file.lastPathComponent.hasPrefix("GP-Visit-Summary-") && file.pathExtension == "pdf" {
+            if (try? fm.removeItem(at: file)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
     /// "GP-Visit-Summary-2026-09-01.pdf". Pure so the naming is unit-testable.
     nonisolated static func fileName(for date: Date) -> String {
         let f = DateFormatter()

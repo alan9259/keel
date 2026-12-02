@@ -120,9 +120,10 @@ final class AppEnvironment {
         CloudKitDebugProbe.start()
         #endif
         symptoms.syncBuiltIns()
-        // Backup exports are full copies of her data in the temp folder; none is being
-        // shared at launch, so clear any left from last time.
+        // Backup exports and GP summary PDFs are copies of her data in the temp folder;
+        // none is being shared at launch, so clear any left from last time.
         BackupService.removeExports()
+        GPSummaryPDFRenderer.removeTemporaryFiles()
         // One-time cleanup: Keel no longer imports symptoms or menstrual flow from Apple
         // Health, so remove any previously-imported ones. Idempotent.
         healthIngestor.purgeDiscontinuedHealthImports()

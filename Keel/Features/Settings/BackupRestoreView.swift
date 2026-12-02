@@ -13,7 +13,10 @@ struct BackupRestoreView: View {
     @State private var restore: RestoreState = .idle
     @State private var pending: KeelBackup?
     @State private var summary: BackupService.Summary?
-    @State private var exportURL: URL?
+    /// The export being shared. Written only when she taps Export, deleted when the
+    /// share finishes or the sheet closes, so no copy of her data is left behind.
+    @State private var exportFile: URL?
+    @State private var sharing: SharedFile?
     @State private var showImporter = false
     @State private var errorMessage: String?
 
@@ -30,12 +33,18 @@ struct BackupRestoreView: View {
         .background(theme.background.ignoresSafeArea())
         .keelFeatureScreen()
         .onAppear {
-            // No share can be running yet: clear earlier exports, then make a fresh one.
+            // Nothing is being shared yet: clear any export an earlier build left.
             BackupService.removeExports()
-            refreshExport()
             #if DEBUG
             applyDebugStage()
+            if DebugHarness.autoShare {
+                exportAndShare()
+                DebugHarness.probeShareCleanup(tag: "backup", pathExtension: BackupService.exportExtension)
+            }
             #endif
+        }
+        .sheet(item: $sharing, onDismiss: removeExportFile) { file in
+            ShareSheet(items: [file.url], onFinish: removeExportFile)
         }
         .fileImporter(isPresented: $showImporter, allowedContentTypes: [.json, .data]) { result in
             handleImport(result)
@@ -63,22 +72,12 @@ struct BackupRestoreView: View {
                     Spacer()
                 }.padding(14)
                 Divider().background(theme.border)
-                if let exportURL {
-                    ShareLink(item: exportURL, preview: SharePreview("Keel backup")) {
-                        Label("Export data", systemImage: "arrow.down.to.line")
-                            .font(KeelFont.body).foregroundStyle(theme.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .contentShape(Rectangle())
-                    }
-                    .simultaneousGesture(TapGesture().onEnded { refreshExport() })
-                } else {
-                    Button { refreshExport() } label: {
-                        Label("Prepare export", systemImage: "arrow.down.to.line")
-                            .font(KeelFont.body).foregroundStyle(theme.accent)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
-                }
+                Button { exportAndShare() } label: {
+                    Label("Export data", systemImage: "arrow.down.to.line")
+                        .font(KeelFont.body).foregroundStyle(theme.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
             }
             .background(theme.card)
             .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
@@ -180,8 +179,19 @@ struct BackupRestoreView: View {
 
     // MARK: - Actions
 
-    private func refreshExport() {
-        exportURL = try? BackupService.exportFile(context: env.context)
+    private func exportAndShare() {
+        do {
+            let url = try BackupService.exportFile(context: env.context)
+            exportFile = url
+            sharing = SharedFile(url: url)
+        } catch {
+            errorMessage = "Keel couldn't prepare the backup file.\n\n\(error.localizedDescription)"
+        }
+    }
+
+    private func removeExportFile() {
+        if let exportFile { try? FileManager.default.removeItem(at: exportFile) }
+        exportFile = nil
     }
 
     private func handleImport(_ result: Result<URL, Error>) {
@@ -208,7 +218,6 @@ struct BackupRestoreView: View {
             env.markOnboarded()   // even if the archive held no profile, she stays onboarded here
             Haptics.success()
             pending = nil
-            refreshExport()
             withAnimation { restore = .done }
         } catch {
             errorMessage = error.localizedDescription
