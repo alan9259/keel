@@ -28,7 +28,7 @@ final class OnboardingStateTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: legacyKey)
         Keychain.set("1", for: legacyKey)
 
-        let env = makeEnv(KeelSchema.makeContainer(inMemory: true))
+        let env = makeEnv(KeelSchema.makeInMemoryContainer())
 
         XCTAssertFalse(env.hasCompletedOnboarding)
         XCTAssertNil(UserDefaults.standard.object(forKey: legacyKey))   // legacy flag cleared
@@ -41,7 +41,7 @@ final class OnboardingStateTests: XCTestCase {
     /// profile plus the old flag now carries over as onboarded, dated when she joined.
     /// (Uses the UserDefaults copy: the unsigned simulator has no Keychain.)
     func testUpgradingUserWithAProfileStaysOnboarded() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let before = makeEnv(container)                       // build 52: profile, no date
         let profile = before.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
         XCTAssertNil(profile.onboardingCompletedAt)
@@ -58,7 +58,7 @@ final class OnboardingStateTests: XCTestCase {
 
     /// Without the old flag, a profile alone (quit midway) still isn't onboarded.
     func testProfileWithoutTheLegacyFlagIsNotCarriedOver() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let before = makeEnv(container)
         before.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
         XCTAssertFalse(makeEnv(container).hasCompletedOnboarding)
@@ -67,7 +67,7 @@ final class OnboardingStateTests: XCTestCase {
 
     /// Finishing onboarding is recorded on the profile and read back on the next launch.
     func testFinishingOnboardingPersistsAcrossLaunches() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let env = makeEnv(container)
         env.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
 
@@ -80,14 +80,14 @@ final class OnboardingStateTests: XCTestCase {
 
     /// Quitting partway through (her name saved, flow not finished) means onboarding again.
     func testAProfileAloneIsNotOnboarded() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         makeEnv(container).users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
         XCTAssertFalse(makeEnv(container).hasCompletedOnboarding)
     }
 
     /// Marking again (e.g. after a restore) keeps the original date.
     func testMarkingAgainKeepsTheFirstDate() {
-        let env = makeEnv(KeelSchema.makeContainer(inMemory: true))
+        let env = makeEnv(KeelSchema.makeInMemoryContainer())
         let first = Date(timeIntervalSince1970: 1_700_000_000)
         env.users.markOnboardingCompleted(at: first)
         env.users.markOnboardingCompleted(at: first.addingTimeInterval(86_400))
@@ -96,14 +96,14 @@ final class OnboardingStateTests: XCTestCase {
 
     /// Without any profile yet, marking creates one rather than dropping the record.
     func testMarkingWithNoProfileCreatesOne() {
-        let env = makeEnv(KeelSchema.makeContainer(inMemory: true))
+        let env = makeEnv(KeelSchema.makeInMemoryContainer())
         env.markOnboarded()
         XCTAssertNotNil(env.users.currentProfile()?.onboardingCompletedAt)
     }
 
     /// Delete all my data: back to onboarding, now and on the next launch.
     func testDeleteAllMyDataReturnsToOnboarding() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let env = makeEnv(container)
         env.markOnboarded()
 
@@ -116,11 +116,11 @@ final class OnboardingStateTests: XCTestCase {
     /// Restoring a backup (from inside the app) keeps this phone's onboarded record,
     /// which isn't part of the archive.
     func testRestoreKeepsThisPhonesOnboardedRecord() throws {
-        let source = makeEnv(KeelSchema.makeContainer(inMemory: true))
+        let source = makeEnv(KeelSchema.makeInMemoryContainer())
         source.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
         let data = try BackupService.exportData(context: source.context)
 
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let device = makeEnv(container)
         let onboardedAt = Date(timeIntervalSince1970: 1_700_000_000)
         device.users.markOnboardingCompleted(at: onboardedAt)
@@ -134,9 +134,9 @@ final class OnboardingStateTests: XCTestCase {
 
     /// An archive with no profile would leave none; the restore screen re-marks her.
     func testRestoreOfAnArchiveWithoutAProfileStaysOnboarded() throws {
-        let empty = makeEnv(KeelSchema.makeContainer(inMemory: true))   // kept alive: owns its container
+        let empty = makeEnv(KeelSchema.makeInMemoryContainer())   // kept alive: owns its container
         let data = try BackupService.exportData(context: empty.context)
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let device = makeEnv(container)
         device.markOnboarded()
 

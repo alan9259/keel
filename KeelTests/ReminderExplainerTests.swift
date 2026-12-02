@@ -9,7 +9,7 @@ final class ReminderExplainerTests: XCTestCase {
 
     private func makeEnv() -> AppEnvironment {
         UserDefaults.standard.removeObject(forKey: "keel.notificationExplainerPending")
-        return AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        return AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
     }
 
     func testFinishingOnboardingQueuesTheExplanationNotThePrompt() {

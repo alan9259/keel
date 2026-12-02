@@ -13,7 +13,7 @@ final class EraseAllDataTests: XCTestCase {
     }
 
     func testDeletesEverythingAndResetsTheRest() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         env.users.upsertProfile(firstName: "Mischa", email: "m@example.com", appleUserID: nil)
         env.checkIns.create(mood: .low, energy: 30, notes: "rough", symptoms: [], date: .now)
         _ = env.medications.add(name: "Oestrogel", dosage: "2 pumps", timing: "Morning", method: nil)

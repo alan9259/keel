@@ -73,5 +73,5 @@ struct AppleHealthView: View {
 
 #Preview {
     AppleHealthView {}
-        .environment(AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider()))
+        .environment(AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider()))
 }

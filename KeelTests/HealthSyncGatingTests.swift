@@ -94,7 +94,7 @@ final class HealthSyncGatingTests: XCTestCase {
     /// onboarding. Tests run on the Simulator, where the shared path treats her as
     /// connected for the demo, so this asserts the persistence the two screens rely on.
     func testConnectAppleHealthPersistsTheFlag() async {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         env.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
 
         let connected = await env.connectAppleHealth()

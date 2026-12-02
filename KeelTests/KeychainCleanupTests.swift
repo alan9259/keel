@@ -28,7 +28,7 @@ final class KeychainCleanupTests: XCTestCase {
     /// doesn't reset it: after deleting her data she's on the same install.
     @MainActor
     func testTheMarkerIsSetAndSurvivesDeleteAllMyData() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "keel.installSeen"))
         env.eraseAllData()
         XCTAssertTrue(UserDefaults.standard.bool(forKey: "keel.installSeen"))

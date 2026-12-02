@@ -87,7 +87,7 @@ final class LookingBackTests: XCTestCase {
     /// The store path: only this month's live check-ins, with their symptoms and notes.
     @MainActor
     func testCurrentReadsThisMonthFromTheStore() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         _ = env.checkIns.create(mood: .okay, energy: 60, notes: "In the month", symptoms: [], date: at(3))
         _ = env.checkIns.create(mood: .okay, energy: 60, notes: "Last month", symptoms: [], date: at(30, month: 9))
         let deleted = env.checkIns.create(mood: .okay, energy: 60, notes: "Deleted", symptoms: [], date: at(4))
@@ -102,7 +102,7 @@ final class LookingBackTests: XCTestCase {
     /// On update both are deleted, and neither comes back from a backup.
     @MainActor
     func testGeneratedTextIsDeletedAndNotRestored() throws {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         env.context.insert(DailySummary(day: .now, text: "A reflection", source: .ai, ownerID: "o"))
         env.context.insert(DailySummary(day: .now.adding(days: -3), text: "Another", source: .deterministic, ownerID: "o"))
         env.context.insert(ChatMessage(role: .assistant, text: "A companion reply", ownerID: "o"))

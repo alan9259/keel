@@ -30,7 +30,7 @@ final class PatternEngineTests: XCTestCase {
     /// detectors used and checks nothing pairs them.
     @MainActor
     func testNoFindingLinksTwoMeasures() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let context = container.mainContext
         let today = Date.now.startOfDay
         for i in 0..<40 {
@@ -61,7 +61,7 @@ final class PatternEngineTests: XCTestCase {
     /// the cycle stats now: spotting can't start a cycle.
     @MainActor
     func testSpottingDoesNotCreateAFalseCycleRange() {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         let repo = CycleRepository(context: container.mainContext, ownerID: TestStore.ownerID)
         let today = Date.now.startOfDay
         for start in [-84, -56, -28] { repo.setFlow(.medium, on: today.adding(days: start)) }  // 28 and 28

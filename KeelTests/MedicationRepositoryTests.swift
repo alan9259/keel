@@ -13,7 +13,7 @@ final class MedicationRepositoryTests: XCTestCase {
     private var repo: MedicationRepository!
 
     override func setUpWithError() throws {
-        container = KeelSchema.makeContainer(inMemory: true)
+        container = KeelSchema.makeInMemoryContainer()
         context = container.mainContext
         repo = MedicationRepository(context: context, ownerID: { "test-owner" })
     }

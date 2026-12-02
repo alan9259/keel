@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import SwiftData
 
 /// Central definition of the SwiftData schema + container construction.
@@ -36,59 +37,183 @@ enum KeelSchema {
 
     static var schema: Schema { Schema(versionedSchema: KeelSchemaV1.self) }
 
-    /// Creates the app container. `inMemory` is used by tests and previews.
-    ///
-    /// A versioned schema + migration plan is wired in from the start so releases
-    /// have a real upgrade path: additive changes migrate automatically (lightweight),
-    /// and a destructive change gets a `MigrationStage` in `KeelMigrationPlan`
-    /// rather than a data-losing reset.
-    static func makeContainer(inMemory: Bool = false) -> ModelContainer {
-        // TWO stores, both local-only (CloudKit mirroring OFF): the main store for
-        // user-entered data (may sync to a first-party backend later) and a separate,
-        // unnamed-default... no: the main store keeps the DEFAULT url (so existing data
-        // stays put) and the HEALTH store is a named, separate file for Apple Health
-        // imports. Health models are not `RemoteMappable`, so health data is
-        // structurally excluded from any sync (App Store Guideline 5.1.3(ii)). Nothing
-        // syncs today regardless (the `SyncProvider`/`SyncEngine` path is a no-op).
-        let main = ModelConfiguration(schema: Schema(mainModels), isStoredInMemoryOnly: inMemory,
+    /// An in-memory container for tests and previews. The app itself opens its stores
+    /// with `openStores()`.
+    static func makeInMemoryContainer() -> ModelContainer {
+        let main = ModelConfiguration(schema: Schema(mainModels), isStoredInMemoryOnly: true,
                                       cloudKitDatabase: .none)
-        let health = ModelConfiguration("health", schema: Schema(healthModels), isStoredInMemoryOnly: inMemory,
+        let health = ModelConfiguration("health", schema: Schema(healthModels), isStoredInMemoryOnly: true,
                                         cloudKitDatabase: .none)
         do {
             return try ModelContainer(for: schema, migrationPlan: KeelMigrationPlan.self,
                                       configurations: main, health)
         } catch {
-            // The local store is a cache (the sync backend is the source of truth).
-            // If it can't be opened — most often an on-disk store left by an earlier
-            // build whose schema no longer lines up, with no migration stage between
-            // them — rebuild it rather than trapping the whole app on launch. A fresh
-            // store always opens (the schema itself is valid), so this recovers the
-            // upgrade path instead of hard-crashing testers.
-            //
-            // NOTE: this rebuild RESETS local data. That's acceptable while the app is
-            // in internal testing with disposable data. BEFORE a public launch (real
-            // users, real data), add proper `MigrationStage`s to `KeelMigrationPlan`
-            // for each shipped schema change and make this reset a true last resort,
-            // so an upgrade never silently wipes someone's history.
-            if !inMemory {
-                NSLog("Keel: SwiftData store could not be opened (%@). Rebuilding the local store(s).", String(describing: error))
-                destroyStore(at: main.url)
-                destroyStore(at: health.url)
-                if let container = try? ModelContainer(for: schema, migrationPlan: KeelMigrationPlan.self,
-                                                       configurations: main, health) {
-                    return container
-                }
-            }
-            fatalError("Failed to create ModelContainer: \(error)")
+            fatalError("Failed to create an in-memory ModelContainer: \(error)")
         }
     }
 
-    /// Removes the SQLite store and its write-ahead-log sidecars.
-    private static func destroyStore(at url: URL) {
-        let fm = FileManager.default
-        for suffix in ["", "-wal", "-shm"] {
-            try? fm.removeItem(at: URL(fileURLWithPath: url.path + suffix))
+    /// Opens her two on-disk stores, both local-only (CloudKit mirroring off): the main
+    /// store for what she enters, at SwiftData's default URL where every build has kept
+    /// it, and a separate "health" store for Apple Health imports. Health models are not
+    /// `RemoteMappable`, so health data is structurally excluded from the entry sync
+    /// path (App Store Guideline 5.1.3(ii)).
+    ///
+    /// This NEVER deletes the main store. Builds up to 59 deleted both stores whenever
+    /// the open failed, and an open fails for reasons that leave her data intact on disk:
+    /// a full phone during a schema migration, a damaged health store, a file it can't
+    /// read yet. If the open fails, the health store (re-importable from Apple Health) is
+    /// rebuilt and the open retried; if it still fails, she gets `StoreRecoveryView` and
+    /// her entries stay exactly as they are.
+    ///
+    /// `folder` puts both stores in one folder (tests); nil is the app's real location.
+    static func openStores(in folder: URL? = nil) -> StoreOpenResult {
+        let (main, health) = configurations(in: folder)
+        let outcome = StoreOpening.open(
+            attempt: {
+                try ModelContainer(for: schema, migrationPlan: KeelMigrationPlan.self,
+                                   configurations: main, health)
+            },
+            discardHealthStore: { removeStoreFiles(at: health.url) },
+            classify: { error in
+                StoreOpening.reason(errorDescription: String(describing: error),
+                                    availableBytes: availableBytes(near: main.url))
+            }
+        )
+        switch outcome {
+        case .opened(let container, let rebuiltHealthStore):
+            if rebuiltHealthStore {
+                storeLog.error("Health store could not be opened; rebuilt it (Apple Health re-imports it). Her entries are untouched.")
+            }
+            return .opened(container, rebuiltHealthStore: rebuiltHealthStore)
+        case .failed(let failure):
+            storeLog.error("Store could not be opened (\(failure.detail, privacy: .public)). Nothing was deleted.")
+            return .failed(failure)
         }
+    }
+
+    /// "Start fresh" on `StoreRecoveryView`, only ever at her request: move both stores
+    /// (with their -wal/-shm files, which hold committed data) into a dated folder under
+    /// "Set aside", so Keel opens empty while her old entries stay on this phone for
+    /// support to recover. Moves, never deletes. Returns the folder they went to.
+    @discardableResult
+    static func setAsideStores(in folder: URL? = nil, now: Date = .now) throws -> URL {
+        let (main, health) = configurations(in: folder)
+        let fm = FileManager.default
+        let stamp = setAsideStamp.string(from: now)
+        let destination = main.url.deletingLastPathComponent()
+            .appendingPathComponent("Set aside", isDirectory: true)
+            .appendingPathComponent(stamp, isDirectory: true)
+        try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+        for store in [main.url, health.url] {
+            for file in storeFiles(at: store) where fm.fileExists(atPath: file.path) {
+                try fm.moveItem(at: file, to: destination.appendingPathComponent(file.lastPathComponent))
+            }
+        }
+        return destination
+    }
+
+    /// The real configurations when `folder` is nil, built exactly as every shipped build
+    /// built them (so the files and their names never move); explicit URLs in `folder`.
+    private static func configurations(in folder: URL?) -> (main: ModelConfiguration, health: ModelConfiguration) {
+        guard let folder else {
+            return (ModelConfiguration(schema: Schema(mainModels), isStoredInMemoryOnly: false,
+                                       cloudKitDatabase: .none),
+                    ModelConfiguration("health", schema: Schema(healthModels), isStoredInMemoryOnly: false,
+                                       cloudKitDatabase: .none))
+        }
+        return (ModelConfiguration(schema: Schema(mainModels),
+                                   url: folder.appendingPathComponent("default.store"), cloudKitDatabase: .none),
+                ModelConfiguration("health", schema: Schema(healthModels),
+                                   url: folder.appendingPathComponent("health.store"), cloudKitDatabase: .none))
+    }
+
+    /// The SQLite store and its write-ahead-log sidecars.
+    private static func storeFiles(at url: URL) -> [URL] {
+        ["", "-wal", "-shm"].map { URL(fileURLWithPath: url.path + $0) }
+    }
+
+    private static func removeStoreFiles(at url: URL) {
+        for file in storeFiles(at: url) { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Free space for important work on the volume holding the stores (nil if unknown).
+    private static func availableBytes(near url: URL) -> Int64? {
+        let values = try? url.deletingLastPathComponent()
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        return values?.volumeAvailableCapacityForImportantUsage
+    }
+
+    private static let setAsideStamp: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd HHmmss"
+        return f
+    }()
+
+    private static let storeLog = Logger(subsystem: "com.keel", category: "store")
+}
+
+/// Result of opening the on-disk stores at launch.
+enum StoreOpenResult {
+    case opened(ModelContainer, rebuiltHealthStore: Bool)
+    case failed(StoreOpenFailure)
+}
+
+/// Why the stores couldn't be opened. Her data is still on disk in every case.
+struct StoreOpenFailure: Equatable, Error {
+    enum Reason: Equatable {
+        /// The phone is (nearly) out of space, which stops a schema migration.
+        case lowStorage
+        /// Anything else: a damaged file, one that can't be read yet, a schema mismatch.
+        case couldNotOpen
+    }
+
+    let reason: Reason
+    /// The underlying error, for the log only.
+    let detail: String
+}
+
+/// The open-and-recover decision, kept pure so every branch is unit tested without
+/// SwiftData or a real disk (see `StoreOpeningTests`).
+enum StoreOpening {
+    enum Outcome<Container> {
+        case opened(Container, rebuiltHealthStore: Bool)
+        case failed(StoreOpenFailure)
+    }
+
+    /// Below this much free space, a failed open is put down to storage. iOS warns about
+    /// storage at around this level too, and a migration needs room to write.
+    static let lowStorageBytes: Int64 = 200 * 1024 * 1024
+
+    /// Try to open; on failure rebuild only the health store and try once more; on a
+    /// second failure report why. Nothing here can remove the main store.
+    static func open<Container>(
+        attempt: () throws -> Container,
+        discardHealthStore: () -> Void,
+        classify: (Error) -> StoreOpenFailure.Reason
+    ) -> Outcome<Container> {
+        do {
+            return .opened(try attempt(), rebuiltHealthStore: false)
+        } catch let first {
+            discardHealthStore()
+            do {
+                return .opened(try attempt(), rebuiltHealthStore: true)
+            } catch let second {
+                let lowStorage = classify(first) == .lowStorage || classify(second) == .lowStorage
+                return .failed(StoreOpenFailure(reason: lowStorage ? .lowStorage : .couldNotOpen,
+                                                detail: String(describing: second)))
+            }
+        }
+    }
+
+    /// Low storage if there's little free space, or if the error says the disk is full
+    /// (SQLite error 13). SwiftData wraps the SQLite error in an opaque `SwiftDataError`,
+    /// so its description is the only place that cause shows; free space is the main test.
+    static func reason(errorDescription: String, availableBytes: Int64?) -> StoreOpenFailure.Reason {
+        if let availableBytes, availableBytes < lowStorageBytes { return .lowStorage }
+        let text = errorDescription.lowercased()
+        if text.contains("disk is full") || text.contains("nssqliteerrordomain=13") { return .lowStorage }
+        return .couldNotOpen
     }
 }
 

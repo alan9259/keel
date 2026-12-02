@@ -32,7 +32,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
     // MARK: Import
 
     func testImportIsIdempotentAndRefreshesTheLevel() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var s = HealthSnapshot(); s.menstrualFlow = [day: .light, day.adding(days: -1): .medium]
         env.ingestHealthSnapshot(s)
         env.ingestHealthSnapshot(s)
@@ -78,17 +78,17 @@ final class AppleHealthPeriodsTests: XCTestCase {
     /// Positive control: the same days logged in Keel DO drive the estimate and the
     /// pattern, so the test below would catch a leak.
     func testControlTheSameDaysLoggedInKeelDriveEstimateAndPattern() {
-        let regular = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let regular = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         for (d, level) in flow(regularStarts) { regular.cycle.setFlow(level, on: d) }
         XCTAssertTrue(regular.cycle.stats(now: .now).canEstimate)
 
-        let irregular = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let irregular = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         for (d, level) in flow(irregularStarts) { irregular.cycle.setFlow(level, on: d) }
         XCTAssertEqual(PatternEngine.build(context: irregular.context).findings().map(\.kind), [.cycleVariability])
     }
 
     func testImportedPeriodsNeverFeedTheEstimateOrPatterns() {
-        let regular = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let regular = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var s = HealthSnapshot(); s.menstrualFlow = flow(regularStarts)
         regular.ingestHealthSnapshot(s)
         let stats = regular.cycle.stats(now: .now)
@@ -97,7 +97,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
         XCTAssertNil(stats.estimatedWindow())
         XCTAssertEqual(regular.cycle.estimatedPhase(on: .now), .unknown)
 
-        let irregular = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let irregular = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var t = HealthSnapshot(); t.menstrualFlow = flow(irregularStarts)
         irregular.ingestHealthSnapshot(t)
         XCTAssertTrue(PatternEngine.build(context: irregular.context).findings().isEmpty)
@@ -108,7 +108,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
     /// Regression (review): a period day she deleted in Apple Health (or changed to
     /// "none") stayed on the Cycle screen. Within the read window, it's now removed.
     func testDayDeletedInAppleHealthIsRemoved() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var s = HealthSnapshot()
         s.menstrualFlow = [day: .light, day.adding(days: -1): .medium]
         s.flowWindowStart = day.adding(days: -30)
@@ -125,7 +125,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
 
     /// Days older than the read window are left alone (the read didn't cover them).
     func testDaysBeforeTheWindowAreKept() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var s = HealthSnapshot(); s.menstrualFlow = [day.adding(days: -400): .medium]
         env.ingestHealthSnapshot(s)
         s.menstrualFlow = [:]; s.flowWindowStart = day.adding(days: -365)
@@ -136,7 +136,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
     /// Without a window (her answer for periods isn't known yet, or periods are switched
     /// off) an empty read removes nothing.
     func testNoWindowMeansNothingIsRemoved() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var s = HealthSnapshot(); s.menstrualFlow = [day: .light]
         env.ingestHealthSnapshot(s)
         env.ingestHealthSnapshot(HealthSnapshot())
@@ -162,7 +162,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
             }
         }
         let source = Source()
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true),
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
                                  provider: NoopSyncProvider(), health: source)
         env.users.setHealthKitAuthorized(true)
         env.context.insert(HealthFlowSample(date: day.adding(days: -2), flowLevel: .medium, ownerID: "o"))
@@ -184,7 +184,7 @@ final class AppleHealthPeriodsTests: XCTestCase {
     // MARK: Removal
 
     func testRemoveImportedAndDeleteAllClearImportedPeriods() {
-        let env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
         var s = HealthSnapshot(); s.menstrualFlow = [day: .light]
         env.ingestHealthSnapshot(s)
         env.healthIngestor.purgeAllImportedHealthData()

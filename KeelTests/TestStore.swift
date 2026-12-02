@@ -13,7 +13,7 @@ enum TestStore {
     private static var retained: [ModelContainer] = []
 
     static func makeContext() -> ModelContext {
-        let container = KeelSchema.makeContainer(inMemory: true)
+        let container = KeelSchema.makeInMemoryContainer()
         retained.append(container)
         return container.mainContext
     }

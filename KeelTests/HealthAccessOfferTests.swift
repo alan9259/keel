@@ -34,7 +34,7 @@ final class HealthAccessOfferTests: XCTestCase {
     override func setUp() async throws {
         clearOfferDefaults()
         source = Source()
-        env = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true),
+        env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
                              provider: NoopSyncProvider(), health: source)
         env.markOnboarded()                                        // a returning user
         env.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
@@ -113,7 +113,7 @@ final class HealthAccessOfferTests: XCTestCase {
     /// Includes a reinstall: the database (and its onboarded record) is gone, so she
     /// onboards again and connects there.
     func testNothingOfferedBeforeOnboardingWhichHasItsOwnConnectStep() async {
-        let notOnboarded = AppEnvironment(container: KeelSchema.makeContainer(inMemory: true),
+        let notOnboarded = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
                                           provider: NoopSyncProvider(), health: source)
         source.status = .shouldRequest
         let offer5 = await notOnboarded.checkHealthAccessOnLaunch()

@@ -52,5 +52,5 @@ struct PathwayView: View {
 
 #Preview {
     PathwayView {}
-        .environment(AppEnvironment(container: KeelSchema.makeContainer(inMemory: true), provider: NoopSyncProvider()))
+        .environment(AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider()))
 }
