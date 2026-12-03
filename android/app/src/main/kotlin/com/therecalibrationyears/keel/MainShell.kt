@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInVertically
@@ -37,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
@@ -80,6 +82,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.window.DialogProperties
 import com.therecalibrationyears.keel.designsystem.KeelFont
 import com.therecalibrationyears.keel.home.HomeActions
+import com.therecalibrationyears.keel.platform.PlayReview
 import com.therecalibrationyears.keel.home.HomeData
 import com.therecalibrationyears.keel.home.HomeDestination
 import com.therecalibrationyears.keel.home.HomeScreen
@@ -188,6 +191,8 @@ fun MainShell(controller: KeelAppController) {
     var slideEditingId by remember { mutableStateOf<String?>(null) }
     var request by remember { mutableStateOf<CheckInRequest?>(null) }
     var lastRequest by remember { mutableStateOf<CheckInRequest?>(null) }
+    /** The Health Connect offer on launch, if any (here so the review ask can see it). */
+    var healthOffer by remember { mutableStateOf(HealthOffer.NONE) }
     var toast by remember { mutableStateOf<ToastData?>(null) }
     LaunchedEffect(toast) { if (toast != null) { delay(2_400); toast = null } }
 
@@ -296,7 +301,8 @@ fun MainShell(controller: KeelAppController) {
 
             ReminderExplainer(controller)
             ExactTimingOffer(controller)
-            HealthAccessOffer(controller)
+            HealthAccessOffer(controller, healthOffer) { healthOffer = it }
+            ReviewAsk(controller, entryOpen = request != null || slideDay != null, healthOfferShowing = healthOffer != HealthOffer.NONE)
 
             toast?.let {
                 Box(
@@ -388,15 +394,14 @@ private fun StandInScreen(title: String, onBack: () -> Unit) {
  * so "Continue" is its only button; the choice is made there.
  */
 @Composable
-private fun HealthAccessOffer(controller: KeelAppController) {
+private fun HealthAccessOffer(controller: KeelAppController, offer: HealthOffer, setOffer: (HealthOffer) -> Unit) {
     val theme = LocalKeelTheme.current
     val scope = rememberCoroutineScope()
-    var offer by remember { mutableStateOf(HealthOffer.NONE) }
     LaunchedEffect(Unit) {
         if (!controller.claimHealthOfferCheck()) return@LaunchedEffect
         delay(1_200)
         if (controller.notificationExplainerPending.first()) return@LaunchedEffect
-        offer = if (DebugHarness.forceHealthOffer) HealthOffer.CONNECT else controller.checkHealthAccessOnLaunch()
+        setOffer(if (DebugHarness.forceHealthOffer) HealthOffer.CONNECT else controller.checkHealthAccessOnLaunch())
     }
     if (offer == HealthOffer.NONE) return
     val reconnect = offer == HealthOffer.RECONNECT
@@ -420,7 +425,7 @@ private fun HealthAccessOffer(controller: KeelAppController) {
         confirmButton = {
             TextButton(onClick = {
                 val answered = offer
-                offer = HealthOffer.NONE
+                setOffer(HealthOffer.NONE)
                 scope.launch {
                     controller.answerHealthOffer(answered)
                     controller.connectHealth()
@@ -477,6 +482,32 @@ private fun ReminderExplainer(controller: KeelAppController) {
  * Android would deliver late, once. It waits for the form to close, so it doesn't land on top
  * of it.
  */
+/**
+ * Google Play's review card, a moment after the new entry she just saved has closed (iOS
+ * `MainView.askForReview`). If something else is on screen by then, her next new entry
+ * tries again.
+ */
+@Composable
+private fun ReviewAsk(controller: KeelAppController, entryOpen: Boolean, healthOfferShowing: Boolean) {
+    val pending by controller.reviewAskPending.collectAsStateWithLifecycle()
+    val offerShowing by rememberUpdatedState(healthOfferShowing)
+    val activity = LocalActivity.current
+    // The ask outlives this effect, which restarts once the ask is recorded.
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(pending, entryOpen) {
+        if (!pending || entryOpen) return@LaunchedEffect
+        delay(1_000)
+        val busy = offerShowing || controller.notificationExplainerPending.first() || controller.exactTimingOfferPending.value
+        if (activity == null || busy) {
+            controller.skipReviewAsk()
+            DebugHarness.reviewSkipped()
+            return@LaunchedEffect
+        }
+        scope.launch { DebugHarness.reviewAsked(PlayReview.request(activity)) }
+        controller.recordReviewAsked()
+    }
+}
+
 @Composable
 private fun ExactTimingOffer(controller: KeelAppController) {
     val scope = rememberCoroutineScope()

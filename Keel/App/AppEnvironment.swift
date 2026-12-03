@@ -612,6 +612,28 @@ final class AppEnvironment {
         Task { await sync.syncNow() }
     }
 
+    // MARK: App Store review
+
+    /// Whether the entry she just saved is the moment to ask for a review (`ReviewPrompt`).
+    func shouldAskForReview(afterSaving mood: Mood, isNewEntry: Bool, now: Date = .now) -> Bool {
+        ReviewPrompt.shouldAsk(.init(
+            now: now,
+            onboardedAt: users.currentProfile()?.onboardingCompletedAt,
+            checkInDays: checkIns.trackingDayCount(startDate: now),
+            savedMood: mood,
+            isNewEntry: isNewEntry,
+            lastAskedAt: settings.reviewAskedAt,
+            lastAskedVersion: settings.reviewAskedVersion,
+            appVersion: DeviceContext.shortVersion
+        ))
+    }
+
+    /// Keel has handed the ask to iOS. Recorded whether or not iOS shows it: Keel can't tell.
+    func recordReviewAsked(now: Date = .now) {
+        settings.reviewAskedAt = now
+        settings.reviewAskedVersion = DeviceContext.shortVersion
+    }
+
     /// Move every locally-owned row from one `ownerID` to another when she upgrades a
     /// "continue on this device" identity to a real Sign in with Apple account, so her
     /// existing data follows the new owner id. Local queries don't filter by owner, so

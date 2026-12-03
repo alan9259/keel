@@ -15,6 +15,7 @@ coroutines = "1.11.0"
 healthConnect = "1.1.0"
 biometric = "1.1.0"
 work = "2.12.0"
+playReview = "2.0.2" # Google Maven, checked 3 Dec 2026
 junit = "4.13.2"
 robolectric = "4.17"
 splashscreen = "1.2.0"
@@ -53,6 +54,7 @@ health-connect = { module = "androidx.health.connect:connect-client", version.re
 biometric = { module = "androidx.biometric:biometric", version.ref = "biometric" }
 work-runtime = { module = "androidx.work:work-runtime-ktx", version.ref = "work" }
 work-testing = { module = "androidx.work:work-testing", version.ref = "work" }
+play-review = { module = "com.google.android.play:review-ktx", version.ref = "playReview" }
 junit = { module = "junit:junit", version.ref = "junit" }
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 

@@ -735,4 +735,78 @@ class KeelAppControllerTests {
         assertEquals(com.therecalibrationyears.keel.settings.RestoreOutcome.Refused(null), app.backupActions.restorePending())
         assertEquals("Rose", db.userProfiles().current()!!.firstName)
     }
+
+    // Port of KeelTests/ReviewPromptTests.swift (`ReviewPromptEnvironmentTests`): the rule is fed
+    // her real records and settings, and an ask is recorded.
+
+    private val today: LocalDate get() = clock.now().atZone(clock.zone()).toLocalDate()
+
+    /** Onboarded `onboardedDaysAgo` days ago (null: not yet), with two check-ins on each of `checkInDays` days. */
+    private suspend fun reviewCandidate(onboardedDaysAgo: Long?, checkInDays: Int): KeelAppController {
+        val app = launch()
+        app.saveFirstName("Mischa")
+        val owner = LocalIdentity(prefs)::ownerId
+        onboardedDaysAgo?.let {
+            UserRepository(db.userProfiles(), owner, clock) { device }.markOnboardingCompleted(at = clock.now().minus(java.time.Duration.ofDays(it)))
+        }
+        val checkIns = CheckInRepository(db.checkIns(), owner, clock)
+        for (offset in 0 until checkInDays) for (hour in listOf(9, 20)) {
+            checkIns.create(Mood.OKAY, 50, null, emptyList(), today.minusDays(offset.toLong()).atTime(hour, 0).atZone(clock.zone()).toInstant())
+        }
+        return app
+    }
+
+    @Test fun asksOnceSheHasUsedKeelAWhile() = runBlocking {
+        val app = reviewCandidate(onboardedDaysAgo = 20, checkInDays = 3)
+        assertTrue(app.shouldAskForReview(Mood.GOOD, isNewEntry = true))
+        assertFalse(app.shouldAskForReview(Mood.LOW, isNewEntry = true))
+    }
+
+    @Test fun countsDaysNotEntries() = runBlocking {
+        val app = reviewCandidate(onboardedDaysAgo = 20, checkInDays = 2) // four entries, two days
+        assertFalse(app.shouldAskForReview(Mood.GOOD, isNewEntry = true))
+    }
+
+    @Test fun notForSomeoneNew() = runBlocking {
+        assertFalse(reviewCandidate(onboardedDaysAgo = 3, checkInDays = 3).shouldAskForReview(Mood.GOOD, isNewEntry = true))
+    }
+
+    @Test fun notBeforeSheHasFinishedOnboarding() = runBlocking {
+        assertFalse(reviewCandidate(onboardedDaysAgo = null, checkInDays = 3).shouldAskForReview(Mood.GOOD, isNewEntry = true))
+    }
+
+    /** The real save queues the ask for a new entry on a good day, not for an edit or a low day. */
+    @Test fun savingANewEntryQueuesTheAsk() = runBlocking {
+        val app = reviewCandidate(onboardedDaysAgo = 20, checkInDays = 3)
+        app.saveCheckIn(CheckInRequest(Mood.LOW, today), CheckInDraft())
+        assertFalse(app.reviewAskPending.value)
+        val existing = CheckInRepository(db.checkIns(), LocalIdentity(prefs)::ownerId, clock).all().first().id
+        app.saveCheckIn(CheckInRequest(Mood.GOOD, today, editingId = existing), CheckInDraft())
+        assertFalse("an edit", app.reviewAskPending.value)
+        app.saveCheckIn(CheckInRequest(Mood.GOOD, today), CheckInDraft())
+        assertTrue(app.reviewAskPending.value)
+        app.skipReviewAsk() // something else was on screen
+        assertFalse(app.reviewAskPending.value)
+        assertEquals("skipping isn't asking", null, SettingsStore(prefs).reviewAskedAt.first())
+    }
+
+    @Test fun askingIsRememberedSoThisVersionDoesntAskAgain() = runBlocking {
+        val app = reviewCandidate(onboardedDaysAgo = 20, checkInDays = 3)
+        app.saveCheckIn(CheckInRequest(Mood.GOOD, today), CheckInDraft())
+        app.recordReviewAsked()
+        assertFalse(app.reviewAskPending.value)
+        assertEquals("1.0.0", SettingsStore(prefs).reviewAskedVersion.first())
+        assertEquals(clock.now(), SettingsStore(prefs).reviewAskedAt.first())
+        assertFalse(app.shouldAskForReview(Mood.GOOD, isNewEntry = true))
+        assertFalse("after a relaunch too", launch().shouldAskForReview(Mood.GOOD, isNewEntry = true))
+    }
+
+    /** "Delete all my data" starts her records again; it doesn't make Keel ask sooner. */
+    @Test fun deletingHerDataKeepsWhenKeelLastAsked() = runBlocking {
+        val app = reviewCandidate(onboardedDaysAgo = 20, checkInDays = 3)
+        app.recordReviewAsked()
+        app.eraseAllData()
+        assertEquals("1.0.0", SettingsStore(prefs).reviewAskedVersion.first())
+        assertEquals(clock.now(), SettingsStore(prefs).reviewAskedAt.first())
+    }
 }

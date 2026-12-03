@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.biometric) // BiometricPrompt for the app lock
     api(libs.health.connect) // Health Connect: the permission contract is used by the app
+    implementation(libs.play.review) // Google Play In-App Review, for PlayReview
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
 }

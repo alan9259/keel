@@ -238,6 +238,13 @@ create_account, pathway, health, ready). For a truly fresh start:
   `adb shell appops set --uid com.therecalibrationyears.keel SCHEDULE_EXACT_ALARM default`
   (per uid, as Android's switch sets it; this also stops Keel and drops its alarms, as a real
   revoke does).
+- **Review ask** (`ReviewPrompt`, same rule as iOS): Google Play's In-App Review card, a second
+  after a new entry closes, once she's had Keel 14 days and checked in on 3 days, never after a
+  low or difficult day, once per version and 120 days apart. Play shows the card only for an
+  install from Play (internal testing track included), so an emulator or sideloaded build never
+  shows it, whatever Keel decides. Check the decision with `pm clear`, then
+  `--ez uitOnboarded true --ez uitReviewPrompt true` (add `--ez uitReviewAskedThisVersion true`
+  for the "already asked" case) and `adb logcat -s KEEL_REVIEW`.
 - **Dates on screen** use `HomeFormats`-style skeletons (`DateFormat.getBestDateTimePattern`)
   so they follow her locale like iOS `.dateTime` formats; one-decimal numbers use
   `formatOneDecimal` (iOS `%.1f` rounds ties to even).

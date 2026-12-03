@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.therecalibrationyears.keel.domain.ReminderConfig
+import java.time.Instant
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -87,6 +88,10 @@ class SettingsStore(private val store: DataStore<Preferences>) {
     /** Android only: she has been told, once, how to get reminders on time (plan D25). */
     val exactTimingOffered: Flow<Boolean> = store.data.map { it[EXACT_TIMING_OFFERED] ?: false }
 
+    /** When Keel last asked for a Play review, and in which version (iOS `reviewAskedAt`, `ReviewPrompt`). */
+    val reviewAskedAt: Flow<Instant?> = store.data.map { prefs -> prefs[REVIEW_ASKED_AT]?.let(Instant::ofEpochMilli) }
+    val reviewAskedVersion: Flow<String?> = store.data.map { it[REVIEW_ASKED_VERSION] }
+
     suspend fun setColourModeRaw(raw: String) = store.edit { it[COLOUR_MODE] = raw }
     suspend fun setThemeId(id: String) = store.edit { it[THEME_ID] = id }
     suspend fun setHaptics(on: Boolean) = store.edit { it[HAPTICS] = on }
@@ -107,6 +112,10 @@ class SettingsStore(private val store: DataStore<Preferences>) {
     suspend fun setMedicineNamesInReminders(on: Boolean) = store.edit { it[MED_NAMES_IN_REMINDERS] = on }
     suspend fun setNotificationPermissionAsked(asked: Boolean) = store.edit { it[NOTIFICATION_PERMISSION_ASKED] = asked }
     suspend fun setExactTimingOffered(offered: Boolean) = store.edit { it[EXACT_TIMING_OFFERED] = offered }
+    suspend fun setReviewAsked(at: Instant, version: String) = store.edit {
+        it[REVIEW_ASKED_AT] = at.toEpochMilli()
+        it[REVIEW_ASKED_VERSION] = version
+    }
     suspend fun setDisabledHealthItemIds(ids: Set<String>) = store.edit { it[DISABLED_HEALTH_ITEMS] = ids }
     suspend fun setHealthConnectOfferDeclined(on: Boolean) = store.edit { it[HEALTH_OFFER_DECLINED] = on }
     suspend fun setHealthReconnectOfferAnswered(on: Boolean) = store.edit { it[HEALTH_RECONNECT_ANSWERED] = on }
@@ -121,8 +130,9 @@ class SettingsStore(private val store: DataStore<Preferences>) {
     /**
      * Back to a fresh install's preferences ("Delete all my data"; iOS `resetToDefaults`).
      * Each setting is cleared, so its default applies. Kept: the symptom catalog version (the
-     * built-ins are re-seeded straight after) and whether Keel has asked Android for
-     * notification permission, which is the phone's state, not hers.
+     * built-ins are re-seeded straight after), whether Keel has asked Android for
+     * notification permission, which is the phone's state, not hers, and when Keel last asked
+     * for a review: starting her records again doesn't make asking again sooner any kinder.
      */
     suspend fun resetToDefaults() = store.edit { prefs ->
         listOf(
@@ -156,5 +166,7 @@ class SettingsStore(private val store: DataStore<Preferences>) {
         private val HEALTH_RECONNECT_ANSWERED = booleanPreferencesKey("keel.healthReconnectAnswered")
         private val HC_ASKED = stringSetPreferencesKey("keel.hcAskedPermissions")
         private val HC_FIRST_MENSTRUATION_GRANT = longPreferencesKey("keel.hcFirstMenstruationGrantAt")
+        private val REVIEW_ASKED_AT = longPreferencesKey("keel.reviewAskedAt")
+        private val REVIEW_ASKED_VERSION = stringPreferencesKey("keel.reviewAskedVersion")
     }
 }

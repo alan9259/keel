@@ -52,6 +52,12 @@ enum DebugHarness {
     /// Simulate picking a mood in the entry slide → hands off to the detail step.
     static var entryHandoff: Bool { args.contains("-uitEntryHandoff") }
 
+    /// Seed someone due a review ask (onboarded 20 days ago, check-ins on six days, never
+    /// asked), then run Home's real path for a new "Good" entry saved and closed. Logged
+    /// as KEEL_REVIEW under com.keel/probe. Add `-uitReviewAskedThisVersion` to seed an
+    /// ask already made in this version (200 days ago), which must not ask again.
+    static var reviewPrompt: Bool { args.contains("-uitReviewPrompt") }
+
     /// Auto-open the "more" symptom picker from the check-in for screenshots.
     /// The composer and edit hooks below both live inside it.
     static var showSymptomPicker: Bool {
@@ -452,6 +458,22 @@ enum DebugHarness {
                 env.context.insert(ActivityLog(date: day, activityID: "sleep", amount: sleeps[i], ownerID: env.auth.ownerID))
             }
             try? env.context.save()
+        }
+
+        if args.contains("-uitReviewPrompt") {
+            env.auth.continueLocally()
+            _ = env.users.upsertProfile(firstName: "there", email: nil, appleUserID: nil)
+            env.users.markOnboardingCompleted(at: Date.now.adding(days: -20))
+            env.markOnboarded() // keeps the date above; updates the mirror
+            for day in 1...6 {
+                env.context.insert(CheckIn(date: Date.now.startOfDay.adding(days: -day).addingTimeInterval(9 * 3600),
+                                           mood: .okay, energy: 50, ownerID: env.auth.ownerID))
+            }
+            try? env.context.save()
+            let askedThisVersion = args.contains("-uitReviewAskedThisVersion")
+            env.settings.reviewAskedAt = askedThisVersion ? Date.now.adding(days: -200) : nil
+            env.settings.reviewAskedVersion = askedThisVersion ? DeviceContext.shortVersion : nil
+            probe("KEEL_REVIEW seeded checkInDays=\(env.checkIns.trackingDayCount(startDate: .now)) askedThisVersion=\(askedThisVersion) version=\(DeviceContext.shortVersion)")
         }
 
         if args.contains("-uitPrintCounts") {
@@ -1188,6 +1210,11 @@ enum DebugHarness {
     }
 
     private static let probeLog = Logger(subsystem: "com.keel", category: "probe")
+
+    /// A probe line under com.keel/probe (read with `log show`).
+    static func probe(_ message: String) {
+        probeLog.notice("\(message, privacy: .public)")
+    }
 
     private static func tempFileCount(_ pathExtension: String) -> Int {
         let files = (try? FileManager.default.contentsOfDirectory(

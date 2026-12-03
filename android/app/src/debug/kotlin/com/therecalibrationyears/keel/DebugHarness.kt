@@ -31,6 +31,8 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *   uitHealthOffer true      Home offers "Connect to Health Connect?" (iOS -uitHealthOffer)
  *   uitHealthSeed true       write a known week into Health Connect (DebugHealth lists the values)
  *   uitHealthProbe true      log what Keel reads from Health Connect as KEEL_HEALTH lines
+ *   uitReviewPrompt true     someone due a review ask saves a new "Good" entry; logs KEEL_REVIEW
+ *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
  *
  * Never compiled into release builds (see src/release).
  */
@@ -66,6 +68,7 @@ object DebugHarness {
 
     /** `--ez uitCycleSheet true`: the Cycle screen opens the log sheet for two days ago. */
     private var cycleSheet = false
+    private var reviewAskedThisVersion = false
 
     fun cycleSheetDay(clock: KeelClock): LocalDate? =
         if (cycleSheet) clock.now().atZone(clock.zone()).toLocalDate().minusDays(2) else null
@@ -86,9 +89,10 @@ object DebugHarness {
         initialRoute = MainRoute.fromDebugName(intent.getStringExtra("uitRoute"))
         cycleSheet = intent.getBooleanExtra("uitCycleSheet", false)
         forceHealthOffer = intent.getBooleanExtra("uitHealthOffer", false)
+        reviewAskedThisVersion = intent.getBooleanExtra("uitReviewAskedThisVersion", false)
         gpInitialStep = intent.getStringExtra("uitGPStep")?.let { raw -> GPSummaryStep.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
         activitiesPeriod = intent.getStringExtra("uitActivitiesPeriod")?.let { raw -> ActivityPeriod.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
-        seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe")
+        seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt")
             .filter { intent.getBooleanExtra(it, false) }
     }
 
@@ -113,9 +117,20 @@ object DebugHarness {
                 "uitGPSummary" -> s.gpSummaryProbe()
                 "uitHealthSeed" -> DebugHealth(container).seed()
                 "uitHealthProbe" -> DebugHealth(container).probe()
+                "uitReviewPrompt" -> s.reviewPrompt(reviewAskedThisVersion)
             }
         }
         seeds = emptyList() // once per launch, not again on recreation
+    }
+
+    /** The main screen handed the review ask to Play (`uitReviewPrompt`). */
+    fun reviewAsked(started: Boolean) {
+        android.util.Log.i("KEEL_REVIEW", "requested playFlowStarted=$started") // not-copy: log
+    }
+
+    /** Something else was on screen, so the main screen didn't ask. */
+    fun reviewSkipped() {
+        android.util.Log.i("KEEL_REVIEW", "skipped: something else on screen") // not-copy: log
     }
 
     /** Draws a debug screen if one was requested; returns whether it did. */

@@ -41,6 +41,8 @@ import com.therecalibrationyears.keel.checkin.CheckInRequest
 import com.therecalibrationyears.keel.checkin.SymptomPickerActions
 import com.therecalibrationyears.keel.domain.CheckInRules
 import com.therecalibrationyears.keel.domain.EnergyLevel
+import com.therecalibrationyears.keel.domain.Mood
+import com.therecalibrationyears.keel.domain.ReviewPrompt
 import com.therecalibrationyears.keel.domain.MoodPack
 import com.therecalibrationyears.keel.domain.MoodPacks
 import com.therecalibrationyears.keel.platform.SpeechRecognitionService
@@ -338,7 +340,42 @@ class KeelAppController(
         }
         if (settings.notesAlcohol.first()) checkIns.setAlcohol(id, draft.alcohol)
         if (!draft.sleepFromHealth) activities.saveManualSleep(request.day, draft.sleepHours)
+        reviewAsk.value = shouldAskForReview(request.mood, isNewEntry = request.editingId == null)
     }
+
+    private val reviewAsk = MutableStateFlow(false)
+
+    /**
+     * The entry she just saved is the moment to ask for a Play review (`ReviewPrompt`). The
+     * main screen asks once the entry has closed, then calls [recordReviewAsked].
+     */
+    val reviewAskPending: StateFlow<Boolean> = reviewAsk.asStateFlow()
+
+    /** Port of iOS `AppEnvironment.shouldAskForReview`. */
+    suspend fun shouldAskForReview(mood: Mood, isNewEntry: Boolean): Boolean {
+        val zone = clock.zone()
+        return ReviewPrompt.shouldAsk(
+            ReviewPrompt.Context(
+                now = clock.now(),
+                onboardedAt = users.currentProfile()?.onboardingCompletedAt,
+                checkInDays = checkIns.all().map { it.date.atZone(zone).toLocalDate() }.toSet().size,
+                savedMood = mood,
+                isNewEntry = isNewEntry,
+                lastAskedAt = settings.reviewAskedAt.first(),
+                lastAskedVersion = settings.reviewAskedVersion.first(),
+                appVersion = appInfo.shortVersion,
+            ),
+        )
+    }
+
+    /** Keel has handed the ask to Play. Recorded whether or not Play shows it: Keel can't tell. */
+    suspend fun recordReviewAsked() {
+        settings.setReviewAsked(clock.now(), appInfo.shortVersion)
+        reviewAsk.value = false
+    }
+
+    /** Something else was on screen by then; her next new entry tries again. */
+    fun skipReviewAsk() { reviewAsk.value = false }
 
     /** The check-in screen's view of the app. */
     val checkInActions: CheckInActions = object : CheckInActions {
@@ -650,6 +687,7 @@ class KeelAppController(
         identity.signOut()
         clearSharedFiles()
         exactTimingOffer.value = false
+        reviewAsk.value = false
     }
 
     /**

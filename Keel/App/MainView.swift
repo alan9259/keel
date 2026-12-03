@@ -1,3 +1,4 @@
+import StoreKit
 import SwiftUI
 
 enum MainRoute: Hashable {
@@ -41,6 +42,7 @@ struct CheckInRequest: Identifiable {
 struct MainView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.keelTheme) private var theme
+    @Environment(\.requestReview) private var requestReview
 
     @State private var path = NavigationPath()
     /// The active check-in (detail screen). Non-nil presents the cover; the mood
@@ -57,6 +59,9 @@ struct MainView: View {
     @State private var pendingEditingID: UUID?
     /// Set when "Change" is tapped on the detail screen so the slide reopens.
     @State private var reopenSlideAfterClose = false
+    /// The entry she just saved is the moment to ask for a review (`ReviewPrompt`); Apple's
+    /// prompt waits until the entry has closed.
+    @State private var askForReviewAfterClose = false
     @State private var toast: ToastData?
     /// The one-line reminders explanation shown once after onboarding, before iOS asks.
     @State private var showReminderExplainer = false
@@ -116,17 +121,10 @@ struct MainView: View {
         .overlay(alignment: .bottom) {
             if let toast { ToastView(data: toast) }
         }
-        .fullScreenCover(item: $checkInRequest, onDismiss: {
-            if reopenSlideAfterClose { reopenSlideAfterClose = false; showEntrySheet = true }
-        }) { request in
+        .fullScreenCover(item: $checkInRequest, onDismiss: entryClosed) { request in
             CheckInModal(mood: request.mood, entryDate: request.date, editingID: request.editingID) { saved in
-                let wasEditing = request.editingID != nil
                 checkInRequest = nil
-                if saved {
-                    showToast(ToastData(title: wasEditing ? "Entry updated." : "Entry saved.",
-                                        subtitle: "Every entry sharpens the picture."))
-                    env.requestSync()
-                }
+                if saved { entrySaved(mood: request.mood, wasEditing: request.editingID != nil) }
             } onChangeMood: {
                 // Reopen the slide once the detail cover has fully dismissed.
                 reopenSlideAfterClose = true
@@ -205,6 +203,46 @@ struct MainView: View {
             if DebugHarness.showCheckIn { showEntrySheet = true }
             // Simulate the entry-slide handoff (mood picked → detail screen).
             if DebugHarness.entryHandoff { checkInRequest = CheckInRequest(mood: .good) }
+            #endif
+        }
+        #if DEBUG
+        .task {
+            // As if she had just saved a new "Good" entry and it had closed. Waits for
+            // the harness seed, which runs in RootView's task after this view appears.
+            guard DebugHarness.reviewPrompt else { return }
+            try? await Task.sleep(for: .seconds(2))
+            entrySaved(mood: .good, wasEditing: false)
+            entryClosed()
+        }
+        #endif
+    }
+
+    private func entrySaved(mood: Mood, wasEditing: Bool) {
+        showToast(ToastData(title: wasEditing ? "Entry updated." : "Entry saved.",
+                            subtitle: "Every entry sharpens the picture."))
+        env.requestSync()
+        askForReviewAfterClose = env.shouldAskForReview(afterSaving: mood, isNewEntry: !wasEditing)
+        #if DEBUG
+        DebugHarness.probe("KEEL_REVIEW decided ask=\(askForReviewAfterClose) mood=\(mood.rawValue)")
+        #endif
+    }
+
+    /// The check-in cover has fully closed.
+    private func entryClosed() {
+        if reopenSlideAfterClose { reopenSlideAfterClose = false; showEntrySheet = true }
+        if askForReviewAfterClose { askForReviewAfterClose = false; askForReview() }
+    }
+
+    /// Apple's review prompt, a moment after her entry has closed, with "Entry saved." up.
+    /// If something else is on screen by then, it waits for her next new entry.
+    private func askForReview() {
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard checkInRequest == nil, !showEntrySheet, healthOffer == .none, !showReminderExplainer else { return }
+            env.recordReviewAsked()
+            requestReview()
+            #if DEBUG
+            DebugHarness.probe("KEEL_REVIEW requested version=\(env.settings.reviewAskedVersion ?? "nil")")
             #endif
         }
     }

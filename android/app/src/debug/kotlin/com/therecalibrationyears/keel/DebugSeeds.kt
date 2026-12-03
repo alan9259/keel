@@ -73,6 +73,31 @@ internal class DebugSeeds(private val container: AppContainer) {
         }
     }
 
+    /**
+     * Someone due a review ask (iOS -uitReviewPrompt): onboarded 20 days ago, check-ins on six
+     * earlier days, then a new "Good" entry saved through the app's own save. With
+     * `askedThisVersion`, Keel already asked in this version (200 days ago), so it mustn't
+     * ask again. Run on a fresh install (`pm clear`). Logged as KEEL_REVIEW.
+     */
+    suspend fun reviewPrompt(askedThisVersion: Boolean) {
+        // Twenty days in, she answered the Health Connect offer long ago (add uitHealthOffer to show it anyway).
+        container.settings.setHealthConnectOfferDeclined(true)
+        val owner = container.identity.continueLocally()
+        val now = clock.now()
+        container.users.markOnboardingCompleted(at = now.minus(Duration.ofDays(20)))
+        (1L..6L).map { now.minus(Duration.ofDays(it)) }.forEach { at ->
+            db.checkIns().upsert(CheckInEntity(id(), at, Mood.OKAY.raw, 50, null, ownerID = owner, createdAt = at, updatedAt = at))
+        }
+        val controller = container.controller
+        if (askedThisVersion) container.settings.setReviewAsked(now.minus(Duration.ofDays(200)), controller.appInfo.shortVersion)
+        val today = now.atZone(clock.zone()).toLocalDate()
+        controller.saveCheckIn(
+            com.therecalibrationyears.keel.checkin.CheckInRequest(Mood.GOOD, today),
+            com.therecalibrationyears.keel.checkin.CheckInDraft(),
+        )
+        Log.i("KEEL_REVIEW", "decided ask=${controller.reviewAskPending.value} askedThisVersion=$askedThisVersion version=${controller.appInfo.shortVersion}") // not-copy: log
+    }
+
     /** Two supplements, each due at 8:00 every day (iOS -uitSeedMed). */
     suspend fun medications() {
         container.identity.continueLocally()

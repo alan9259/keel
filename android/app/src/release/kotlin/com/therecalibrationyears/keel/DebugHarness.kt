@@ -30,6 +30,11 @@ object DebugHarness {
     @Suppress("UNUSED_PARAMETER")
     fun apply(intent: Intent) = Unit
 
+    @Suppress("UNUSED_PARAMETER")
+    fun reviewAsked(started: Boolean) = Unit
+
+    fun reviewSkipped() = Unit
+
     @Composable
     fun content(): Boolean = false
 }

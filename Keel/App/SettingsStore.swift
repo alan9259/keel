@@ -91,6 +91,11 @@ final class SettingsStore {
     /// user when iOS would ask again). Cleared once iOS no longer needs to ask, so a
     /// later new read type gets its own single offer.
     var healthReconnectOfferAnswered: Bool { didSet { defaults.set(healthReconnectOfferAnswered, forKey: "keel.healthReconnectAnswered") } }
+    /// When Keel last asked for an App Store review, and in which version (`ReviewPrompt`).
+    /// Not reset by "Delete all my data": starting her records again doesn't make asking
+    /// again sooner any kinder.
+    var reviewAskedAt: Date? { didSet { defaults.set(reviewAskedAt, forKey: "keel.reviewAskedAt") } }
+    var reviewAskedVersion: String? { didSet { defaults.set(reviewAskedVersion, forKey: "keel.reviewAskedVersion") } }
 
     init() {
         colourMode = ColourMode(rawValue: defaults.string(forKey: "keel.colourMode") ?? "") ?? .system
@@ -116,6 +121,8 @@ final class SettingsStore {
         notificationExplainerPending = defaults.object(forKey: "keel.notificationExplainerPending") as? Bool ?? false
         healthConnectOfferDeclined = defaults.object(forKey: "keel.healthOfferDeclined") as? Bool ?? false
         healthReconnectOfferAnswered = defaults.object(forKey: "keel.healthReconnectAnswered") as? Bool ?? false
+        reviewAskedAt = defaults.object(forKey: "keel.reviewAskedAt") as? Date
+        reviewAskedVersion = defaults.string(forKey: "keel.reviewAskedVersion")
 
         Haptics.userEnabled = haptics // all stored properties are set by here
     }
