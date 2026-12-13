@@ -25,7 +25,7 @@ android {
         applicationId = "com.therecalibrationyears.keel"
         minSdk = 28
         targetSdk = 36
-        versionCode = 4
+        versionCode = 5
         versionName = "1.0.0"
     }
 
