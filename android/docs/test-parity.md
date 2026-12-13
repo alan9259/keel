@@ -88,7 +88,7 @@ test classes keep the iOS name. Suites not listed yet are ported with their mile
 | (Android) More, Settings, Themes, Colour mode, Mood icons | feature/settings `SettingsScreensTests` | new: the iOS views are untested there (rows, mail draft and no-mail fallback, share, toggles, typed DELETE) |
 | CrisisResourcesTests (7) | core/domain `CrisisResourcesTests` | ported (+ the footer wording and the digits dialled) |
 | PrivacySummaryTests: fullPolicyLinkIsTheCompanySite | core/domain `CrisisResourcesTests.thePolicyLinkIsTheCompanySite` | ported |
-| PrivacySummaryTests: the rest | | with the owner's Android wording (plan D3); the screen is tested on sample text in feature/settings `InfoScreensTests` |
+| PrivacySummaryTests: the rest | core/domain `PrivacySummaryTests` | ported to the Android wording (the iOS text where true on Android; 6 rows, no "Device backups"), + nothing only true on an iPhone; the screen shows it in feature/settings `InfoScreensTests` |
 | AboutCopyTests (4), SocialLinkTests (1) | core/domain `AboutCopyTests` | ported |
 | (Android) Profile, About, Connect, Get support, Your privacy | feature/settings `InfoScreensTests`, app `KeelAppControllerTests.profileSavesHerDetailsAndBackgroundTogether`, core/designsystem `SocialGlyphTests` | new: the iOS views are untested there (dialling, links, saving her background, the confirmation's two seconds, table rows read as sentences, glyphs single-sourced from the iOS assets) |
 | BackupRoundTripTests (3) | core/data `BackupRoundTripTests` | ported (+ a lossless round trip field for field, onboarding kept, a newer format refused with the iOS message, non-backups turned away, dangling links skipped) |

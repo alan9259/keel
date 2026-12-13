@@ -18,7 +18,7 @@
 > GP Visit Summary (see "M5 GP Visit Summary"). **M6 is done** (see the four "M6" sections):
 > More, Settings and "Delete all my data", Themes, Colour mode, Mood icons, Profile, About,
 > Connect, Get support, Backup & Restore (with the shared backup fixtures) and the app lock. Your
-> privacy is built but shows its title only until the owner's Android wording arrives (D3).
+> privacy shows the owner's iOS text where it is true on Android (D3, 13 Dec 2026), awaiting sign-off.
 > **M7 is done** (see "M7 Health Connect"): reader, permissions, connect, launch offer, sync,
 > the Health Connect screen, and imported data on Home, check-in, Cycle, Activities and Stats.
 > **M8 is under way** (see "M8 accessibility and large screens" and "M8 release build"):
@@ -811,8 +811,8 @@ Left as they are, on purpose:
   screen lock wording (D15), "Reminders on time" (D25), honouring the medication reminders switch
   (D2), the daily top-up (D11), the export picker in place of the share sheet (D17), all awaiting
   sign-off where marked.
-- Your privacy is still title-only until the owner's Android text (D3), the one screen that
-  differs in content.
+- Your privacy (D3): since 13 Dec 2026 the iOS text where it is true on Android (no Apple AI,
+  no device backups row, Health Connect for Apple Health), awaiting the owner's sign-off.
 - iOS observations, not changed (iOS stays as is), each seen in screenshots and not investigated:
   on the Reminders screen, scrolled a little, the large title sat under the status bar with no
   compact header (the screen is short, so it may never reach the point where that header shows);
@@ -957,7 +957,7 @@ waits on the owner; the simulator comparison above stands in for it. Owner decis
 |---|---|---|
 | D1 | Backup drops Medication `isTracked/autoLogDoses/stoppedAt` | Android writes them as extra optional keys (iOS ignores unknown keys, still v1); suggest the iOS fix later |
 | D2 | iOS ignores the "Medication reminders" toggle | Honour it on Android; flag as an iOS bug (owner) |
-| D3 | Your privacy text mentions iPhone/iCloud/Apple AI/Apple Health | Owner supplies Android legal text; release blocked until approved (owner) |
+| D3 | Your privacy text mentions iPhone/iCloud/Apple AI/Apple Health | 13 Dec 2026, owner: reuse the iOS text where true on Android, leave out the rest, same web policy link. Done; each change awaits sign-off in `platform-substitutions.json`. The web policy must still cover the Android app and Health Connect before release (owner) |
 | D4 | Health "connected" | Real grants; Disconnect and Delete all my data also `revokeAllPermissions()` |
 | D5 | MenstruationPeriodRecord | Include: covered days without flow → unspecified |
 | D6 | Store-open failure wipes data on iOS | Don't port; real migrations; calm error screen, never delete |

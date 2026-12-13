@@ -96,7 +96,7 @@ adb exec-out screencap -p > shot.png
 - `feature/settings`: More (`MoreScreen`, with the mail draft and share), Settings
   (`SettingsScreen`, with "Delete all my data"), Themes, Colour mode and Mood icons
   (`AppearanceScreens.kt`), Profile, About, Connect and Get support (`InfoScreens.kt`), Your
-  privacy (`YourPrivacyScreen`, shown once `PrivacySummary.android` has the owner's text), Reminders, and `rememberNotificationAccess`, the notification
+  privacy (`YourPrivacyScreen` showing `PrivacySummary.android`: the owner's iOS text where it is true on Android, each change awaiting sign-off in `platform-substitutions.json`), Reminders, and `rememberNotificationAccess`, the notification
   permission gate shared with Home's "Gentle reminders" and the push switch.
 - `core/platform`: device services: `HealthConnectSource` (the read-only Health Connect reader
   behind the domain's `HealthDataSource`; `HealthConnectReads` is the permission list the

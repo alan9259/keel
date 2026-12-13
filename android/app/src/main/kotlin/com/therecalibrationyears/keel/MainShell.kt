@@ -51,7 +51,6 @@ import androidx.navigation3.ui.NavDisplay
 import com.therecalibrationyears.keel.data.db.MedicationEntity
 import com.therecalibrationyears.keel.designsystem.LocalGoHome
 import com.therecalibrationyears.keel.designsystem.LocalKeelTheme
-import com.therecalibrationyears.keel.designsystem.components.KeelScreen
 import com.therecalibrationyears.keel.medications.MedicationsScreen
 import com.therecalibrationyears.keel.settings.ExactTimingDialog
 import com.therecalibrationyears.keel.settings.HealthConnectScreen
@@ -373,18 +372,11 @@ private fun HomeRoute(controller: KeelAppController, flow: EntryFlow, push: (Mai
 
 /**
  * Your privacy, from More and About, and the screen Health Connect opens from its permission
- * dialog (`HealthPermissionsRationaleActivity`). The owner's Android wording is still to come
- * (plan D3); until then only the title shows.
+ * dialog (`HealthPermissionsRationaleActivity`).
  */
 @Composable
 internal fun YourPrivacyRoute(info: AppInfo, onBack: () -> Unit) {
-    PrivacySummary.android?.let { YourPrivacyScreen(it, info, onBack) } ?: StandInScreen("Your privacy", onBack)
-}
-
-// FAKE: stands in for Your privacy — shows only its iOS title, never sample data; remove when Your privacy has the owner's Android wording (plan D3)
-@Composable
-private fun StandInScreen(title: String, onBack: () -> Unit) {
-    KeelScreen(title = title, onBack = onBack) {}
+    YourPrivacyScreen(PrivacySummary.android, info, onBack)
 }
 
 /**

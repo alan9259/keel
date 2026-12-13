@@ -36,17 +36,6 @@ private class FakeProfile(var stored: ProfileForm = ProfileForm()) : ProfileActi
     override suspend fun save(form: ProfileForm) { saves += form; stored = form }
 }
 
-/** A stand-in summary for exercising the layout (the owner's Android wording is still to come). */
-private val sampleSummary = PrivacySummary(
-    lastUpdated = "Last updated: 1 January 2026",
-    shortVersion = listOf("First paragraph.", "Second paragraph."),
-    columns = listOf("Your information", "Where it is kept", "Access", "Retention and deletion"),
-    atAGlance = listOf(
-        PrivacySummary.Row("Check-ins", "On this phone", "Only you", "Until deleted"),
-        PrivacySummary.Row("Support correspondence", "Our email service", "The team", "Up to two years"),
-    ),
-)
-
 private val info = AppInfo("1.0.0", "1.0.0 (1)", "Android 16 (API 36)", "Google Pixel 8")
 
 /** Get support, About, Connect, Profile and Your privacy (iOS views of the same names), driven as she would. */
@@ -141,10 +130,13 @@ class InfoScreensTests {
     }
 
     @Test fun yourPrivacyReadsEachRowAsOneSentenceAndLinksThePolicy() {
-        compose.setContent { KeelThemeProvider { YourPrivacyScreen(sampleSummary, info, onBack = {}) } }
-        compose.onNodeWithText("Last updated: 1 January 2026").assertIsDisplayed()
+        compose.setContent { KeelThemeProvider { YourPrivacyScreen(PrivacySummary.android, info, onBack = {}) } }
+        compose.onNodeWithText("Last updated: 13 December 2026").assertIsDisplayed()
+        compose.onNodeWithText("You control whether to share a GP Visit Summary or export a backup.").performScrollTo().assertIsDisplayed()
         compose.onNodeWithContentDescription(
-            "Check-ins. Where it is kept: On this phone. Access: Only you. Retention and deletion: Until deleted.",
+            "Imported Health Connect readings. Where it is kept: Locally within Keel. " +
+                "Access: Accessible through your device; the Keel team cannot access them. " +
+                "Retention and deletion: Remain after disconnection. Delete through Delete all my data.",
         ).performScrollTo().assertIsDisplayed()
         compose.onAllNodesWithText("Where it is kept").assertCountEquals(0) // the header row is read with each row instead
         compose.onNodeWithText("Read the full privacy policy").performScrollTo().performClick()

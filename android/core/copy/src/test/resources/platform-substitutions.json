@@ -262,5 +262,41 @@
     "android": "Manage access in Health Connect",
     "approvedByOwner": false,
     "note": "Health Connect screen (iOS AppleHealthSettingsView). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. Button in the no-data note: opens Health Connect's page for Keel's permissions (Android 14+), or Health Connect itself before that."
+  },
+  {
+    "ios": "Your Keel records are stored locally on your iPhone. Keel has no account, no cloud sync and no server holding your records. The Keel team cannot access them.",
+    "android": "Your Keel records are stored locally on your phone. Keel has no account, no cloud sync and no server holding your records. The Keel team cannot access them.",
+    "approvedByOwner": false,
+    "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. iPhone -> phone, otherwise verbatim."
+  },
+  {
+    "ios": "You control whether to share a GP Visit Summary or export a backup. Your records may also be included in your iPhone's own backups, depending on your settings.",
+    "android": "You control whether to share a GP Visit Summary or export a backup.",
+    "approvedByOwner": false,
+    "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. Second sentence left out: Google backup and device transfer exclude Keel's records (plan D9, data_extraction_rules.xml), so they aren't in the phone's own backups."
+  },
+  {
+    "ios": "Keel currently contains no advertising, tracking or third-party analytics. Speech recognition and supported Apple AI features run on your iPhone without sending your recordings or records to Apple, the Keel team or another service.",
+    "android": "Keel currently contains no advertising, tracking or third-party analytics. Speech recognition runs on your phone without sending your recordings or records to Google, the Keel team or another service.",
+    "approvedByOwner": false,
+    "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. No AI features on Android, so 'and supported Apple AI features' goes; Apple -> Google. Voice notes use Android's on-device recogniser only (createOnDeviceSpeechRecognizer; none, and she types instead, where it isn't available)."
+  },
+  {
+    "ios": "Locally on your iPhone",
+    "android": "Locally on your phone",
+    "approvedByOwner": false,
+    "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. Table, 'Where it is kept' for records and profile details. iPhone -> phone."
+  },
+  {
+    "ios": "Imported Apple Health readings",
+    "android": "Imported Health Connect readings",
+    "approvedByOwner": false,
+    "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. Table row. Apple Health -> Health Connect; imported readings also stay after Disconnect on Android (KeelHealth.disconnect)."
+  },
+  {
+    "ios": "Last updated: 5 October 2026",
+    "android": "Last updated: 13 December 2026",
+    "approvedByOwner": false,
+    "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. Date the Android summary was written. The 'Device backups' table row is left out (see the backups sentence)."
   }
 ]
