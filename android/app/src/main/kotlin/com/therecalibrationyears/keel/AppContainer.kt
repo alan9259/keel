@@ -2,6 +2,8 @@ package com.therecalibrationyears.keel
 
 import android.content.Context
 import androidx.core.app.NotificationManagerCompat
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.preferencesDataStoreFile
 import com.therecalibrationyears.keel.data.ActivityRepository
@@ -17,6 +19,7 @@ import com.therecalibrationyears.keel.data.AppLockService
 import com.therecalibrationyears.keel.data.KeystorePINStore
 import com.therecalibrationyears.keel.platform.SystemBiometricAuthenticator
 import com.therecalibrationyears.keel.data.SettingsStore
+import com.therecalibrationyears.keel.data.StoreOpener
 import com.therecalibrationyears.keel.gpsummary.GPSummaryFiles
 import com.therecalibrationyears.keel.settings.AppInfo
 import com.therecalibrationyears.keel.data.SymptomRepository
@@ -41,22 +44,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 
 /**
- * Builds every long-lived object once, at launch (the composition root, as the iOS
- * `KeelApp` + `AppEnvironment` init). One database and one preferences file per process.
+ * Builds every long-lived object once her databases are open (the composition root, as the iOS
+ * `AppEnvironment` init; `AppLaunch` opens the databases first, as iOS `AppLaunch` does). One
+ * database of each kind and one preferences file per process: [preferences], [settings] and
+ * [appInfo] come from `KeelApplication`, which has them before the databases open (the recovery
+ * screen uses them).
  */
-class AppContainer(context: Context) {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val preferences = PreferenceDataStoreFactory.create(
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-        produceFile = { context.preferencesDataStoreFile("keel") },
-    )
+class AppContainer(
+    context: Context,
+    private val preferences: DataStore<Preferences>,
+    val settings: SettingsStore,
+    private val appInfo: AppInfo,
     /** Internal so debug seeds (src/debug) can write sample rows; features go through repositories. */
-    internal val database = MainDatabase.open(context)
+    internal val database: MainDatabase,
     /** Imported health readings, kept apart from her records (plan §1.4). */
-    private val healthDatabase = HealthDatabase.open(context)
+    private val healthDatabase: HealthDatabase,
+) {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val clock: KeelClock = KeelClock.System
 
-    val settings = SettingsStore(preferences)
     internal val identity = LocalIdentity(preferences)
     /** Internal so debug probes (src/debug) can write a profile; features go through the controller. */
     internal val users = UserRepository(
@@ -105,11 +111,6 @@ class AppContainer(context: Context) {
         ReminderChannels.ensure(context)
     }
 
-    private val appInfo: AppInfo = DeviceContext.Android(context).current().let { device ->
-        val info = context.packageManager.getPackageInfo(context.packageName, 0)
-        AppInfo(shortVersion = info.versionName.orEmpty(), appVersion = device.appVersion, osVersion = device.osVersion, deviceModel = device.deviceModel)
-    }
-
     /** The PIN's salt and hash, Keystore-encrypted, in a file of their own. */
     private val secure = PreferenceDataStoreFactory.create(
         scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -132,7 +133,14 @@ class AppContainer(context: Context) {
         lock = lock,
         appInfo = appInfo,
         clearSharedFiles = { GPSummaryFiles.clearShared(context) },
+        clearSetAside = { StoreOpener(context).deleteSetAside() },
         health = health,
         manageHealthAccess = healthPermissions::openManageAccess,
     )
+}
+
+/** The app's version and the phone, for support emails and About (iOS `DeviceContext`). */
+internal fun readAppInfo(context: Context): AppInfo = DeviceContext.Android(context).current().let { device ->
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    AppInfo(shortVersion = info.versionName.orEmpty(), appVersion = device.appVersion, osVersion = device.osVersion, deviceModel = device.deviceModel)
 }

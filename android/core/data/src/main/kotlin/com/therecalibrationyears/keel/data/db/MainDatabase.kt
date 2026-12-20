@@ -33,10 +33,18 @@ abstract class MainDatabase : RoomDatabase() {
     abstract fun legacyImports(): LegacyImportDao
 
     companion object {
-        private const val FILE_NAME = "keel-main.db"
+        const val FILE_NAME = "keel-main.db"
 
-        fun open(context: Context): MainDatabase =
-            Room.databaseBuilder(context, MainDatabase::class.java, FILE_NAME).build()
+        /**
+         * Her records at [name] (a file name in the app's databases folder, or a full path in
+         * tests). It isn't opened until first used; `StoreOpener` opens it at launch. A file
+         * SQLite reports as corrupt is kept as it is ([KeepCorruptFilesOpenHelperFactory]):
+         * Android's default would delete it and Room would start again empty.
+         */
+        fun open(context: Context, name: String = FILE_NAME): MainDatabase =
+            Room.databaseBuilder(context, MainDatabase::class.java, name)
+                .openHelperFactory(KeepCorruptFilesOpenHelperFactory())
+                .build()
 
         fun inMemory(context: Context): MainDatabase =
             Room.inMemoryDatabaseBuilder(context, MainDatabase::class.java).build()

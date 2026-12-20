@@ -20,7 +20,13 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.IOException
+import com.therecalibrationyears.keel.domain.StoreOpening
+import com.therecalibrationyears.keel.settings.StoreRecoveryScreen
 import com.therecalibrationyears.keel.designsystem.ColourMode
 import com.therecalibrationyears.keel.designsystem.KeelTheme
 import com.therecalibrationyears.keel.designsystem.KeelThemeProvider
@@ -57,14 +63,21 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val controller = (application as KeelApplication).container.controller
+        val app = application as KeelApplication
+        val container = app.containerOrNull
+        val preview = DebugHarness.storeRecovery(intent)
+        if (container == null || preview != null) {
+            showStoreRecovery(app, preview, savedInstanceState)
+            return
+        }
+        val controller = container.controller
         installSplashScreen().setKeepOnScreenCondition { !controller.isReady }
         super.onCreate(savedInstanceState)
         DebugHarness.apply(intent)
-        lifecycleScope.launch { DebugHarness.seed((application as KeelApplication).container) }
+        lifecycleScope.launch { DebugHarness.seed(container) }
         if (savedInstanceState == null) handleReminderTap(intent)
-        (application as KeelApplication).container.biometrics.attach(this)
-        (application as KeelApplication).container.healthPermissions.attach(this)
+        container.biometrics.attach(this)
+        container.healthPermissions.attach(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.CREATED) {
                 controller.lock.state.collect { hideInRecents(it?.isEnabled == true) }
@@ -77,6 +90,58 @@ class MainActivity : FragmentActivity() {
             SystemBarsFollowKeel(themeId, colourMode)
             KeelThemeProvider(themeId = themeId, colourMode = colourMode, hapticsEnabled = appearance?.haptics ?: true) {
                 if (!DebugHarness.content()) KeelRoot(controller, inFront = inFront.value)
+            }
+        }
+    }
+
+    /**
+     * Her databases won't open (or a debug preview): "Keel can't open your entries" instead of the
+     * app (iOS `StoreRecoveryRoot`), in her theme and colour mode. When Try again, coming back to
+     * Keel or Start fresh opens them, the activity starts again as the app.
+     */
+    private fun showStoreRecovery(app: KeelApplication, preview: StoreOpening.Reason?, savedInstanceState: Bundle?) {
+        val appearance = app.appearance.stateIn(lifecycleScope, SharingStarted.Eagerly, null)
+        installSplashScreen().setKeepOnScreenCondition { appearance.value == null }
+        super.onCreate(savedInstanceState)
+        DebugHarness.apply(intent)
+        // Leaving the preview: a plain intent, so starting again doesn't show it again.
+        val leavePreview = {
+            setIntent(Intent(this, MainActivity::class.java))
+            recreate()
+        }
+        setContent {
+            val saved by appearance.collectAsStateWithLifecycle()
+            val state by app.launch.state.collectAsStateWithLifecycle()
+            val failed = state as? AppLaunch.State.Failed
+            val themeId = DebugHarness.themeId ?: saved?.themeId ?: ThemeCatalog.DEFAULT_ID
+            val colourMode = DebugHarness.colourMode ?: ColourMode.fromRaw(saved?.colourModeRaw)
+            SystemBarsFollowKeel(themeId, colourMode)
+            KeelThemeProvider(themeId = themeId, colourMode = colourMode, hapticsEnabled = saved?.haptics ?: true) {
+                PhoneWidth {
+                    StoreRecoveryScreen(
+                        reason = preview ?: failed?.failure?.reason ?: StoreOpening.Reason.COULD_NOT_OPEN,
+                        retryFailed = preview == null && failed?.retryFailed == true,
+                        info = app.appInfo,
+                        onTryAgain = { if (preview != null) leavePreview() else app.launch.retry(userInitiated = true) },
+                        onStartFresh = {
+                            when {
+                                preview != null -> { leavePreview(); true }
+                                else -> try {
+                                    app.launch.startFresh()
+                                    true
+                                } catch (_: IOException) {
+                                    false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        if (preview == null) {
+            lifecycleScope.launch {
+                app.launch.state.first { it is AppLaunch.State.Opened }
+                recreate()
             }
         }
     }
@@ -102,15 +167,16 @@ private fun MainActivity.hideInRecents(on: Boolean) {
  * then replaced, so recreating the screen can't log it twice.
  */
 private fun MainActivity.handleReminderTap(intent: Intent?) {
+    // An older reminder tapped while her databases won't open: there's nothing to log it to.
+    val controller = (application as KeelApplication).containerOrNull?.controller ?: return
     if (intent?.action == ReminderPoster.ACTION_TAP_CHECK_IN) {
         setIntent(Intent(this, MainActivity::class.java))
-        (application as KeelApplication).container.controller.checkInFromReminder.value = true
+        controller.checkInFromReminder.value = true
         return
     }
     if (intent?.action != ReminderPoster.ACTION_TAP_MEDICATION) return
     val payload = com.therecalibrationyears.keel.platform.ReminderPayload.from(intent) ?: return
     val medicationId = payload.medicationId ?: return
-    val controller = (application as KeelApplication).container.controller
     setIntent(Intent(this, MainActivity::class.java))
     lifecycleScope.launch { controller.markMedicationTaken(medicationId, payload.slotId, controller.reminders.doseDay(payload)) }
 }

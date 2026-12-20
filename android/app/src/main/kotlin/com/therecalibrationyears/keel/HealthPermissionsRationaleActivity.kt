@@ -17,14 +17,15 @@ import com.therecalibrationyears.keel.designsystem.ThemeCatalog
 class HealthPermissionsRationaleActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val controller = (application as KeelApplication).container.controller
+        // Nothing here needs her databases, so it works even while they won't open.
+        val app = application as KeelApplication
         setContent {
-            val appearance by controller.appearance.collectAsStateWithLifecycle()
+            val appearance by app.appearance.collectAsStateWithLifecycle(initialValue = null)
             val themeId = appearance?.themeId ?: ThemeCatalog.DEFAULT_ID
             val colourMode = ColourMode.fromRaw(appearance?.colourModeRaw)
             SystemBarsFollowKeel(themeId, colourMode)
             KeelThemeProvider(themeId = themeId, colourMode = colourMode, hapticsEnabled = appearance?.haptics ?: true) {
-                PhoneWidth { YourPrivacyRoute(controller.appInfo, onBack = ::finish) }
+                PhoneWidth { YourPrivacyRoute(app.appInfo, onBack = ::finish) }
             }
         }
     }

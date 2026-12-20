@@ -156,10 +156,17 @@ abstract class HealthDatabase : RoomDatabase() {
     abstract fun flow(): HealthFlowDao
 
     companion object {
-        private const val FILE_NAME = "keel-health.db"
+        const val FILE_NAME = "keel-health.db"
 
-        fun open(context: Context): HealthDatabase =
-            Room.databaseBuilder(context, HealthDatabase::class.java, FILE_NAME).build()
+        /**
+         * The database at [name] (a file name in the app's databases folder, or a full path in
+         * tests). It isn't opened until first used; `StoreOpener` opens it at launch. A file
+         * SQLite reports as corrupt is kept as it is ([KeepCorruptFilesOpenHelperFactory]).
+         */
+        fun open(context: Context, name: String = FILE_NAME): HealthDatabase =
+            Room.databaseBuilder(context, HealthDatabase::class.java, name)
+                .openHelperFactory(KeepCorruptFilesOpenHelperFactory())
+                .build()
 
         fun inMemory(context: Context): HealthDatabase =
             Room.inMemoryDatabaseBuilder(context, HealthDatabase::class.java).build()

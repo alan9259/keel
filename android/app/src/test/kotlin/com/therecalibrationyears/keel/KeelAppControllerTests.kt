@@ -120,6 +120,7 @@ class KeelAppControllerTests {
         override suspend fun authenticateOwner(reason: String) = false
     }
     private var sharedFilesCleared = 0
+    private var setAsideCleared = 0
     /** Health Connect as a fake, shared across launches like the real one. */
     private val healthSource = FakeHealthSource()
     private val healthPermissions = FakeHealthPermissions(healthSource)
@@ -149,6 +150,7 @@ class KeelAppControllerTests {
             lock = AppLockService(pinStore, biometricsFake, prefs, clock).also { runBlocking { it.load() } },
             appInfo = AppInfo("1.0.0", "1.0.0 (1)", "Android 16 (API 36)", "Google Pixel 8"),
             clearSharedFiles = { sharedFilesCleared++ },
+            clearSetAside = { setAsideCleared++ },
             health = KeelHealth(
                 healthSource, healthPermissions,
                 com.therecalibrationyears.keel.data.HealthIngestor(health, db, identity::ownerId, clock),
@@ -581,6 +583,7 @@ class KeelAppControllerTests {
         assertTrue(LocalIdentity(prefs).ownerId().isEmpty()) // local identity cleared
         app.awaitOnboarded(false)
         assertEquals(1, sharedFilesCleared) // the GP summary made for sharing
+        assertEquals(1, setAsideCleared) // databases Start fresh set aside
     }
 
     private suspend fun importIntoHealthStore(snapshot: com.therecalibrationyears.keel.domain.HealthSnapshot) {

@@ -4,6 +4,7 @@ import android.content.Intent
 import com.therecalibrationyears.keel.gpsummary.GPSummaryStep
 import com.therecalibrationyears.keel.domain.ActivityPeriod
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.StoreOpening
 import java.time.LocalDate
 import androidx.compose.runtime.Composable
 import com.therecalibrationyears.keel.designsystem.ColourMode
@@ -33,6 +34,8 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *   uitHealthProbe true      log what Keel reads from Health Connect as KEEL_HEALTH lines
  *   uitReviewPrompt true     someone due a review ask saves a new "Good" entry; logs KEEL_REVIEW
  *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
+ *   uitStoreRecovery <why>   preview "Keel can't open your entries" (low_storage or could_not_open)
+ *                            without touching her databases; Try again or Start fresh leaves it
  *
  * Never compiled into release builds (see src/release).
  */
@@ -69,6 +72,11 @@ object DebugHarness {
     /** `--ez uitCycleSheet true`: the Cycle screen opens the log sheet for two days ago. */
     private var cycleSheet = false
     private var reviewAskedThisVersion = false
+
+    /** A preview of the recovery screen with this wording (her databases are left alone). */
+    fun storeRecovery(intent: Intent): StoreOpening.Reason? = intent.getStringExtra("uitStoreRecovery")?.let { raw ->
+        StoreOpening.Reason.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }
+    }
 
     fun cycleSheetDay(clock: KeelClock): LocalDate? =
         if (cycleSheet) clock.now().atZone(clock.zone()).toLocalDate().minusDays(2) else null

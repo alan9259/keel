@@ -4,6 +4,7 @@ import android.content.Intent
 import com.therecalibrationyears.keel.gpsummary.GPSummaryStep
 import com.therecalibrationyears.keel.domain.ActivityPeriod
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.StoreOpening
 import java.time.LocalDate
 import androidx.compose.runtime.Composable
 import com.therecalibrationyears.keel.designsystem.ColourMode
@@ -20,6 +21,9 @@ object DebugHarness {
     val initialRoute: MainRoute? = null
     val activitiesPeriod: ActivityPeriod? = null
     val gpInitialStep: GPSummaryStep? = null
+
+    @Suppress("UNUSED_PARAMETER")
+    fun storeRecovery(intent: Intent): StoreOpening.Reason? = null
 
     @Suppress("UNUSED_PARAMETER")
     fun cycleSheetDay(clock: KeelClock): LocalDate? = null

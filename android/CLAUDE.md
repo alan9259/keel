@@ -104,7 +104,9 @@ adb exec-out screencap -p > shot.png
   pages, opened from the activity on screen), `SpeechRecognitionService` (on-device only),
   `AlarmReminderScheduler` (alarms plus a device-only registry of armed ids, since Android
   can't list pending alarms), `ExactAlarms`, `ReminderChannels`, the reminder status icon.
-- `app`: `AppContainer` (manual DI, built once in `KeelApplication`), `KeelAppController`
+- `app`: `AppLaunch` (opens her databases first, as iOS `AppLaunch`; `KeelApplication.containerOrNull`
+  is null while they won't open and `MainActivity` shows `StoreRecoveryScreen`), `AppContainer`
+  (manual DI, built once the databases are open), `KeelAppController`
   (port of iOS `AppEnvironment`, same method names; its Health Connect part is `KeelHealth`:
   connect, the launch offer, the sync), `HealthPermissionsRationaleActivity` (what Health
   Connect opens for Keel's privacy policy), `KeelRoot` (onboarding vs app),
@@ -149,6 +151,20 @@ create_account, pathway, health, ready). For a truly fresh start:
 - **Room** schema JSON lives in `core/data/schemas` and is committed. Version 1 stays editable
   until the first Play upload (reinstall the debug app after changing it); after that every
   change is a `Migration`, never a destructive reset (plan D6).
+- **Databases never get deleted to get past a failed open** (P1a, 20 Dec 2026). AndroidX deletes a
+  file SQLite calls corrupt and Room starts empty (reproduced: a damaged header on keel-main.db
+  opened Keel at onboarding with everything gone). Both databases go through
+  `KeepCorruptFilesOpenHelperFactory`, and `StoreOpener` opens them at launch: a health database that
+  won't open is rebuilt (the next Health Connect sync refills it); her records that won't open show
+  "Keel can't open your entries" (Try again, Email support, Start fresh, which moves the files to
+  `databases/Set aside/<date>`). Anything that runs without the main screen (receivers, workers)
+  uses `containerOrNull` and does nothing while it's null. To try it on an emulator (debug build):
+  `am force-stop`, then `run-as <package> sh -c 'dd if=/dev/urandom of=databases/keel-main.db bs=100
+  count=1 conv=notrunc'`, and launch. If the `-wal` file holds a newer copy of the first page, SQLite
+  reads that and the damage doesn't show; remove `-wal` and `-shm` first to be sure (test data only).
+  After a failed open SQLite folds the `-wal` into the file and removes it: the files change, no
+  record is lost (`StoreOpenerTests`). `--es uitStoreRecovery low_storage` (or `could_not_open`)
+  previews the screen without touching the databases.
 - **Emulator typing:** Gboard on the API 36 image treats `adb` taps as a stylus and opens a
   "Try out your stylus" sheet that swallows typed text. Turn it off once per emulator:
   `adb shell settings put secure stylus_handwriting_enabled 0`.
@@ -177,8 +193,8 @@ create_account, pathway, health, ready). For a truly fresh start:
   `adb shell content call --method scan_volume --uri content://media --arg external_primary`).
 - **"Delete all my data"** (`KeelAppController.eraseAllData`) wipes every table with
   `clearAllTables` (both databases), so a new table is covered automatically; anything Keel keeps outside the
-  database (a DataStore key, a file, an alarm, a Keystore key) must be added to it by hand, with
-  a line in `deletesEverythingAndResetsTheRest`. To try it on an emulator, launch without
+  database (a DataStore key, a file, an alarm, a Keystore key, databases set aside by Start fresh)
+  must be added to it by hand, with a line in `deletesEverythingAndResetsTheRest`. To try it on an emulator, launch without
   `uitOnboarded` (that flag keeps the app past onboarding even with no profile).
 - **Drag and drop from a bottom sheet:** start it (`View.startDragAndDrop`) with the view from
   *inside* the sheet's content (the sheet is its own window; the activity's view fails with

@@ -14,13 +14,16 @@ import com.therecalibrationyears.keel.platform.ReminderChannels
 import com.therecalibrationyears.keel.platform.ReminderPayload
 import kotlinx.coroutines.launch
 
-private val Context.container: AppContainer get() = (applicationContext as KeelApplication).container
-
-/** Runs [work] off the main thread and keeps the receiver alive until it's done. */
-private fun BroadcastReceiver.finishAsync(context: Context, work: suspend () -> Unit) {
+/**
+ * Runs [work] off the main thread with the app's object graph, and keeps the receiver alive until
+ * it's done. While her databases won't open there's nothing to read a reminder from or log a dose
+ * to, so it does nothing (opening Keel shows the recovery screen).
+ */
+private fun BroadcastReceiver.finishAsync(context: Context, work: suspend (AppContainer) -> Unit) {
+    val container = (context.applicationContext as KeelApplication).containerOrNull ?: return
     val pending = goAsync()
-    context.container.receiverScope.launch {
-        try { work() } finally { pending.finish() }
+    container.receiverScope.launch {
+        try { work(container) } finally { pending.finish() }
     }
 }
 
@@ -28,8 +31,7 @@ private fun BroadcastReceiver.finishAsync(context: Context, work: suspend () -> 
 class ReminderAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val payload = ReminderPayload.from(intent) ?: return
-        finishAsync(context) {
-            val c = context.container
+        finishAsync(context) { c ->
             if (c.controller.reminders.onReminderFired(payload, c.scheduler::fired)) ReminderPoster.post(context, payload)
         }
     }
@@ -41,8 +43,8 @@ class MedicationActionReceiver : BroadcastReceiver() {
         val payload = ReminderPayload.from(intent) ?: return
         val medicationId = payload.medicationId ?: return
         NotificationManagerCompat.from(context).cancel(payload.id, 0)
-        finishAsync(context) {
-            val controller = context.container.controller
+        finishAsync(context) { c ->
+            val controller = c.controller
             val day = controller.reminders.doseDay(payload)
             when (intent.action) {
                 ReminderPoster.ACTION_ALWAYS_TAKEN -> controller.enableMedicationAutoLog(medicationId, payload.slotId, day)
@@ -59,7 +61,7 @@ class MedicationActionReceiver : BroadcastReceiver() {
 class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in ACTIONS) return
-        finishAsync(context) { context.container.controller.rearmReminders() }
+        finishAsync(context) { it.controller.rearmReminders() }
     }
 
     private companion object {

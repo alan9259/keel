@@ -298,5 +298,29 @@
     "android": "Last updated: 13 December 2026",
     "approvedByOwner": false,
     "note": "Your privacy (iOS PrivacySummary). Owner asked 13 Dec 2026 to reuse the iOS summary where it is true on Android and leave out what Android Keel doesn't have; same web policy link. Date the Android summary was written. The 'Device backups' table row is left out (see the backups sentence)."
+  },
+  {
+    "ios": "Your iPhone is almost out of space, and Keel needs a little room to open your entries after an update. They're safe on this iPhone and haven't been changed.",
+    "android": "Your phone is almost out of space, and Keel needs a little room to open your entries after an update. They're safe on this phone and haven't been changed.",
+    "approvedByOwner": false,
+    "note": "Recovery screen when her databases won't open (iOS StoreRecoveryView, P1a Android, 20 Dec 2026). iPhone -> phone, otherwise verbatim."
+  },
+  {
+    "ios": "Free up some space in Settings > General > iPhone Storage, then try again.",
+    "android": "Free up some space on your phone, then try again.",
+    "approvedByOwner": false,
+    "note": "Recovery screen when her databases won't open (iOS StoreRecoveryView, P1a Android, 20 Dec 2026). Android's storage page has a different path on each maker's phones (Pixel: Settings > Storage; Samsung: Settings > Device care > Storage), so no path is given."
+  },
+  {
+    "ios": "Something is stopping Keel from opening your entries. They're still on this iPhone and haven't been changed.",
+    "android": "Something is stopping Keel from opening your entries. They're still on this phone and haven't been changed.",
+    "approvedByOwner": false,
+    "note": "Recovery screen when her databases won't open (iOS StoreRecoveryView, P1a Android, 20 Dec 2026). iPhone -> phone, otherwise verbatim."
+  },
+  {
+    "ios": "Keel will open empty. Your current entries are moved aside on this iPhone, not deleted, so we can help you get them back.",
+    "android": "Keel will open empty. Your current entries are moved aside on this phone, not deleted, so we can help you get them back.",
+    "approvedByOwner": false,
+    "note": "Recovery screen when her databases won't open (iOS StoreRecoveryView, P1a Android, 20 Dec 2026). Start fresh confirmation. iPhone -> phone, otherwise verbatim."
   }
 ]

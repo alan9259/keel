@@ -124,6 +124,8 @@ class KeelAppController(
     val appInfo: AppInfo,
     /** Removes files Keel made for sharing (the GP summary PDF in its cache). */
     private val clearSharedFiles: () -> Unit = {},
+    /** Removes databases she set aside with the recovery screen's Start fresh. */
+    private val clearSetAside: () -> Unit = {},
     /** Health Connect: connecting, the launch offer and the sync (iOS `AppEnvironment`'s health part). */
     val health: KeelHealth,
     /** Opens Health Connect's page for what Keel may read. */
@@ -674,7 +676,8 @@ class KeelAppController(
      * "Delete all my data" (iOS `eraseAllData`, in its order): every record, then the built-in
      * symptoms re-seeded for the next person, every reminder (armed or showing), Keel's Health
      * Connect access and sync state, her preferences, and the local identity. Without her profile she is back at onboarding.
-     * Android also clears the GP summary it last made for sharing, held in Keel's cache.
+     * Android also clears the GP summary it last made for sharing, held in Keel's cache, and any
+     * databases set aside by the recovery screen's Start fresh: they are her records too.
      */
     suspend fun eraseAllData() {
         records.deleteEverything()
@@ -686,6 +689,7 @@ class KeelAppController(
         settings.resetToDefaults()
         identity.signOut()
         clearSharedFiles()
+        clearSetAside()
         exactTimingOffer.value = false
         reviewAsk.value = false
     }

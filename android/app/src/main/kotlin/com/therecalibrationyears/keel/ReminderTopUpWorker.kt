@@ -16,7 +16,8 @@ import java.util.concurrent.TimeUnit
  */
 class ReminderTopUpWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        (applicationContext as KeelApplication).container.controller.rearmReminders()
+        // Nothing to re-arm from while her databases won't open; tomorrow's run tries again.
+        (applicationContext as KeelApplication).containerOrNull?.controller?.rearmReminders()
         return Result.success()
     }
 
