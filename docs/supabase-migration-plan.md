@@ -1,15 +1,18 @@
 # Keel on Supabase: migration plan (scope)
 
-> Started 21 Nov 2026. **Status (2 Dec 2026): scope agreed; every decision in §9 is answered.
-> P1 (the migration-ready release, §8) has started with slice P1a (R1, the store deletion).**
-> This file is the source of truth for the backend work. The detailed plan for P2 onwards
-> (schema, API, screens, tests per milestone) gets added here in the same style as
-> `docs/android-port-plan.md`.
+> Started 21 Nov 2026. **Status (13 Dec 2026): scope agreed (§1 to §9). Added 13 Dec: where
+> the abstraction goes (§10), local-only mode and the upgrade (§11), how every feature gets
+> tested on both platforms (§12), and the build plan (§13). P1a iOS is in 1.0.1 (build 61,
+> TestFlight); P1a Android and P1b onwards haven't started. Every decision in §9 is answered
+> (D10 to D14 on 20 Dec 2026).**
+> This file is the source of truth for the backend work.
 >
-> Every claim about the current code below was read from the repo on 21 Nov 2026 (branch
-> `healthkit-isolation`, iOS build 59, Android versionCode 3). Supabase product details
-> (regions, plans, SDK features) are from general knowledge and **must be re-checked against
-> Supabase's docs** before the backend milestone starts.
+> §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
+> `healthkit-isolation`, iOS build 59, Android versionCode 3). §10 to §13 and R8 to R13 were
+> read on 13 Dec 2026 (`main`, iOS build 61, Android versionCode 5). Supabase details in §10
+> (SDK versions, Data API exposure, sign-in flows, CLI) were checked against Supabase's
+> changelog and docs on 13 Dec 2026; region, plan and email details in §6 and §7 still need
+> checking before P2.
 
 ## Context
 
@@ -116,6 +119,17 @@ in a clean state before it can upload.
 | R5 | `UserProfile` mixes account fields with device state. Syncing it as is would make a new phone skip onboarding (and its Health and reminder steps). | `Keel/Models/UserProfile.swift:33` to `:47` | Split device state into a local-only record on both platforms. |
 | R6 | Day-keyed records rely on each device's calendar. Across devices in different time zones, "which day" can disagree. | All day-keyed models | Prove with shared fixtures that both platforms store and read days the same way; add an explicit local-day column server-side if they don't. |
 | R7 | Android has no sync engine and no ownership re-stamp (D21). | `android/core/data` | Port `SyncEngine`, `RemoteMapping`, `OwnershipMigration` and their tests. |
+
+Found on 13 Dec 2026, reading both apps for §10:
+
+| # | Finding | Where | Fix |
+|---|---|---|---|
+| R8 | An edit saved while a push is in flight is marked synced without being uploaded. The engine collects pending rows, waits for the push, then marks every one of them synced, including any she changed during the wait. | `SyncEngine.swift:38` to `:44` | Mark a row synced only if its `updatedAt` still matches what was pushed. Scenario S4 (§12). |
+| R9 | Re-stamping ownership sets every row's `updatedAt` to now. On a second phone, or after the same backup was restored on two phones, her older copies would then win every last-write-wins conflict. | `OwnershipMigration.swift:44` (`row.touch()`) | Mark the row pending without changing `updatedAt`. Same in the Android port. |
+| R10 | Some iOS writes skip the sync bookkeeping. Changing an amount on Activities doesn't call `touch()`, so the edit never uploads. Activities and the check-in sleep row insert `ActivityLog` directly, bypassing the natural-key handling R4 needs. Clearing an eating answer hard-deletes the row, so other devices never hear about it. Android's repositories mark every write pending and soft-delete (checked 13 Dec 2026). | `ActivitiesView.swift:642` to `:647`, `CheckInModal.swift:535`, `EatingLog.swift:33` | Route these writes through a repository, and tombstone instead of deleting. Add a guard test on both platforms that fails if a synced model is inserted or deleted outside the persistence layer (like the theme-colour guard), plus a behaviour test per write. |
+| R11 | Restore and "Delete all my data" hard-delete every row. That's right locally, but with sync on, a restore wouldn't tell the server which rows went, and an erase would leave the server copy. | `BackupService.swift:140` and `:221`, `AppEnvironment.eraseAllData`; Android `BackupDao`, `RecordEraser` | While syncing, restore merges (D11) and Delete all my data isn't offered (D12; Delete account goes through the server function). Local-only behaviour stays as it is. |
+| R12 | Each device creates its own `UserProfile` with a random id, but the server keeps one profile per account, so a second phone would upload a second profile. | `UserProfile.swift:10`; Android `UserProfileEntity` | Key the server profile by account (`profiles.id = owner_id`) and map the local profile onto that row. Do it in P1d with R5. |
+| R13 | The push sends every pending row in one request, with no order, batching or checkpoint. The cursor is kept in UserDefaults, apart from the data it describes. `Insight` is still pushed although §3 says it doesn't sync (`SyncEngine.swift:61`). `CloudKitSyncProvider` and `CloudKitDebugProbe` are dead code for a backend that 5.1.3(ii) rules out. | `Keel/Persistence/Sync/` | Engine rework in P3a (§13). |
 
 ---
 
@@ -244,7 +258,7 @@ not a follow-up.
 
 ---
 
-## 8. Phases (outline only, detail after sign-off)
+## 8. Phases (outline; the detailed build plan is §13)
 
 | Phase | What | Ships to users? |
 |---|---|---|
@@ -263,7 +277,7 @@ no-network release, so they move to P3.
 
 | Slice | Covers | Platforms |
 |---|---|---|
-| P1a | R1: never delete a store that fails to open. A broken health store is rebuilt from Apple Health; a main store that won't open is left untouched and she sees an honest screen with Try again, help, and a "start fresh" that keeps the old data aside | iOS (Android already keeps data; its crash on a failed open becomes the same screen) |
+| P1a | R1: never delete a store that fails to open. A broken health store is rebuilt from Apple Health; a main store that won't open is left untouched and she sees an honest screen with Try again, help, and a "start fresh" that keeps the old data aside | iOS, Android (Android turned out to have the same wipe, below) |
 | P1b | R2: stable built-in symptom IDs + remap of existing links; D6 chip preferences as their own record | iOS + Android, shared fixture |
 | P1c | R4: natural-key IDs for per-day records + merge of any duplicates already on the phone | iOS + Android, shared fixture |
 | P1d | R5: device state split out of the profile | iOS + Android |
@@ -290,14 +304,43 @@ check-ins to 0 (log: "Rebuilding the local store(s)"). Fixed in `KeelSchema.open
 - Not verified: the low-storage wording on screen (a full disk can't be produced on the
   simulator; the decision is unit tested and the failure was reproduced with the macOS
   probe); tapping Start fresh and its dialog (no taps on this simulator; the move itself is
-  unit tested); the unlock retry (simulator has no data protection). Android side of P1a not
-  started.
+  unit tested); the unlock retry (simulator has no data protection).
+
+**P1a outcome, Android (20 Dec 2026, not yet committed or shipped).** The plan assumed Android
+kept a database that wouldn't open (Room has no destructive fallback configured). It doesn't:
+reproduced on the emulator (API 36, versionCode 5 code) by damaging keel-main.db's header with
+seeded entries, AndroidX logged "deleting the database file" (`SupportSQLiteOpenHelper.Callback
+.onCorruption`, below Room) and Keel opened at onboarding with everything gone. The same happens
+if SQLite reports corruption mid-query. Fixed:
+- `KeepCorruptFilesOpenHelperFactory` on both databases: a corrupt file is kept as it is and the
+  open fails.
+- `StoreOpener` + pure `StoreOpening` open both at launch. Android opens them separately, so
+  unlike iOS it knows which failed: only a failed health database is rebuilt (Health Connect
+  refills it on the next sync), and a failure of her records never touches the health database.
+- `AppLaunch` + `StoreRecoveryScreen`: the iOS screen and wording ("iPhone" to "phone", four
+  entries awaiting the owner in `platform-substitutions.json`); Try again, coming back to Keel
+  retries, Start fresh moves both databases to `databases/Set aside/<date>`. Receivers, the daily
+  job and reminder taps do nothing while the databases are closed, instead of crashing.
+- "Delete all my data" now also removes set-aside copies (Android only; iOS still leaves its
+  "Set aside" folder, a follow-up).
+- Verified on the emulator, debug build: damaged main database shows the screen; Try again with
+  it still damaged shows "Still not opening"; repairing the header and returning to Keel opens
+  Home with all 8 check-ins and both medicines; a damaged health database (no `-wal`) is rebuilt
+  and Home opens with her entries; Start fresh asks, then opens empty with the damaged file in
+  Set aside byte for byte; low-storage wording and dark mode through the debug preview.
+- Unlike iOS, the files aren't byte for byte unchanged after a failed open when a `-wal` exists:
+  SQLite folds it into the file and removes it. Checked on the emulator (header repaired on the
+  Mac: 8 of 8 check-ins, 2 of 2 medicines) and in `StoreOpenerTests`: no record is lost.
+- 25 new tests (`StoreOpeningTests` 9, `StoreOpenerTests` 7, `AppLaunchTests` 4,
+  `StoreRecoveryScreenTests` 5); the regression test fails without the factory.
+- Not verified: the low-storage case for real (an emulator can't be filled reliably; the decision
+  is unit tested), a real phone, and API 28.
 
 ---
 
 ## 9. Decisions for the owner
 
-All answered by the owner on 2 Dec 2026.
+D1 to D9 were answered by the owner on 2 Dec 2026, and D10 to D14 on 20 Dec 2026.
 
 | # | Decision | Answer |
 |---|---|---|
@@ -310,3 +353,335 @@ All answered by the owner on 2 Dec 2026.
 | D7 | Official Supabase SDKs or a hand-written client? | **Official SDKs** (supabase-swift, supabase-kt). |
 | D8 | Which customers exist today? | **1.0 is live on the App Store, roughly 30 users.** |
 | D9 | Ship P1 (migration-ready, no networking) first? | **Yes, first.** Started 2 Dec 2026 (§8). |
+| D10 | Can someone who syncs go back to local-only and keep everything on this phone? | **Yes (owner, 20 Dec 2026).** "Stop syncing" keeps her data on this phone, deletes the server copy and the account, and returns to local-only. This is separate from sign-out (D5), which removes data from the phone. |
+| D11 | Restoring a `.keelbackup` while syncing | **Merge (owner, 20 Dec 2026).** Rows in the file are added or updated everywhere; nothing is deleted on her other devices. The local-only restore (replace everything on this phone) stays as it is. |
+| D12 | "Delete all my data" while syncing | **Not offered while syncing (owner, 20 Dec 2026).** Settings shows Delete all my data only in local-only mode. Someone who syncs sees Delete account instead (F22, which both stores require), and it removes everything (D14). |
+| D14 | Does Delete account also clear this phone? | **Yes (owner, 20 Dec 2026).** A complete fresh start: the account, the server copy and this phone's data (records, reminders, app lock, preferences), back to onboarding as Delete all my data does today. It needs a connection to delete the server copy, and says so honestly when there isn't one. "Stop syncing" (D10) covers deleting the account while keeping the data on the phone. |
+| D13 | Which Supabase organisation and projects? | **Answered (owner, 20 Dec 2026): Keel is the dev project; prod is created at P5 on a paid plan with point-in-time recovery, in the same organisation.** The organisation is **TRY Keel Pty Ltd** (`hxiyeatgglvxmnxuwhle`), on the Free plan. It has one project, **Keel** (ref `fvhivsajpszuoxhatquy`), in Sydney (`ap-southeast-2`), created 3 Dec 2026, with no Edge Functions. **Still open:** the DPA. On 20 Dec its database was empty: no tables in `public`, no migrations, no users (only Supabase's own auth, storage, realtime and vault tables). Early queries that day timed out while the project reported healthy; a retry worked. Nothing was created or changed. |
+
+---
+
+## 10. Architecture: where the abstraction goes (13 Dec 2026)
+
+**Recommendation: put the seam below the repositories, at sync.** Screens and repositories stay
+as they are and keep reading and writing the local store in both modes. Supabase sits behind two
+small interfaces that only the sync engine and the account screens use.
+
+```
+Screens (SwiftUI / Compose)      unchanged; read the local store only
+Repositories                     unchanged API; every write marks its row pending (R10)
+Local store (SwiftData / Room)   the source of truth, in local-only and in synced mode
+------------------------------------ seam ------------------------------------
+SyncEngine        backend-neutral: outbox, order, batches, checkpoints, apply, verify
+  SyncProvider    Noop (local-only) | Fake (tests) | Supabase
+AccountProvider   Local (local-only) | Fake (tests) | Supabase
+SyncMode          localOnly > connecting > uploading > syncing <> paused
+```
+
+**Why here**
+1. **Local-only is the same app.** In local-only mode the engine never starts and the provider
+   is `Noop`. Every screen and repository runs the same code in both modes, so today's tests
+   (419 on iOS; 83 test files on Android) keep covering every feature in both, and sync is
+   tested separately (§12).
+2. **Offline and failure cost nothing.** Nothing on screen waits on the network. A down server,
+   no signal or the kill switch only delay uploads.
+3. **Supabase stays in two classes per platform.** Both official SDKs have a breaking major in
+   public alpha right now: supabase-swift v3 (25 Nov 2026) and supabase-kt v4, which moves to
+   `io.supabase` (1 Dec 2026). With the SDKs behind `SyncProvider` and `AccountProvider`, either
+   upgrade stays contained, and a `FakeSyncProvider` tests the engine quickly with no network.
+4. **Most of it exists.** Every synced row on both platforms already carries the envelope (`id`,
+   `ownerID`, `createdAt`, `updatedAt`, `deletedAt`, `syncStatusRaw`), and both platforms'
+   repositories soft-delete. iOS already has `RemoteRecord`, `RemoteMapping`, `RemoteApplier`,
+   `SyncProvider` and `OwnershipMigration`. Neither platform filters local reads by owner, so
+   re-stamping ownership changes nothing on screen.
+
+**Rejected:** repository interfaces with a Supabase-backed implementation, where screens read
+from the server. Every screen would then depend on the network, local-only would break, and
+every feature would need testing twice.
+
+**Where the code goes**
+
+| Piece | iOS | Android |
+|---|---|---|
+| Envelope, mapping | Keep `Syncable`, `RemoteRecord`, `RemoteMapping` (minus device fields, R5) | Port into a new `:core:sync` module |
+| Engine | Rework `SyncEngine` (R8, R13) | Port into `:core:sync`; WorkManager for background retry |
+| Transport | `SyncProvider`, reshaped: paged pull by server cursor, push returns per-row results. `NoopSyncProvider`; `FakeSyncProvider` for tests. Delete `CloudKitSyncProvider` and `CloudKitDebugProbe` | Same interface in `:core:sync`; the fake in test fixtures |
+| Accounts | New `AccountProvider` protocol. `AuthService` keeps owning the owner id and gains the account id | Same, alongside `LocalIdentity` |
+| Mode, cursors, checkpoints | In the local-only device record from R5 (P1d), not UserDefaults, so they reset with the data | Same, in Room |
+| Supabase | Only in `Keel/Persistence/Sync/Supabase/`. A guard test fails if any other file imports Supabase | Only in `:core:supabase`; Gradle stops feature modules from seeing it. Its manifest brings `INTERNET` |
+| After a pull | Reschedule medicine reminders and refresh insights (`refreshMedicationReminders`, `insights.refreshDerived`) | Same (`KeelReminders`, `InsightRepository`) |
+
+**Server side: one contract, two clients**
+- `supabase/` at the repo root: `config.toml`, `migrations/`, `tests/` (pgTAP), `functions/`.
+  Supabase CLI v3 targets the local stack by default and asks before changing a hosted project
+  (changelog, 4 Nov 2026).
+- One typed table per synced record (§3), with snake_case columns. Envelope: `id uuid` (set by
+  the client), `owner_id uuid` referencing `auth.users` on delete cascade, `created_at`,
+  `updated_at` (client clock, for last-write-wins), `deleted_at`, `server_seq bigint`.
+- **Write path:** plain upserts and selects through the Data API; no custom RPC.
+  - A `before insert or update` trigger takes a per-account advisory lock.
+  - It drops an update whose `updated_at` is older than the stored row's. Last-write-wins is
+    decided on the server, so the two clients can't disagree.
+  - It assigns `server_seq`. With the lock held, her rows commit in `server_seq` order, so
+    "pull everything after my cursor" never skips a row (R3).
+- **Access:**
+  - RLS on every table: `to authenticated`, with `using` and `with check` on
+    `owner_id = (select auth.uid())`.
+  - No delete policy: clients only write tombstones. Hard deletes happen only in the
+    delete-account function and the tombstone purge.
+  - Since 30 Oct 2026, new tables aren't exposed to the Data API automatically, so each
+    migration grants `select, insert, update` to `authenticated` only, never `anon`.
+- **Special tables:**
+  - `profiles` is keyed by account (R12). Chip preferences (D6) are one row per account.
+  - Health tables accept inserts and updates from the client and are never pulled. Turning the
+    consent off deletes them (§6).
+  - An `app_config` row holds the kill switch and minimum version, read only once she has
+    opted in.
+- **Functions:**
+  - A `security invoker` function returns her per-table counts (the migration check, §5 step 6).
+  - The `delete-account` Edge Function holds the service key, on the server only. It deletes
+    her rows and her auth user, and revokes her Apple token.
+- **Shared fixtures:** `fixtures/sync/<table>.json` holds the exact JSON each client must send
+  and accept, for every table. Both clients' contract tests encode and decode them, and a pgTAP
+  test inserts them into the real schema.
+
+**SDK versions:** decided at the start of P3c.
+- If they're out by then: supabase-swift 3.0.0 (needs Xcode 26; this Mac has Xcode 27.2) and
+  supabase-kt 4.0.0. Otherwise the latest stable lines: supabase-swift 2.x and supabase-kt 3.x.
+- Pinned exactly either way.
+- Only the auth, Data API and Functions modules; no Realtime or Storage.
+
+**Sign-in, checked in Supabase's docs on 13 Dec 2026**
+- **Apple on iOS:** native, through `signInWithIdToken` with Apple's identity token and a nonce.
+- **Google on Android:** Credential Manager's ID token into `loginWith(IDToken)`.
+- **Google on iOS:** Google's SDK for the ID token, then the same call.
+- **Apple on Android:** uses the web OAuth flow, and Apple requires that flow's client secret to
+  be regenerated every 6 months. That's a recurring calendar task for whoever holds the Apple
+  developer account.
+
+## 11. Local-only mode and the upgrade
+
+**Everyone is local-only after the update.** The update changes nothing she can see: no prompt,
+no modal, no network. Opting in is always her choice, from More or a card she can dismiss (§5).
+
+**What local-only guarantees (each one is a test in §12)**
+- **No network requests at all.** The Supabase client is never created in local-only mode, not
+  even to read the kill switch, so nothing reaches the server, not even her IP address.
+  - iOS test: run the local-only suites and probes with a network layer that fails the test on
+    any request.
+  - Android test: the container test asserts the provider is `Noop` and no client exists.
+- Every feature works exactly as it does today; the existing suites run unchanged.
+- The update doesn't touch her data, reminders, app lock, settings or Health connection.
+- **Android permission:** the release build gains `INTERNET` only when sync ships (P5). Until
+  then `INTERNET` is only in internal builds, and Your privacy keeps describing what's true for
+  each build.
+
+**Opting in, from her side** (§5 covers what happens underneath)
+1. **More > Back up and sync.** One screen says what's stored, where (Sydney), and that she can
+   delete it any time. Apple Health / Health Connect data has its own switch.
+2. She signs in with Apple, Google, or email and password.
+3. She's straight back where she was: nothing to re-enter, no restart, no onboarding.
+4. A quiet line in Settings says "Backing up…", then "Backed up" once the counts match.
+
+**What "seamless" means, as checks**
+- **Same record ids before and after.** Her medicine reminders keep working, because they're
+  keyed by medicine id.
+- **Safe if interrupted.** The ownership re-stamp is a single save, and the upload checkpoints
+  after each batch. A killed app or lost signal resumes with no duplicates.
+- **Real edit times kept.** The re-stamp keeps each row's `updatedAt` (R9), so a second phone
+  merges by when things were really edited.
+- **Nothing waits on the upload.** She can log entries during it, and those upload too (R8).
+- **Merge, never replace.** If the account already has data (a second phone, or iPhone to
+  Android), the two are merged (§5 step 5).
+- **Device preferences stay put.** Settings, app lock, theme and reminder times stay as they
+  were (§3).
+- **New phone, same account:** her records arrive, and the phone asks only this phone's
+  questions (Apple Health or Health Connect, notifications), never her profile again (R5).
+
+**Leaving sync and deleting** (owner, 20 Dec 2026). Settings shows different options in each mode:
+
+| Mode | Option | Her account | Server copy | This phone |
+|---|---|---|---|---|
+| Local-only | Delete all my data (as today) | None | None | Cleared |
+| Syncing | Stop syncing (D10) | Deleted | Deleted | Kept; back to local-only |
+| Syncing | Sign out (D5) | Kept | Kept | Her data removed |
+| Syncing | Delete account (D12, D14) | Deleted | Deleted | Cleared |
+
+## 12. Testing: every feature, on both platforms
+
+Goal: prove nothing that exists today breaks, and nothing is missed by sync, on iOS and Android,
+in both modes.
+
+### 12.1 Feature inventory
+
+`docs/feature-inventory.md` (written in P1h) has one row per feature, with an ID that tests,
+scenarios and manual checklists refer to. The starting list, read from both apps on
+13 Dec 2026:
+
+| ID | Feature | Records it writes | Sync-relevant |
+|---|---|---|---|
+| F01 | Onboarding: welcome, right place, pathway, profile, Health, ready | Profile, device state | Yes (R5, R12) |
+| F02 | Home: today, last 7 days of energy and sleep, medicine quick log | Medicine logs, activity logs | Yes |
+| F03 | Check-in: mood, energy, symptoms with severity, notes, voice input, alcohol, sleep, eating | Check-ins, check-in symptoms, activity logs | Yes |
+| F04 | Symptoms: built-ins, add custom, rename, archive, move and hide chips, quick-chip ranking, sensitive group | Symptoms, chip preferences | Yes (R2, D6) |
+| F05 | Past entries: several a day, past dates, edit, delete | Check-ins, tombstones | Yes |
+| F06 | Medicines and treatments: catalog picker, dose schedules (cycles, pumps, slots), auto-log, mark taken, stop, delete | Medications, medicine logs | Yes (R4) |
+| F07 | Reminders: medicine reminders with Mark taken and Always mark taken, lifestyle reminders, the explainer, exact alarms (Android) | None synced; scheduled from medicines | Yes: reschedule after a pull |
+| F08 | Cycle: log flow, timeline, next-period estimate gate, history, periods not applicable, imported flow | Cycle entries | Yes |
+| F09 | Activities: week and month, amounts, eating | Activity logs | Yes (R10) |
+| F10 | Patterns, insights, stats, Looking back, Reports | Insights (derived on the phone) | Refresh after a pull |
+| F11 | GP Visit Summary: period, review, details, preview, PDF share | None (temporary files) | Reads synced data |
+| F12 | Apple Health / Health Connect: connect, 365-day import, per-item switches, disconnect keeps imports, vitals | Health store | Yes: upload only, own consent (D2) |
+| F13 | Profile and My background | Profile | Yes |
+| F14 | Appearance: themes, colour mode, mood icons | Settings | No (device) |
+| F15 | App lock: PIN and biometrics | Keychain / Keystore | No (device secret) |
+| F16 | Backup and restore (`.keelbackup`, across platforms) | Everything | Yes (D11) |
+| F17 | Delete all my data (local-only mode only, D12) | Everything | Hidden while syncing |
+| F18 | Your privacy, About, Support and crisis resources, feedback email, share invite | None | Wording changes (§6) |
+| F19 | Review prompt | Settings | No |
+| F20 | Store recovery screen (iOS, P1a) | None | No |
+| F21 | Permission explainers (notifications, Health) | Settings | No |
+| F22 | New: back up and sync, sign in, sync status, stop syncing, sign out, delete account (clears the phone too, D14) | Account, mode | New |
+
+For each feature, the inventory names:
+- its iOS tests;
+- its Android tests (through `android/docs/test-parity.md`);
+- its probe or debug route;
+- its manual steps.
+
+A feature with no automated test gets one in P1h, before any sync code lands.
+
+### 12.2 Seven layers
+
+| Layer | What it proves | How | When |
+|---|---|---|---|
+| L1 Feature regression | Today's features still work | The existing suites, unchanged (iOS `KeelTests`, Android `./gradlew check`), plus the gap tests from 12.1, run in local-only mode and with the fake provider attached | Every change |
+| L2 Write-path guard | Sync sees every write | For each synced model, every repository write leaves the row pending with a newer `updatedAt`, and deletes leave tombstones. A static guard catches inserts or deletes of synced models outside the persistence layer (R10) | P1g onwards |
+| L3 Upgrade | Stores from shipped builds open with nothing lost | Store files saved from every shipped build (iOS 53 to 61, Android versionCodes 2 to 5), with the golden dataset restored into them. The new build opens each one, and its export must equal the golden | P1f and P1h, then every schema change |
+| L4 Engine scenarios | The sync rules, without a network | The scenarios below, run against `FakeSyncProvider`, which applies last-write-wins and the cursor exactly as the SQL does. Same scenario names on both platforms | P3a, P3b |
+| L5 Server | Schema, RLS, triggers, functions | pgTAP through `supabase test db` on the local stack: one account can't read or write another's rows; older updates are dropped; cursors never skip; delete-account leaves nothing. Advisors clean | P2 onwards |
+| L6 Cross-platform end to end | iPhone, Android and the server agree | Restore the golden dataset (`fixtures/sync/golden.keelbackup`, every record type and edge case) on iOS, sync to the local stack, pull on a fresh Android install, and export. The export, minus device fields, must equal the golden. Then the other direction | P4 |
+| L7 Real devices | What simulators can't show | A checklist per platform: Sign in with Apple, Google, the password reset link opening the app, background upload, killing the app mid-upload, airplane mode, Health consent, two real phones | P3c, P4, every release |
+
+**Engine scenarios (L4, then against the local stack in P3c)**
+
+| # | Scenario |
+|---|---|
+| S1 | First upload of a full store; counts match |
+| S2 | App killed mid-upload resumes with no duplicates |
+| S3 | Offline edits upload later |
+| S4 | An edit made during a push isn't lost (R8) |
+| S5 | The same row edited on two devices: the later edit wins on both |
+| S6 | A delete on one device reaches the other, and its reminders are cancelled |
+| S7 | The same dose logged on two devices becomes one row (R4) |
+| S8 | A new phone signing into an existing account: records arrive, device questions are asked, the profile isn't |
+| S9 | A device whose clock is a day behind still pulls everything (R3) |
+| S10 | Devices in different time zones agree on days (R6) |
+| S11 | Kill switch on: nothing sent, nothing deleted, queue kept |
+| S12 | Sign-out with unsent rows is blocked or confirmed (D5) |
+| S13 | Deleting the account leaves nothing on the server and nothing on the phone, and returns to onboarding (D14); offline, it says it needs a connection and deletes nothing |
+| S14 | Health consent off: no health rows sent. Turned off later: the server's health rows are deleted |
+| S15 | Restore while syncing (D11) |
+| S16 | Stop syncing keeps the data on the phone (D10) |
+| S17 | Local-only makes no network requests |
+| S18 | Medicine changes from the other device reschedule reminders |
+| S19 | Built-in symptom links resolve on the other platform (R2) |
+| S20 | The account's data and this phone's data merge with nothing lost |
+| S21 | Settings shows Delete all my data only in local-only mode, and Delete account, Stop syncing and Sign out only while syncing (D12) |
+
+**Mode matrix.** Each feature in 12.1 is checked in five modes:
+1. Local-only, fresh install.
+2. Local-only, after the upgrade.
+3. Synced on one device.
+4. Synced on two devices of the same platform.
+5. Synced on an iPhone and an Android phone.
+
+L1 to L3 cover the first two automatically. L4 and L6 cover the rest. L7 covers what needs real
+accounts and devices.
+
+## 13. Build plan
+
+Each milestone ends when its exit check passes, and is committed on its own. The owner items
+(P0) run alongside.
+
+**P0: owner and admin, starting now**
+- D13 is answered (Keel is the dev project). Still to do: sign the DPA.
+- Apple: a Services ID and key for Sign in with Apple, plus the 6-monthly secret for Android's
+  web flow. Google Cloud: OAuth clients for web, iOS and Android.
+- Email: a domain and an SMTP provider for confirmation and reset emails (§6).
+- Legal review of §6, and the privacy policy rewrite.
+- D10 to D14 are answered (20 Dec 2026).
+
+**P1: migration-ready release (no networking; ships as a normal update on both platforms)**
+- P1a Android: a store that won't open shows the recovery screen instead of crashing.
+- P1b to P1f as in §8.
+- P1g, write paths (R10): fix the Activities edit, route the direct inserts through
+  repositories, tombstone the eating answer, and add L2 guard tests on both platforms.
+- P1h, test foundation:
+  - `docs/feature-inventory.md` with tests mapped and gaps filled.
+  - `fixtures/sync/golden.keelbackup`.
+  - Upgrade store fixtures from the shipped builds (L3).
+  - A recorded baseline run of both suites.
+- **Exit:**
+  - Both suites pass.
+  - Every upgrade fixture opens with an export equal to the golden.
+  - No networking code or permission added; the Android release still has no `INTERNET`.
+
+**P2: backend (no app changes)**
+- The `supabase/` project; migrations for §3's tables; RLS, grants, triggers, the counts
+  function, `app_config`, `delete-account`.
+- pgTAP tests (L5); the `fixtures/sync/` contract fixtures and their pgTAP insert test.
+- Deploy to the Keel dev project (`fvhivsajpszuoxhatquy`) with advisors clean.
+- **Exit:** `supabase test db` passes locally and on dev.
+
+**P3a: iOS sync engine (no network)**
+- The `SyncMode` state machine.
+- Engine rework: R8, R9, R13; paged pull with per-table cursors; reminders and insights after a
+  pull; count verification.
+- `FakeSyncProvider`; contract tests against `fixtures/sync/`.
+- Delete the CloudKit code.
+- **Exit:** the L4 scenarios pass, L1 passes in both modes, and S17 passes.
+
+**P3b: Android sync engine (no network)**
+- The `:core:sync` port of P3a, WorkManager, and `OwnershipMigration` (closing D21 of the port
+  plan), with the same scenarios and contract tests.
+- **Exit:** as P3a.
+
+**P3c: Supabase and accounts (internal builds only)**
+- iOS: supabase-swift (Keel's first third-party package, D7), only in `Sync/Supabase/`.
+- Android: supabase-kt in `:core:supabase`, with `INTERNET` in internal builds only.
+- Screens, worded per DESIGN_PRINCIPLES.md with copy parity across both platforms:
+  - Back up and sync, with the consent and the Health switch.
+  - Sign in, and the note asking her to confirm her email.
+  - Password reset links that open the app (Universal Links, App Links).
+  - Sync status, stop syncing, sign out, delete account.
+- Release builds don't show Back up and sync until P5. The server kill switch can turn sync off
+  at any time.
+- **Exit:** S1 to S21 pass against the local stack on both platforms, and the L7 sign-in
+  checklist is done on real devices.
+
+**P4: existing-customer migration, across platforms**
+- L6 in both directions.
+- A real-device upgrade:
+  1. Install today's App Store build and add data.
+  2. Update to the new build and stay local-only for a week of real use.
+  3. Opt in.
+- Second-phone and iPhone-to-Android merges.
+- **Exit:**
+  - The exports are identical on the iPhone, the Android phone and the server.
+  - Counts are verified.
+  - Nothing was lost in any run.
+
+**P5: compliance and rollout**
+- **Wording and store listings:** privacy policy; Your privacy on both platforms, describing
+  both modes; App Store privacy label; Play Data safety; Health Connect declaration.
+- **Account deletion:** in the app, plus the deletion web page Play requires.
+- **Android permission:** `INTERNET` in the release build.
+- **Prod:** a new project in TRY Keel Pty Ltd, in Sydney, on a paid plan with point-in-time
+  recovery, and monitoring. Keep Claude's Supabase connection limited to the dev project
+  (Supabase advises against connecting it to production).
+- **Staged switch-on, watching counts and errors person by person:**
+  1. Internal testers.
+  2. TestFlight and Play internal testing.
+  3. The roughly 30 live users.
+- **Exit:** owner and legal sign-off.
