@@ -4,8 +4,8 @@
 > the abstraction goes (§10), local-only mode and the upgrade (§11), how every feature gets
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
-> platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1b
-> onwards haven't started. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
+> done (21 Dec 2026, §8); P1f is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -344,9 +344,9 @@ if SQLite reports corruption mid-query. Fixed:
 - Not verified: the low-storage case for real (an emulator can't be filled reliably; the decision
   is unit tested), a real phone, and API 28.
 
-**P1h progress (21 Dec 2026).** Done so far:
+**P1h outcome (21 Dec 2026, done).** What it delivered:
 - **Baseline:** iOS 419 tests on `ca7de3e` (one intermittent failure, below), Android 817.
-  Now iOS 428 and Android 822, all passing.
+  Now iOS 433 and Android 827, all passing.
 - **Feature inventory:** `docs/feature-inventory.md`. Every feature from F01 to F21 has
   automated tests on both platforms. Thin spots are listed: on iOS, Home's 7-day strips,
   Reports, mood icons and colour mode have no test, and editing an Activities amount is
@@ -359,8 +359,8 @@ if SQLite reports corruption mid-query. Fixed:
   unticked doses as tombstones, a deleted medicine with live doses, the schedule columns both
   apps fill), and it includes rows that share a per-day key (R4, R10) for P1c.
 - **Today's behaviour, recorded:** restore keeps this phone's onboarding and Health connection
-  on both platforms (existing tests). Restoring in another time zone was untested and is now
-  recorded (next list).
+  on both platforms (existing tests). Restoring in another time zone, and changing time zone while
+  using Keel, were untested and are now recorded (next list).
 - **iOS has the shared-fixture test** Android was waiting on: it restores Android's export.
 - **In the real app:** the iOS `-uitBackupRoundtrip` probe on the simulator kept an untracked,
   auto-logged medicine's settings through export and restore (the stop date is covered by unit
@@ -386,6 +386,14 @@ Found:
   readings on Android. Brisbane does it during Sydney's daylight saving; Perth would all year.
   Check-ins, cycle entries and doses keep their time on both. Written down as tests on both
   platforms; not changed.
+- **Changing time zone while using Keel moves or hides days (for P1e).** Doses, period days and
+  activities are stored as the start of the local day she logged them on and read by the day they
+  fall on where the phone is now. After flying west (Sydney to Perth) a dose and a period day read
+  as the day before on both platforms, and auto-log logs that day's dose a second time; an eating
+  answer moves too on iOS. Android looks activities (her sleep entry, eating answers) up at the
+  exact start of the day, so after a flight either way they show on no day, and saving that day
+  again adds a second row. Flying east, doses and period days stay put. Recorded as tests on both
+  platforms (`TimeZoneChangeTests`); not changed.
 - **Every iPhone marks her records synced though nothing was sent (R14, §4).** Found making the
   build 53 fixture. The upgrade must queue every row whatever its status says.
 - **The intermittent iOS failure** was the test, not the app. `testMainStoreThatWontOpenIsNeverDeleted`
@@ -395,9 +403,9 @@ Found:
   of 480 passed). A new iOS test proves entries still in the write-ahead log survive a failed
   open, as Android's does.
 
-Still to do in P1h:
-- Today's behaviour when the phone's time zone changes while she's using Keel (as opposed to a
-  restore).
+P1h is done (21 Dec 2026). Its gate: every feature has automated tests on both platforms, the
+golden restores and exports unchanged on both, every upgrade fixture opens with nothing lost, and
+today's behaviour is written down where later slices change it.
 
 ---
 
@@ -727,7 +735,7 @@ first change lands.
 
 - **P1a: done.** iOS in 1.0.1 build 61; Android in the versionCode 6 bundle (§8).
 
-- **P1h, test foundation**
+- **P1h, test foundation: done 21 Dec 2026** (outcome in §8)
   - `docs/feature-inventory.md`: F01 to F22 with each platform's tests, probe and manual steps,
     and a gap test for every feature that has none.
   - `fixtures/sync/golden.keelbackup`: every record type the format carries, with the edge

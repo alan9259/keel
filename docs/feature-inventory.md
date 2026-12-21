@@ -10,9 +10,9 @@
 | | Tests | Result | How |
 |---|---|---|---|
 | iOS, before P1h (`ca7de3e`) | 419 | 418 pass, 1 intermittent failure (below) | `xcodebuild test ... -scheme Keel`, iPhone 18 Pro simulator, iOS 27.2 |
-| iOS, with P1h | 428 | all pass | the same |
+| iOS, with P1h | 433 | all pass | the same |
 | Android, before P1h | 817 | all pass | `./gradlew check` (unit tests, debug variant, plus Lint) |
-| Android, with P1h | 822 | all pass | the same |
+| Android, with P1h | 827 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had
@@ -34,6 +34,14 @@ Found by P1h and written down for P1e (not changed):
   cycle entries and doses keep their exact time on both. Tests: iOS
   `SharedFixtureTests.testRestoringInAnotherTimeZoneMovesActivityAndHealthDaysToday`, Android
   `GoldenBackupTests.restoringInAnotherTimeZoneMovesHealthDaysToday`.
+- **Changing time zone while using Keel moves or hides days.** Doses, period days and
+  activities are stored as the start of the local day she logged them on and read by the day they
+  fall on where the phone is now. After flying west (Sydney to Perth) a dose and a period day read
+  as the day before on both platforms, and auto-log logs that day's dose a second time; an eating
+  answer moves too on iOS. Android looks activities (her sleep entry, eating answers) up at the
+  exact start of the day, so after a flight either way they show on no day, and saving that day
+  again adds a second row. Flying east, doses and period days stay put. Recorded as tests on both
+  platforms (`TimeZoneChangeTests`); not changed.
 
 ## The golden backup
 
