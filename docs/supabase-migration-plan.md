@@ -153,7 +153,7 @@ Found on 21 Dec 2026, making the P1h upgrade fixtures:
 | E. Updated but never opts in | New app, local-only | Unaffected (if D1 = local-only stays). |
 | F. Lost or wiped phone before opting in | Nothing on the server | Nothing to recover. Say so honestly; `.keelbackup` files still restore. |
 
-**The flow** (after the migration-ready release has run on the device)
+**The flow** (after the migration-ready release, 1.1.0 or later, has run on the device)
 
 1. She chooses "Back up and sync" (More, plus a gentle invitation card she can tap or dismiss;
    wording per DESIGN_PRINCIPLES.md). **No interruption (D1):** never a modal, never on launch,
@@ -184,7 +184,8 @@ line in Settings shows progress, and if the app is closed the upload picks up ne
 - **`.keelbackup` into an account:** restoring a backup file while signed in uploads it the same
   way. This is also the fallback for anyone stuck in step 4.
 - **Kill switch:** a server flag clients read on launch. Off means stay local-only, keep
-  queueing, upload later. Nothing local is touched.
+  queueing, upload later. Nothing local is touched. The same config holds the lowest app version
+  allowed to sync (1.1.0 to start, §13.2).
 - **Sign out (D5):** removes her data from the phone (it's safe on the server), after a clear
   warning. Anything not yet uploaded blocks sign-out until it is, or she confirms losing it.
 
@@ -733,6 +734,21 @@ P1h and P1f used to come last; they now come first. P1b to P1d change the schema
 nothing was lost needs the stores from shipped builds, and the tests that open them, before the
 first change lands.
 
+**Versions (owner, 22 Dec 2026).**
+- **Now:** P1a ships without waiting for the rest of P1, because the deletion it fixes can hit
+  live users today. iOS 1.0.1 (build 61, on TestFlight) goes to the App Store; Android versionCode
+  6 (1.0.0) goes to Play.
+- **1.1.0, on both platforms, is the finished P1:** P1b to P1g on top of P1a, P1h and P1f. It's
+  the first release that changes how her data is stored on the phone. The same version string on
+  both (iOS `MARKETING_VERSION`, Android `versionName`) so About, feedback emails and backups read
+  alike. Set when the 1.1.0 release is built, with that build's number bump.
+- **Sync needs 1.1.0 or later.** That's the "migration-ready release has run" condition (§5): the
+  app offers Back up and sync only from 1.1.0, and the server's `app_config` holds the lowest app
+  version allowed to sync, starting at 1.1.0, so a later format change can raise it.
+- **Still to confirm (owner):** which build is the App Store's 1.0 (App Store Connect, Keel,
+  App Store tab, version 1.0, Build). If it's 52 or earlier, current users have the older iOS
+  store shape (P1f), and 1.1.0 must open it.
+
 - **P1a: done.** iOS in 1.0.1 build 61; Android in the versionCode 6 bundle (§8).
 
 - **P1h, test foundation: done 21 Dec 2026** (outcome in §8)
@@ -760,14 +776,40 @@ first change lands.
       builds don't carry every field.)
 
 - **P1f, schema versions**
-  - iOS: name each shipped schema as a `VersionedSchema`, or show from the fixtures that builds
-    53 to 61 all open as V1. From then on, every P1 change adds a version and a
-    `MigrationStage`.
-  - Android: Room is at `version = 1` with schemas exported. Every change bumps the version and
-    adds a `Migration`, tested with Room's `MigrationTestHelper`.
-  - **Gate:** the L3 upgrade test in both suites opens every P1h fixture through the migration
-    path. A test-only schema change with no migration step fails it (shown once, then reverted),
-    so a missed step is caught here and not on her phone.
+  - **What's on phones (checked 21 Dec 2026).**
+    - iOS: two store shapes can update into today's app. Builds 50 to 52 share one; builds 53 to
+      61 share today's, because no stored field changed in between (`git diff` of `Keel/Models`).
+      Build 53 added alcohol, imported flow, the hysterectomy fields and the onboarding date.
+      Builds before 50 belonged to the old developer account's app ID, so they can't update into
+      this app.
+    - Android: one. Room has been at version 1, unchanged, since before versionCode 2.
+  - **The trap (proved with a macOS SwiftData probe, 21 Dec 2026).** Today `KeelSchemaV1` points
+    at the live model classes, so a field added inside V1 migrates quietly. But once a second
+    version with a migration stage exists, SwiftData recognises a store only by an exact match
+    with a frozen version's shape. A store from a build that extended V1 in place, or one older
+    than the frozen V1, fails with `unknownDataStoreSchema`, whichever shape V1 is frozen as. With
+    P1a that means the recovery screen, not deletion, but she still can't open Keel. So:
+    - When the first new version lands (likely P1d's device state), freeze V1 as a copy of
+      today's models (builds 53 to 61), and add V0, a frozen copy of builds 50 to 52's shape, with
+      a lightweight stage to V1. Stores from both then open.
+    - From then on, every model change, even an added optional field, gets a new version and a
+      stage.
+  - **Work:**
+    - Upgrade fixtures for builds 50, 51 and 52 (`make_ios.sh`). Their golden restore has to
+      skip the fields those builds don't have.
+    - iOS: a schema snapshot test. A committed description of each version's models (entities,
+      fields, types, optionality, relationships, unique attributes), compared with the live
+      models. A model change without a new version fails it, which the upgrade test alone can't
+      catch, because an in-place additive change still opens.
+    - iOS: the freeze above, done in the slice that adds the first new version, with its stage
+      tested against every fixture.
+    - Android: `room-testing` with the exported schemas as test assets, a `MIGRATIONS` list wired
+      into both builders, and a test that every version has a committed schema and a migration
+      step from the one before (`MigrationTestHelper.runMigrationsAndValidate`). An entity change
+      at the same version already fails the upgrade test (Room's identity check).
+  - **Gate:** the upgrade tests in both suites open every fixture, iOS 50 to 61 and Android 2 to
+    6, through the migration path. A test-only model change with no new version fails a test on
+    each platform (shown once, then reverted).
 
 - **P1b, stable built-in symptom IDs (R2) and chip preferences (D6)**
   - **Gate:**
@@ -831,7 +873,7 @@ first change lands.
     - Simulator: edit an amount on Activities and clear an eating answer; a DEBUG probe prints
       each row's sync status and `updatedAt`.
 
-- **P1 exit**
+- **P1 exit** (ships as 1.1.0 on both platforms)
   - Every slice's gate has passed, and both suites pass.
   - The iOS Release simulator build runs each slice's checks. The Android release bundle still
     has no `INTERNET`, and the same 26 permissions as versionCode 6.
@@ -841,7 +883,8 @@ first change lands.
     2. Update through TestFlight and Play internal testing.
     3. Walk the manual steps for F01 to F22. The export after the update matches the one before,
        apart from the intended changes.
-  - Not covered: iOS builds before 53.
+  - Not covered: iOS builds before 50, which belonged to the old developer account's app ID and
+    can't update into this app.
 
 **P2: backend (no app changes)**
 - The `supabase/` project; migrations for §3's tables; RLS, grants, triggers, the counts
