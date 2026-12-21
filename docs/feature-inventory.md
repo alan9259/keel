@@ -10,9 +10,9 @@
 | | Tests | Result | How |
 |---|---|---|---|
 | iOS, before P1h (`ca7de3e`) | 419 | 418 pass, 1 intermittent failure (below) | `xcodebuild test ... -scheme Keel`, iPhone 18 Pro simulator, iOS 27.2 |
-| iOS, with P1h | 427 | all pass | the same |
+| iOS, with P1h | 428 | all pass | the same |
 | Android, before P1h | 817 | all pass | `./gradlew check` (unit tests, debug variant, plus Lint) |
-| Android, with P1h | 821 | all pass | the same |
+| Android, with P1h | 822 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had
@@ -68,6 +68,14 @@ It doesn't carry what the backup format leaves out on purpose: device state (onb
 Health connection), settings, the app lock, imported activity and flow (re-imported from Apple
 Health or Health Connect), and reminders (scheduled from medicines).
 
+## Upgrade fixtures
+
+`fixtures/upgrade/ios/` (builds 53 to 61) and `fixtures/upgrade/android/` (versionCodes 2 to 6):
+each shipped build's store files with the golden restored by that build, and its own export
+(`tools/upgrade-fixtures/`, with a README on adding the next build). iOS `UpgradeFixtureTests` and
+Android `UpgradeFixtureTests` open each with today's code and find nothing that build held is
+lost. They're the L3 layer P1f and every later schema change runs against.
+
 ## Automated tests by feature
 
 Every feature from F01 to F21 has automated tests on both platforms. F22 is new and gets its tests
@@ -90,7 +98,7 @@ as it's built (P3).
 | F13 | Profile and My background | ProfileTests, HysterectomyTests | core/data UserRepositoryTests, HysterectomyTests, HysterectomyBackupTests; core/domain ProfileFormTests, HysterectomyTests | One profile per account: P1d |
 | F14 | Appearance | ThemeColourTests | core/designsystem ThemeColourTests, ThemeContrastTests, TwemojiVectorsTest; core/domain MoodTests; feature/settings SettingsScreensTests | iOS: mood icons and colour mode have no test |
 | F15 | App lock | AppLockServiceTests, PINHasherTests, KeychainCleanupTests | core/data AppLockServiceTests; core/domain AppLockRulesTests, PINHasherTests; feature/settings AppLockScreensTests (+ the Keystore PIN store on an emulator) | Biometrics: real devices only |
-| F16 | Backup and restore | BackupRoundTripTests, BackupSafetyTests, SharedFixtureTests | core/data BackupRoundTripTests, BackupFormatTests, IosBackupFixtureTests, GoldenBackupTests; feature/settings BackupRestoreScreenTests, RestoreWordingTests | |
+| F16 | Backup and restore | BackupRoundTripTests, BackupSafetyTests, SharedFixtureTests, UpgradeFixtureTests | core/data BackupRoundTripTests, BackupFormatTests, IosBackupFixtureTests, GoldenBackupTests, UpgradeFixtureTests; feature/settings BackupRestoreScreenTests, RestoreWordingTests | |
 | F17 | Delete all my data | EraseAllDataTests, OnboardingStateTests (back to onboarding) | app KeelAppControllerTests (`deletesEverythingAndResetsTheRest`); feature/settings SettingsScreensTests (`deletingEverythingNeedsTheWordTyped`) | iOS leaves the "Set aside" folder (open follow-up) |
 | F18 | Your privacy, About, Support and crisis, feedback, share | PrivacySummaryTests, CrisisResourcesTests, FeedbackMailTests, ShareInviteTests, ShareCleanupTests, SubmissionPackATests | core/domain PrivacySummaryTests, AboutCopyTests, CrisisResourcesTests, FeedbackMailTests, ShareInviteTests; feature/settings InfoScreensTests; core/copy CopyParityTest, CopyLintTest | |
 | F19 | Review prompt | ReviewPromptTests | core/domain ReviewPromptTest | The store's card: store installs only |

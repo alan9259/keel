@@ -132,6 +132,12 @@ Found on 13 Dec 2026, reading both apps for §10:
 | R12 | Each device creates its own `UserProfile` with a random id, but the server keeps one profile per account, so a second phone would upload a second profile. | `UserProfile.swift:10`; Android `UserProfileEntity` | Key the server profile by account (`profiles.id = owner_id`) and map the local profile onto that row. Do it in P1d with R5. |
 | R13 | The push sends every pending row in one request, with no order, batching or checkpoint. The cursor is kept in UserDefaults, apart from the data it describes. `Insight` is still pushed although §3 says it doesn't sync (`SyncEngine.swift:61`). `CloudKitSyncProvider` and `CloudKitDebugProbe` are dead code for a backend that 5.1.3(ii) rules out. | `Keel/Persistence/Sync/` | Engine rework in P3a (§13). |
 
+Found on 21 Dec 2026, making the P1h upgrade fixtures:
+
+| # | Finding | Where | Fix |
+|---|---|---|---|
+| R14 | Every iPhone marks her records "synced" although nothing has ever been sent. The engine runs at launch and after edits with the no-op provider, whose push succeeds without sending anything, so every pending row is marked synced. Seen on build 53: every record restored from the golden came back synced after one launch, and today's code does the same. Android has no engine, so its records all stay pending. | `SyncEngine.swift:38` to `:50`, `NoopSyncProvider.swift:8` | The upgrade (§5 step 3) queues every row whatever its status says. In local-only mode the engine doesn't run at all (S17). S1 starts from a store whose rows all say synced. |
+
 ---
 
 ## 5. Migrating existing customers
@@ -340,7 +346,7 @@ if SQLite reports corruption mid-query. Fixed:
 
 **P1h progress (21 Dec 2026).** Done so far:
 - **Baseline:** iOS 419 tests on `ca7de3e` (one intermittent failure, below), Android 817.
-  Now iOS 427 and Android 821, all passing.
+  Now iOS 428 and Android 822, all passing.
 - **Feature inventory:** `docs/feature-inventory.md`. Every feature from F01 to F21 has
   automated tests on both platforms. Thin spots are listed: on iOS, Home's 7-day strips,
   Reports, mood icons and colour mode have no test, and editing an Activities amount is
@@ -361,6 +367,14 @@ if SQLite reports corruption mid-query. Fixed:
   tests only). The iOS Release build compiles and launches. Android has no app code change.
 - **Reviewed** by a separate session on 21 Dec 2026; its findings were fixed (the comparison's
   gaps, the golden's shapes, the time zone wording, two store-test checks).
+- **Upgrade fixtures (L3):** `fixtures/upgrade/ios/<build>/` for builds 53 to 61 and
+  `fixtures/upgrade/android/<versionCode>/` for 2 to 6, made by `tools/upgrade-fixtures/` (see its
+  README): each shipped build, built from its commit with today's tools, restored the golden,
+  launched again and exported; the store files are as the app left them, write-ahead log
+  included. iOS `UpgradeFixtureTests` and Android `UpgradeFixtureTests` open every one with
+  today's code and find nothing lost (fields today's format added may appear). Both fail, listing
+  the lost records, when a fixture's write-ahead log is hidden. Every build behaved the same:
+  the stored insight is worked out again at launch, and iOS marked every record synced (R14).
 
 Found:
 - **iOS backups dropped three medicine settings:** tracked, auto-log, and the stop date (port
@@ -372,6 +386,8 @@ Found:
   readings on Android. Brisbane does it during Sydney's daylight saving; Perth would all year.
   Check-ins, cycle entries and doses keep their time on both. Written down as tests on both
   platforms; not changed.
+- **Every iPhone marks her records synced though nothing was sent (R14, §4).** Found making the
+  build 53 fixture. The upgrade must queue every row whatever its status says.
 - **The intermittent iOS failure** was the test, not the app. `testMainStoreThatWontOpenIsNeverDeleted`
   failed 17 of 60 runs: a released container finished closing (folding its write-ahead log into
   the store) after the test had damaged the file. Over 40 diagnostic runs, the failed open
@@ -380,7 +396,6 @@ Found:
   open, as Android's does.
 
 Still to do in P1h:
-- Upgrade fixtures from shipped builds (iOS 53 to 61, Android versionCode 2 to 6).
 - Today's behaviour when the phone's time zone changes while she's using Keel (as opposed to a
   restore).
 
@@ -615,7 +630,7 @@ A feature with no automated test gets one in P1h, before any sync code lands.
 
 | # | Scenario |
 |---|---|
-| S1 | First upload of a full store; counts match |
+| S1 | First upload of a full store, starting with every row marked synced as on every iPhone today (R14); counts match |
 | S2 | App killed mid-upload resumes with no duplicates |
 | S3 | Offline edits upload later |
 | S4 | An edit made during a push isn't lost (R8) |

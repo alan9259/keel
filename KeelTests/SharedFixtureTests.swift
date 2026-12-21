@@ -133,7 +133,8 @@ final class SharedFixtureTests: XCTestCase {
 /// Compares two backups record by record: the same top-level fields, and in each table the same
 /// records (by id, in any order) with the same fields. The archive's own `exportedAt` and
 /// `appVersion` describe the export, not her data. Duplicate ids, rows without one and a change in
-/// row count are differences too.
+/// row count are differences too. `allowingNewFields` (the upgrade tests) lets the second archive
+/// carry fields the first lacks, for fields an older build's format didn't have.
 enum BackupComparison {
     private struct Archive {
         var fields: [String: AnyHashable] = [:]
@@ -143,7 +144,7 @@ enum BackupComparison {
     }
 
     /// One line per difference, empty when the two hold the same records.
-    static func differences(_ expected: Data, _ actual: Data) throws -> [String] {
+    static func differences(_ expected: Data, _ actual: Data, allowingNewFields: Bool = false) throws -> [String] {
         let want = try parse(expected), got = try parse(actual)
         var lines = want.problems.map { "expected \($0)" } + got.problems.map { "actual \($0)" }
         for key in Set(want.fields.keys).union(got.fields.keys).sorted() where want.fields[key] != got.fields[key] {
@@ -158,7 +159,7 @@ enum BackupComparison {
             for id in Set(b.keys).subtracting(a.keys).sorted() { lines.append("\(table) \(id): extra") }
             for id in Set(a.keys).intersection(b.keys).sorted() {
                 let x = a[id]!, y = b[id]!
-                for key in Set(x.keys).union(y.keys).sorted() where x[key] != y[key] {
+                for key in Set(x.keys).union(y.keys).sorted() where x[key] != y[key] && !(allowingNewFields && x[key] == nil) {
                     lines.append("\(table) \(id).\(key): \(describe(x[key])) became \(describe(y[key]))")
                 }
             }

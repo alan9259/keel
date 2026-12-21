@@ -1,0 +1,56 @@
+import XCTest
+import SwiftData
+@testable import Keel
+
+/// L3 upgrade tests (docs/supabase-migration-plan.md §12.2, P1h). `fixtures/upgrade/ios/<build>/`
+/// holds the store files a shipped build left on the phone after restoring the golden backup and
+/// launching once more, and the export it made then (`tools/upgrade-fixtures/make_ios.sh`).
+/// Today's build must open every one and lose nothing that build held: every record, and every
+/// field of the export that build saved, comes out the same. A field today's format added may
+/// appear, with whatever the store holds for it.
+@MainActor
+final class UpgradeFixtureTests: XCTestCase {
+
+    private let fixtures = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()   // repo root
+        .appendingPathComponent("fixtures/upgrade/ios", isDirectory: true)
+
+    private var folders: [URL] = []
+
+    override func tearDownWithError() throws {
+        for folder in folders { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    func testEveryShippedBuildsStoreOpensWithNothingLost() throws {
+        let builds = try FileManager.default.contentsOfDirectory(atPath: fixtures.path)
+            .compactMap(Int.init).sorted()
+        XCTAssertEqual(builds, [53, 54, 55, 56, 57, 59, 60, 61], "a shipped build's fixture is missing")
+
+        for build in builds {
+            let saved = fixtures.appendingPathComponent("\(build)", isDirectory: true)
+            let folder = try copyOfStores(in: saved)
+            guard case .opened(let container, let rebuilt) = KeelSchema.openStores(in: folder) else {
+                XCTFail("build \(build)'s store didn't open"); continue
+            }
+            XCTAssertFalse(rebuilt, "build \(build)'s health store had to be rebuilt")
+            let now = try BackupService.exportData(context: container.mainContext)
+            let then = try Data(contentsOf: saved.appendingPathComponent("export.keelbackup"))
+
+            let differences = try BackupComparison.differences(then, now, allowingNewFields: true)
+            XCTAssertEqual(differences, [], "build \(build) lost or changed:\n" + differences.joined(separator: "\n"))
+        }
+    }
+
+    /// The fixture's store files, copied so opening them (which can fold in the write-ahead log)
+    /// never changes the committed files.
+    private func copyOfStores(in saved: URL) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("UpgradeFixtureTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folders.append(folder)
+        for name in try FileManager.default.contentsOfDirectory(atPath: saved.path) where name.contains(".store") {
+            try FileManager.default.copyItem(at: saved.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        return folder
+    }
+}
