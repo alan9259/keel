@@ -229,7 +229,7 @@ class BackupFormatTests {
         assertEquals("60", sample["value"]!!.jsonPrimitive.content)
     }
 
-    /** iOS ignores keys it doesn't know, so the medicine fields its archive lacks travel as extras (D1). */
+    /** The medicine settings travel in the archive (D1); iOS reads them too since 21 Dec 2026. */
     @Test fun medicineExtrasAreWritten() {
         val med = exported()["medications"]!!.jsonArray.single().jsonObject
         assertEquals("true", med["autoLogDoses"]!!.jsonPrimitive.content)
@@ -318,7 +318,7 @@ class IosBackupFixtureTests {
         assertEquals("startDate becomes date", Instant.parse("2025-03-01T00:00:00Z"), legacyMed.date)
         assertNull("no schedule kind: no schedule columns", legacyMed.scheduleKindRaw)
         assertEquals("daily", legacyMed.frequencyRaw) // migrated at the next launch
-        assertTrue(legacyMed.isTracked) // not in an iPhone backup (D1): the iOS default
+        assertTrue(legacyMed.isTracked) // not in iPhone backups before 21 Dec 2026 (D1): the iOS default
         val link = r.checkInSymptoms.single { it.id == "AAAAAAAA-0000-0000-0000-00000000000B" }
         assertEquals(1, link.severity) // older archives, before severity
         assertEquals("manual", link.sourceRaw)

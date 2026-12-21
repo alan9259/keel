@@ -291,6 +291,11 @@ struct MedicationDTO: Codable {
     var note: String?
     var isOffLabel: Bool?
     var isCompounded: Bool?
+    /// Absent in archives written before they were kept (port decision D1); those restore
+    /// with a new medicine's defaults: tracked, not auto-logged, not stopped.
+    var isTracked: Bool?
+    var autoLogDoses: Bool?
+    var stoppedAt: Date?
     var ownerID: String
     var createdAt: Date
     var updatedAt: Date
@@ -307,6 +312,7 @@ struct MedicationDTO: Codable {
         cycleAnchor = m.cycleAnchor; doseTime = m.doseTime; doseTimesJSON = m.doseTimesJSON
         date = m.date; startDate = nil; doseChangedAt = m.doseChangedAt; note = m.note
         isOffLabel = m.isOffLabel; isCompounded = m.isCompounded
+        isTracked = m.isTracked; autoLogDoses = m.autoLogDoses; stoppedAt = m.stoppedAt
         ownerID = m.ownerID; createdAt = m.createdAt; updatedAt = m.updatedAt
         deletedAt = m.deletedAt; syncStatusRaw = m.syncStatusRaw
     }
@@ -318,9 +324,10 @@ struct MedicationDTO: Codable {
             doseUnit: doseUnitRaw.flatMap(DoseUnit.init(rawValue:)),
             timing: timing,
             method: methodRaw.flatMap(MedicationMethod.init(rawValue:)), isActive: isActive,
+            isTracked: isTracked ?? true, autoLogDoses: autoLogDoses ?? false,
             kind: kindRaw.flatMap(TreatmentKind.init(rawValue:)) ?? .supplement,
             catalogGroupID: catalogGroupID,
-            date: date ?? startDate, doseChangedAt: doseChangedAt, note: note,
+            date: date ?? startDate, doseChangedAt: doseChangedAt, stoppedAt: stoppedAt, note: note,
             isOffLabel: isOffLabel ?? false, isCompounded: isCompounded ?? false,
             ownerID: ownerID, createdAt: createdAt, updatedAt: updatedAt, deletedAt: deletedAt
         )

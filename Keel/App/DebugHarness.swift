@@ -1177,7 +1177,11 @@ enum DebugHarness {
             let chat = (try? ctx.fetch(FetchDescriptor<ChatMessage>()).count) ?? -1
             let daily = (try? ctx.fetch(FetchDescriptor<DailySummary>()).count) ?? -1
             let hk = (try? ctx.fetch(FetchDescriptor<HealthSample>()).count) ?? -1
-            return "checkIns=\(ci) symptoms=\(sym) links=\(links) meds=\(med) activity=\(act) chat=\(chat) daily=\(daily) hk=\(hk)"
+            // Each medicine's settings, which a restore used to reset (P1h, 21 Dec 2026).
+            let settings = ((try? ctx.fetch(FetchDescriptor<Medication>())) ?? [])
+                .map { "\($0.name):tracked=\($0.isTracked),autoLog=\($0.autoLogDoses),stopped=\($0.stoppedAt.map { "\(Int($0.timeIntervalSince1970))" } ?? "-")" }
+                .sorted().joined(separator: ";")
+            return "checkIns=\(ci) symptoms=\(sym) links=\(links) meds=\(med) activity=\(act) chat=\(chat) daily=\(daily) hk=\(hk) medSettings=\(settings)"
         }
         do {
             let before = counts()

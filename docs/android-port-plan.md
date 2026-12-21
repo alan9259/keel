@@ -955,7 +955,7 @@ waits on the owner; the simulator comparison above stands in for it. Owner decis
 ## 6. Decisions (recommendation; "owner" = needs Mischa's sign-off before release)
 | # | Topic | Recommendation |
 |---|---|---|
-| D1 | Backup drops Medication `isTracked/autoLogDoses/stoppedAt` | Android writes them as extra optional keys (iOS ignores unknown keys, still v1); suggest the iOS fix later |
+| D1 | Backup drops Medication `isTracked/autoLogDoses/stoppedAt` | Android writes them as extra optional keys (iOS ignores unknown keys, still v1); suggest the iOS fix later. **iOS fixed 21 Dec 2026** (Supabase plan P1h): iOS writes and reads them too |
 | D2 | iOS ignores the "Medication reminders" toggle | Honour it on Android; flag as an iOS bug (owner) |
 | D3 | Your privacy text mentions iPhone/iCloud/Apple AI/Apple Health | 13 Dec 2026, owner: reuse the iOS text where true on Android, leave out the rest, same web policy link. Done; each change awaits sign-off in `platform-substitutions.json`. The web policy must still cover the Android app and Health Connect before release (owner) |
 | D4 | Health "connected" | Real grants; Disconnect and Delete all my data also `revokeAllPermissions()` |

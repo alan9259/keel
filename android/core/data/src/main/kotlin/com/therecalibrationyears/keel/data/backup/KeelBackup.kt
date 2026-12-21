@@ -163,7 +163,7 @@ object BackupCodec {
         date("cycleAnchor", m.cycleAnchor); date("doseTime", m.doseTime); str("doseTimesJSON", m.doseTimesJSON)
         str("frequencyRaw", m.frequencyRaw); date("date", m.date); date("doseChangedAt", m.doseChangedAt)
         str("note", m.note); bool("isOffLabel", m.isOffLabel); bool("isCompounded", m.isCompounded)
-        // Not in the iOS archive yet (plan D1): extra keys, which iOS ignores, so nothing is lost here.
+        // Plan D1: iOS archives carry these too since 21 Dec 2026; older iOS builds ignore them.
         bool("isTracked", m.isTracked); bool("autoLogDoses", m.autoLogDoses); date("stoppedAt", m.stoppedAt)
         envelope(m.ownerID, m.createdAt, m.updatedAt, m.deletedAt, m.syncStatusRaw)
     }
@@ -279,7 +279,7 @@ object BackupCodec {
             date = r.dateOrNull("date") ?: r.dateOrNull("startDate"),
             doseChangedAt = r.dateOrNull("doseChangedAt"), note = r.strOrNull("note"),
             isOffLabel = r.boolOrNull("isOffLabel") ?: false, isCompounded = r.boolOrNull("isCompounded") ?: false,
-            // Android's extra keys (D1); an iPhone backup has none, so the iOS defaults apply.
+            // Plan D1: iPhone backups from before 21 Dec 2026 have none, so the iOS defaults apply.
             isTracked = r.boolOrNull("isTracked") ?: true, autoLogDoses = r.boolOrNull("autoLogDoses") ?: false,
             stoppedAt = r.dateOrNull("stoppedAt"),
             ownerID = r.str("ownerID"), createdAt = r.date("createdAt"), updatedAt = r.date("updatedAt"),

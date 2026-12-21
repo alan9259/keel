@@ -75,4 +75,46 @@ final class BackupRoundTripTests: XCTestCase {
 
         XCTAssertEqual(try device.fetch(FetchDescriptor<UserProfile>()).first?.healthKitAuthorized, true)
     }
+
+    // MARK: Medicine settings
+
+    /// Regression (Android port decision D1, found again by the P1h golden backup): a backup
+    /// left out whether a medicine is tracked, set to auto-log, or stopped, so a restore showed
+    /// an untracked medicine on Home, stopped auto-logging and lost the stop date. Android's
+    /// backup always carried them.
+    func testRestoreKeepsTrackingAutoLogAndTheStopDate() throws {
+        let owner = TestStore.ownerID()
+        let stopped = Date(timeIntervalSince1970: 1_790_000_000)  // whole seconds, as the archive keeps them
+        let source = TestStore.makeContext()
+        source.insert(Medication(name: "Magnesium", dosage: "400mg", timing: "Evening", isActive: false,
+                                 isTracked: false, autoLogDoses: true, stoppedAt: stopped, ownerID: owner))
+        try source.save()
+
+        let device = TestStore.makeContext()
+        try BackupService.restore(data: try BackupService.exportData(context: source), into: device)
+
+        let medicine = try XCTUnwrap(try device.fetch(FetchDescriptor<Medication>()).first)
+        XCTAssertFalse(medicine.isTracked)
+        XCTAssertTrue(medicine.autoLogDoses)
+        XCTAssertEqual(medicine.stoppedAt, stopped)
+    }
+
+    /// Archives from before these were kept still restore, with the defaults a new medicine gets.
+    func testOlderBackupsWithoutMedicineSettingsGetTheDefaults() throws {
+        let archive = """
+        {"version":1,"exportedAt":"2026-10-22T09:30:45Z","appVersion":"1.0","profiles":[],"symptoms":[],
+         "checkIns":[],"checkInSymptoms":[],"cycleEntries":[],"medicationLogs":[],"insights":[],
+         "activityLogs":[],"chatMessages":[],"dailySummaries":[],"healthSamples":[],
+         "medications":[{"id":"AAAAAAAA-0000-0000-0000-000000000001","name":"Magnesium","dosage":"400mg",
+           "timing":"Evening","isActive":true,"ownerID":"local-TEST","createdAt":"2026-10-01T09:00:00Z",
+           "updatedAt":"2026-10-01T09:00:00Z","syncStatusRaw":"pendingUpload"}]}
+        """
+        let device = TestStore.makeContext()
+        try BackupService.restore(data: Data(archive.utf8), into: device)
+
+        let medicine = try XCTUnwrap(try device.fetch(FetchDescriptor<Medication>()).first)
+        XCTAssertTrue(medicine.isTracked)
+        XCTAssertFalse(medicine.autoLogDoses)
+        XCTAssertNil(medicine.stoppedAt)
+    }
 }
