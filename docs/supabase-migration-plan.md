@@ -338,6 +338,52 @@ if SQLite reports corruption mid-query. Fixed:
 - Not verified: the low-storage case for real (an emulator can't be filled reliably; the decision
   is unit tested), a real phone, and API 28.
 
+**P1h progress (21 Dec 2026).** Done so far:
+- **Baseline:** iOS 419 tests on `ca7de3e` (one intermittent failure, below), Android 817.
+  Now iOS 427 and Android 821, all passing.
+- **Feature inventory:** `docs/feature-inventory.md`. Every feature from F01 to F21 has
+  automated tests on both platforms. Thin spots are listed: on iOS, Home's 7-day strips,
+  Reports, mood icons and colour mode have no test, and editing an Activities amount is
+  untested (R10, P1g).
+- **Golden backup:** `fixtures/sync/golden.keelbackup` (`android/tools/ios-backup/run.sh
+  golden`). Both suites restore it and export it unchanged (iOS `SharedFixtureTests`, Android
+  `GoldenBackupTests`). The comparison was checked to fail when it should, and also catches
+  duplicate ids, rows without one, changed row counts and a changed format version. Its records
+  were checked against what today's code writes (moved and hidden chips waiting to upload,
+  unticked doses as tombstones, a deleted medicine with live doses, the schedule columns both
+  apps fill), and it includes rows that share a per-day key (R4, R10) for P1c.
+- **Today's behaviour, recorded:** restore keeps this phone's onboarding and Health connection
+  on both platforms (existing tests). Restoring in another time zone was untested and is now
+  recorded (next list).
+- **iOS has the shared-fixture test** Android was waiting on: it restores Android's export.
+- **In the real app:** the iOS `-uitBackupRoundtrip` probe on the simulator kept an untracked,
+  auto-logged medicine's settings through export and restore (the stop date is covered by unit
+  tests only). The iOS Release build compiles and launches. Android has no app code change.
+- **Reviewed** by a separate session on 21 Dec 2026; its findings were fixed (the comparison's
+  gaps, the golden's shapes, the time zone wording, two store-test checks).
+
+Found:
+- **iOS backups dropped three medicine settings:** tracked, auto-log, and the stop date (port
+  decision D1, deferred in October). A restore reset them. Fixed on iOS with a regression test
+  that failed first; older archives get the defaults.
+- **Restoring in another time zone moves days (for P1e).** Restore sets some records to the
+  start of their day in the phone's zone, so on a phone in a zone behind the one the backup was
+  made in they move to the day before: activities and Health readings on iOS, only Health
+  readings on Android. Brisbane does it during Sydney's daylight saving; Perth would all year.
+  Check-ins, cycle entries and doses keep their time on both. Written down as tests on both
+  platforms; not changed.
+- **The intermittent iOS failure** was the test, not the app. `testMainStoreThatWontOpenIsNeverDeleted`
+  failed 17 of 60 runs: a released container finished closing (folding its write-ahead log into
+  the store) after the test had damaged the file. Over 40 diagnostic runs, the failed open
+  changed nothing and the entry was always recoverable. The test now waits for the close (480
+  of 480 passed). A new iOS test proves entries still in the write-ahead log survive a failed
+  open, as Android's does.
+
+Still to do in P1h:
+- Upgrade fixtures from shipped builds (iOS 53 to 61, Android versionCode 2 to 6).
+- Today's behaviour when the phone's time zone changes while she's using Keel (as opposed to a
+  restore).
+
 ---
 
 ## 9. Decisions for the owner
@@ -559,7 +605,7 @@ A feature with no automated test gets one in P1h, before any sync code lands.
 |---|---|---|---|
 | L1 Feature regression | Today's features still work | The existing suites, unchanged (iOS `KeelTests`, Android `./gradlew check`), plus the gap tests from 12.1, run in local-only mode and with the fake provider attached | Every change |
 | L2 Write-path guard | Sync sees every write | For each synced model, every repository write leaves the row pending with a newer `updatedAt`, and deletes leave tombstones. A static guard catches inserts or deletes of synced models outside the persistence layer (R10) | P1g onwards |
-| L3 Upgrade | Stores from shipped builds open with nothing lost | Store files saved from every shipped build (iOS 53 to 61, Android versionCodes 2 to 5), with the golden dataset restored into them. The new build opens each one, and its export must equal the golden | P1f and P1h, then every schema change |
+| L3 Upgrade | Stores from shipped builds open with nothing lost | Store files saved from every shipped build (iOS 53 to 61, Android versionCodes 2 to 6), with the golden dataset restored into them. The new build opens each one, and its export must equal the golden | P1f and P1h, then every schema change |
 | L4 Engine scenarios | The sync rules, without a network | The scenarios below, run against `FakeSyncProvider`, which applies last-write-wins and the cursor exactly as the SQL does. Same scenario names on both platforms | P3a, P3b |
 | L5 Server | Schema, RLS, triggers, functions | pgTAP through `supabase test db` on the local stack: one account can't read or write another's rows; older updates are dropped; cursors never skip; delete-account leaves nothing. Advisors clean | P2 onwards |
 | L6 Cross-platform end to end | iPhone, Android and the server agree | Restore the golden dataset (`fixtures/sync/golden.keelbackup`, every record type and edge case) on iOS, sync to the local stack, pull on a fresh Android install, and export. The export, minus device fields, must equal the golden. Then the other direction | P4 |

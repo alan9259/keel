@@ -1,0 +1,132 @@
+# Keel feature inventory
+
+> Supabase migration plan P1h (docs/supabase-migration-plan.md §12.1). Written 21 Dec 2026 from
+> `main` (iOS build 61, Android versionCode 6). One row per feature, with an ID that tests,
+> scenarios (S1 to S21) and the manual checklists refer to. A feature changes here in the same
+> commit as its tests.
+
+## Baseline (21 Dec 2026)
+
+| | Tests | Result | How |
+|---|---|---|---|
+| iOS, before P1h (`ca7de3e`) | 419 | 418 pass, 1 intermittent failure (below) | `xcodebuild test ... -scheme Keel`, iPhone 18 Pro simulator, iOS 27.2 |
+| iOS, with P1h | 427 | all pass | the same |
+| Android, before P1h | 817 | all pass | `./gradlew check` (unit tests, debug variant, plus Lint) |
+| Android, with P1h | 821 | all pass | the same |
+
+The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
+of 60 runs). The test released its container and damaged the store before the container had
+finished closing, and closing folds the write-ahead log into the store. So the files changed with
+no open involved. A diagnostic over 40 runs showed the failed open itself changes nothing, and the
+entry came back every time once the header was repaired. Fixed in the test (it waits for the
+close); 480 of 480 runs passed after.
+
+Found by P1h and fixed:
+- **iOS backups dropped three medicine settings** (Android port decision D1, deferred in October):
+  whether it's tracked on Home, auto-logged, and the date she stopped it. A restore reset them.
+  iOS now writes and reads them, as Android always has; older archives restore with the defaults.
+
+Found by P1h and written down for P1e (not changed):
+- **Restoring in another time zone moves some days.** Restore sets some records to the start of
+  their day in the phone's zone, so on a phone in a zone behind the one the backup was made in
+  they move to the day before: activities and Health readings on iOS, Health readings only on
+  Android. Brisbane does it during Sydney's daylight saving; Perth would all year. Check-ins,
+  cycle entries and doses keep their exact time on both. Tests: iOS
+  `SharedFixtureTests.testRestoringInAnotherTimeZoneMovesActivityAndHealthDaysToday`, Android
+  `GoldenBackupTests.restoringInAnotherTimeZoneMovesHealthDaysToday`.
+
+## The golden backup
+
+`fixtures/sync/golden.keelbackup`, written by `android/tools/ios-backup/run.sh golden` (Swift's
+own encoder and the iOS backup structs). It holds every record type the backup carries, in the
+shape today's apps write (checked against the code on 21 Dec 2026; the generator lists what was
+checked):
+- several check-ins on one day;
+- notes with quotes, a line break and emoji;
+- days either side of Sydney's daylight saving change and either side of midnight;
+- a check-in from 2025, one added days later for a past day, one already synced, and tombstones
+  (deleted rows) of each kind;
+- built-in symptoms (default chip, not a chip, the sensitive group, and one she moved to another
+  group and one she hid, both waiting to upload) and custom ones (active, archived, deleted);
+- links to archived symptoms, a link removed from a live entry, and a deleted check-in's link
+  tombstoned with it;
+- every cycle entry type and flow level;
+- medicines with two daily doses, two days a week, a cycle with a pause, and as directed, with
+  the schedule columns both apps fill (the days, the dose list, the first dose time); tracked
+  and untracked, auto-logged, off-label, compounded, stopped, and one deleted with its doses
+  left live;
+- doses by slot, one unticked (a tombstone, as both apps write it), and the same dose twice, as
+  two phones write it (R4);
+- activities, including an eating yes and an explicit no, the check-in's sleep, and two rows for
+  one activity on one day (R10);
+- Health readings;
+- the profile with every field.
+
+Both suites restore it and export it unchanged (iOS `SharedFixtureTests`, Android
+`GoldenBackupTests`, both in Sydney time), and check the counts the server's verify step will use.
+It doesn't carry what the backup format leaves out on purpose: device state (onboarding, the
+Health connection), settings, the app lock, imported activity and flow (re-imported from Apple
+Health or Health Connect), and reminders (scheduled from medicines).
+
+## Automated tests by feature
+
+Every feature from F01 to F21 has automated tests on both platforms. F22 is new and gets its tests
+as it's built (P3).
+
+| ID | Feature | iOS (`KeelTests`) | Android | Thin spots |
+|---|---|---|---|---|
+| F01 | Onboarding | OnboardingStateTests, RootRoutingTests, PrePermissionScreenTests | feature/onboarding OnboardingFlowTests; core/domain RootRoutingTests, PathwayTests; core/data UserRepositoryTests | |
+| F02 | Home | MedicationHomeLogTests, StatsDayCountsTests, ActivityAggregationTests | feature/home HomeModelTests, HomeScreenTests; core/data HomeDataTests; core/domain GreetingTests, EnergySummaryTests | iOS: Home's rules live in its views, so the last-7-days strips have no test |
+| F03 | Check-in | CheckInRepositoryTests, AlcoholTests, EatingLogTests, SpeechOnDeviceTests | feature/checkin CheckInModelTests, CheckInScreenTests; core/data CheckInDataTests, AlcoholSummaryTests; core/domain CheckInRulesTests, MoodTests, EnergyLevelTests; core/platform SpeechOnDeviceTests | |
+| F04 | Symptoms | SymptomRepositoryTests, QuickChipRankingTests, SymptomTallyTests | core/domain SymptomCatalogTests, QuickChipRankingTests, SymptomTallyTests; core/data CheckInDataTests | Stable built-in IDs: P1b |
+| F05 | Past entries | CheckInRepositoryTests (update, delete leaves tombstones) | core/data CheckInDataTests | |
+| F06 | Medicines and treatments | MedicationRepositoryTests, MedicationScheduleTests, DoseScheduleTests, DoseScheduleSummaryTests, DoseUnitTests, TreatmentCatalogTests, MedicationNameCleanupTests | core/data MedicationRepositoryTests, TreatmentCatalogTests; core/domain MedicationRepositoryRulesTests, MedicationScheduleTests, DoseScheduleTests, DoseScheduleSummaryTests, DoseUnitTests, MedicationNameCleanupTests; feature/medications TreatmentFormTests, TreatmentPickerTests, MedicationsScreenTests | Duplicate doses across devices: P1c |
+| F07 | Reminders | MedReminderPlanTests, ReminderWordingTests, ReminderExplainerTests, ReminderHourLabelTests, NotificationGateTests | core/domain MedReminderPlanTests, ReminderRulesTests, ReminderWordingTests, NotificationGateTests; app KeelRemindersTests, ReminderPosterTests, ReminderTopUpTests; core/platform ReminderSchedulerTests; core/data ReminderSettingsTests; feature/settings RemindersScreenTests, ExactTimingTests | Delivery and taps: real devices only |
+| F08 | Cycle | CycleRepositoryTests, CycleRepositoryFlowTests, CycleStatsTests, CycleTimelineTests, AppleHealthPeriodsTests | core/data CycleRepositoryTests, HealthConnectPeriodsTests; core/domain CycleStatsTests, CycleTimelineTests, HealthFlowTests, CalendarGridTests; feature/cycle CycleModelTests, CycleScreenTests | |
+| F09 | Activities | ActivityAggregationTests, EatingLogTests | core/domain ActivityAggregationTests, EatingStateTests, MergedActivityTests; core/data EatingLogTests; feature/insights ActivitiesModelTests, ActivitiesScreenTests | iOS: editing an amount isn't tested and skips the sync bookkeeping (R10, P1g) |
+| F10 | Patterns, insights, stats, Looking back, Reports | PatternEngineTests, LookingBackTests, StatsDayCountsTests, VitalTrendTests, VitalLineChartTests | core/domain PatternEngineTests, LookingBackTests, VitalTrendTests, StatsDayCountsTests; core/data InsightRepositoryTests; feature/insights StatsModelTests, StatsScreenTests, LookingBackScreenTests; core/designsystem VitalLineChartTests | iOS: Reports has no test |
+| F11 | GP Visit Summary | GPSummaryTests, GPSummaryServiceTests, GPSummaryPDFRendererTests | core/domain GPSummaryTests, GPPeriodTests, GPAlcoholLineTests; core/data GPSummaryServiceTests; feature/gpsummary GPSummaryDraftTests, GPSummaryMetadataTests, GPSummaryScreenTests (+ the PDF renderer on an emulator, `connectedDebugAndroidTest`) | |
+| F12 | Apple Health / Health Connect | HealthAccessOfferTests, HealthImportPurgeTests, HealthKitImportIntegrationTests, HealthSleepMergeTests, HealthSleepSourceTests, HealthSyncBehaviourTests, HealthSyncCatalogTests, HealthSyncGatingTests | app HealthAccessOfferTests, HealthConnectFlowTests, HealthSyncBehaviourTests; core/data HealthImportTests, HealthImportPurgeTests; core/domain HealthSleepMergeTests, HealthSleepSessionTests, HealthSyncCatalogTests, HealthSyncRulesTests; core/platform HealthConnectManifestTests, HealthConnectMappingTests, HealthConnectPermissionsTests, HealthConnectSourceTests | Real sources: real devices only |
+| F13 | Profile and My background | ProfileTests, HysterectomyTests | core/data UserRepositoryTests, HysterectomyTests, HysterectomyBackupTests; core/domain ProfileFormTests, HysterectomyTests | One profile per account: P1d |
+| F14 | Appearance | ThemeColourTests | core/designsystem ThemeColourTests, ThemeContrastTests, TwemojiVectorsTest; core/domain MoodTests; feature/settings SettingsScreensTests | iOS: mood icons and colour mode have no test |
+| F15 | App lock | AppLockServiceTests, PINHasherTests, KeychainCleanupTests | core/data AppLockServiceTests; core/domain AppLockRulesTests, PINHasherTests; feature/settings AppLockScreensTests (+ the Keystore PIN store on an emulator) | Biometrics: real devices only |
+| F16 | Backup and restore | BackupRoundTripTests, BackupSafetyTests, SharedFixtureTests | core/data BackupRoundTripTests, BackupFormatTests, IosBackupFixtureTests, GoldenBackupTests; feature/settings BackupRestoreScreenTests, RestoreWordingTests | |
+| F17 | Delete all my data | EraseAllDataTests, OnboardingStateTests (back to onboarding) | app KeelAppControllerTests (`deletesEverythingAndResetsTheRest`); feature/settings SettingsScreensTests (`deletingEverythingNeedsTheWordTyped`) | iOS leaves the "Set aside" folder (open follow-up) |
+| F18 | Your privacy, About, Support and crisis, feedback, share | PrivacySummaryTests, CrisisResourcesTests, FeedbackMailTests, ShareInviteTests, ShareCleanupTests, SubmissionPackATests | core/domain PrivacySummaryTests, AboutCopyTests, CrisisResourcesTests, FeedbackMailTests, ShareInviteTests; feature/settings InfoScreensTests; core/copy CopyParityTest, CopyLintTest | |
+| F19 | Review prompt | ReviewPromptTests | core/domain ReviewPromptTest | The store's card: store installs only |
+| F20 | Store recovery screen (P1a) | StoreOpeningTests | core/domain StoreOpeningTests; core/data StoreOpenerTests; app AppLaunchTests; feature/settings StoreRecoveryScreenTests | iOS: no debug preview of the screen |
+| F21 | Permission explainers | PrePermissionScreenTests, HealthAccessOfferTests, NotificationGateTests, ReminderExplainerTests | core/domain NotificationGateTests; app HealthAccessOfferTests; feature/onboarding OnboardingFlowTests; feature/settings ExactTimingTests | |
+| F22 | Back up and sync, accounts (new) | (P3a, P3c) | (P3b, P3c) | Not built |
+
+Android's per-test mapping to iOS is `android/docs/test-parity.md`.
+
+## Probes and manual steps
+
+Probes are debug-only: iOS launch arguments (`-uit...`, `Keel/App/DebugHarness.swift`) and
+Android intent extras (`--ez`/`--es uit...`, `android/app/src/debug`). Manual steps are what a
+person checks on a phone, in local-only mode, in the order she'd meet them.
+
+| ID | iOS probe | Android probe | Manual steps |
+|---|---|---|---|
+| F01 | `-uitForceOnboarding`, `-uitOnboardRightPlace` / `Create` / `Pathway` / `Health` / `Ready` | `uitForceOnboarding`, `uitOnboardStep` | Fresh install: each step, Back, finish; relaunch stays past onboarding |
+| F02 | `-uitSeedMed -uitSeedWeek -uitSeedCheckIn` | `uitSeedMed uitSeedWeek uitSeedCheckIn` | Today card, last 7 days of energy and sleep, tick a medicine |
+| F03 | `-uitShowCheckIn`, `-uitEntryHandoff`, `-uitSymptomPicker`, `-uitSymptomComposer` | `uitSeedCheckIn` | Mood, energy, symptoms with severity, notes by voice and typing, alcohol, sleep, eating; save |
+| F04 | `-uitSeedSymptoms`, `-uitManySymptoms`, `-uitSensitiveSymptoms`, `-uitEditSymptoms`, `-uitPrintQuickChips` | (by hand) | Add and rename a custom symptom; move a chip to another group and hide one; the sensitive group stays hidden until chosen |
+| F05 | `-uitPastEntry`, `-uitEditCheckIn`, `-uitMultiEntry`, `-uitYesterday` | (by hand) | Two entries on one day, one on a past date; edit one; delete one |
+| F06 | `-uitRouteMeds`, `-uitAddTreatment`, `-uitTreatmentDetail`, `-uitSupplements`, `-uitSeedSchedules`, `-uitSeedPumpMed`, `-uitSeedAutoLogMed` | `uitSeedMed`, `uitRoute` | Pick from the catalog, set a schedule of each kind, auto-log, mark taken, stop, delete |
+| F07 | `-uitReminderExplainer`, `-uitMedReminderProbe`, `-uitReminderDump`, `-uitAllReminders`, `-uitRouteReminders` | `uitReminderExplainer`, `uitRemindSoon`, `uitRemindSoonAutoLog`, `uitExactTimingAgain`, `uitTopUpNow` | A reminder arrives; Mark taken; Always mark taken; lifestyle reminders on and off |
+| F08 | `-uitRouteCycle`, `-uitSeedCycle`, `-uitCycleSheet`, `-uitCycleSchedule`, `-uitSeedImportedFlow` | `uitSeedCycle`, `uitCycleSheet` | Log a period and its flow, see the timeline and history, the estimate only once it's earned |
+| F09 | `-uitRouteActivities`, `-uitActivitiesWeek`, `-uitActivitiesMonth`, `-uitSeedEating` | `uitActivitiesPeriod`, `uitRoute activities` | Change an amount; answer and clear an eating question |
+| F10 | `-uitRoutePatterns`, `-uitInsights`, `-uitRouteReports`, `-uitSeedVitals`, `-uitSeedEnergyMix` | `uitSeedEnergyMix`, `uitRoute stats` / `notes` | Patterns, Looking back, stats and Reports read her real entries |
+| F11 | `-uitGPSummary`, `-uitGPReview`, `-uitGPDetails`, `-uitGPPreview` | `uitGPSummary`, `uitGPStep`, `uitRoute gp_summary` | Period, review, details, preview, share the PDF |
+| F12 | `-uitHealthConnected`, `-uitHealthImport`, `-uitHealthIngest`, `-uitHealthOffer`, `-uitRouteHealth` | `uitHealthSeed`, `uitHealthProbe`, `uitHealthOffer`, `uitRoute health` | Connect, the 365-day import, the item switches, disconnect keeps what was imported |
+| F13 | `-uitRouteProfile`, `-uitSeedProfile`, `-uitRouteBackground`, `-uitSeedBackground` | `uitRoute profile` | Edit name, age, mobile, email and background |
+| F14 | `-uitRouteThemes`, `-uitRouteColour`, `-uitRouteMoodIcons`, `-uitThemeSlate`, `-uitDark` | `uitTheme`, `uitDark`, `uitRoute themes` / `colour_mode` / `mood_icons` | Each theme, light and dark, each mood icon set |
+| F15 | `-uitRouteAppLock`, `-uitAppLockDemo`, `-uitLocked` | `uitRoute app_lock` | Set a PIN, lock, unlock with PIN and biometrics, turn off |
+| F16 | `-uitRouteBackup`, `-uitBackupRoundtrip`, `-uitBackupConfirm`, `-uitBackupDone` | `uitRoute backup` | Export, restore the file on the same phone and on the other platform |
+| F17 | `-uitRouteSettings` | `uitRoute settings` | Delete all my data: confirm, back to onboarding, nothing left |
+| F18 | `-uitRoutePrivacy`, `-uitRouteAbout`, `-uitRouteSupport`, `-uitRouteConnect`, `-uitSupportRegion` | `uitRoute privacy` / `about` / `support` / `connect` | Read each; send feedback; share the invite |
+| F19 | `-uitReviewPrompt`, `-uitReviewAskedThisVersion` | `uitReviewPrompt`, `uitReviewAskedThisVersion` | (The card shows only for store installs) |
+| F20 | (none) | `uitStoreRecovery` | Damage the store on a debug build (android/CLAUDE.md), Try again, repair, Start fresh |
+| F21 | `-uitOnboardHealth`, `-uitReminderExplainer`, `-uitHealthOffer` | `uitOnboardStep health`, `uitReminderExplainer`, `uitHealthOffer` | Each explainer has only Continue before the system prompt |
+| F22 | (P3c) | (P3c) | (P3c) |

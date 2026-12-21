@@ -176,7 +176,9 @@ create_account, pathway, health, ready). For a truly fresh start:
   `fixtures/backup/v1-android-export.keelbackup` must be refreshed from
   `core/data/build/backup/`) and check iOS can still read it:
   `tools/ios-backup/run.sh read ../fixtures/backup/v1-android-export.keelbackup`. If the iOS
-  `KeelBackup.swift` changes, `tools/ios-backup/run.sh fixture` rewrites the iPhone sample.
+  `KeelBackup.swift` changes, `tools/ios-backup/run.sh fixture` rewrites the iPhone sample and
+  `run.sh golden` the golden backup (`fixtures/sync/golden.keelbackup`, Supabase plan P1h), which
+  both suites restore and export unchanged (`GoldenBackupTests`, iOS `SharedFixtureTests`).
 - **App lock on an emulator:** with the lock on, Android 9 to 12 mark Keel's window secure, so
   `screencap` comes back empty and `uiautomator dump` is the way to read the screen. Android's
   biometric and screen-lock prompts are blank in screenshots on every version. To try biometrics:

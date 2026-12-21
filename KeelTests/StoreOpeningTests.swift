@@ -125,10 +125,48 @@ final class StoreOpeningTests: XCTestCase {
             return XCTFail("a damaged main store must not open")
         }
         XCTAssertEqual(failure.reason, .couldNotOpen)
-        // The store and its write-ahead log (which holds committed rows) are all still
-        // there, byte for byte.
+        // The store and its write-ahead log and index are all still there, byte for byte.
+        // (Her entries are in the store itself here; the next test covers a log holding them.)
+        XCTAssertEqual(try snapshot(main), before)
+        // And still a second later, once anything the failed attempt left open has closed.
+        Thread.sleep(forTimeInterval: 1)
         XCTAssertEqual(try snapshot(main), before)
         XCTAssertNotNil(before["default.store"])
+    }
+
+    /// A phone usually kills Keel rather than closing it, so her latest entries can still
+    /// be in the write-ahead log when the store fails to open. Repairing the header must
+    /// bring every one of them back.
+    @MainActor
+    func testEntriesStillInTheWriteAheadLogAreKeptWhenTheOpenFails() throws {
+        try writeOneCheckIn(in: folder)  // closed: this one can be in the file itself
+        let main = folder.appendingPathComponent("default.store")
+        let killed = folder.appendingPathComponent("killed", isDirectory: true)
+        try FileManager.default.createDirectory(at: killed, withIntermediateDirectories: true)
+        try autoreleasepool {
+            guard case .opened(let live, _) = KeelSchema.openStores(in: folder) else { return XCTFail("reopen") }
+            live.mainContext.insert(CheckIn(date: .now, mood: .good, energy: 70, ownerID: "test-owner"))
+            try live.mainContext.save()  // this one only reaches the write-ahead log
+            // Copied while the stores are open: what a killed app leaves behind.
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            where name.hasSuffix("store") || name.hasSuffix("-wal") || name.hasSuffix("-shm") {
+                try FileManager.default.copyItem(at: folder.appendingPathComponent(name),
+                                                 to: killed.appendingPathComponent(name))
+            }
+        }
+        let killedMain = killed.appendingPathComponent(main.lastPathComponent)
+        XCTAssertGreaterThan(try Data(contentsOf: URL(fileURLWithPath: killedMain.path + "-wal")).count, 0,
+                             "the second entry is in the write-ahead log")
+        let header = try Data(contentsOf: killedMain).prefix(100)
+        try damage(killedMain)
+
+        guard case .failed = KeelSchema.openStores(in: killed) else { return XCTFail("the damaged store must not open") }
+
+        let handle = try FileHandle(forWritingTo: killedMain)
+        try handle.write(contentsOf: header)
+        try handle.close()
+        guard case .opened(let repaired, _) = KeelSchema.openStores(in: killed) else { return XCTFail("repaired open") }
+        XCTAssertEqual(try repaired.mainContext.fetchCount(FetchDescriptor<CheckIn>()), 2)
     }
 
     /// "Start fresh" moves both stores into "Set aside" (never deletes), Keel then opens
@@ -175,8 +213,8 @@ final class StoreOpeningTests: XCTestCase {
 
     // MARK: Helpers
 
-    /// Writes one check-in through the real on-disk setup, then lets the container go so
-    /// the files are closed before the test touches them.
+    /// Writes one check-in through the real on-disk setup, then lets the container go and
+    /// waits until its files are closed, before the test touches them.
     @MainActor
     private func writeOneCheckIn(in folder: URL) throws {
         try autoreleasepool {
@@ -186,6 +224,23 @@ final class StoreOpeningTests: XCTestCase {
             let context = container.mainContext
             context.insert(CheckIn(date: .now, mood: .okay, energy: 50, ownerID: "test-owner"))
             try context.save()
+        }
+        waitUntilClosed(folder)
+    }
+
+    /// A released container closes a moment later, and closing folds its write-ahead log
+    /// into the store. Seen 21 Dec 2026: up to half a second later, so in about one run in
+    /// four it landed after the test had damaged or copied a file, and the log "changed"
+    /// with no open involved. Waits for both logs to be folded in.
+    private func waitUntilClosed(_ folder: URL) {
+        let logs = ["default.store-wal", "health.store-wal"].map { folder.appendingPathComponent($0).path }
+        func size(_ path: String) -> Int {
+            ((try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? Int) ?? 0
+        }
+        let deadline = Date.now.addingTimeInterval(5)
+        while logs.contains(where: { size($0) > 0 }) {
+            guard Date.now < deadline else { return XCTFail("the stores didn't close within 5 seconds") }
+            Thread.sleep(forTimeInterval: 0.02)
         }
     }
 

@@ -1,0 +1,192 @@
+import XCTest
+import SwiftData
+@testable import Keel
+
+/// The fixtures both apps share (`fixtures/` at the repo root). The Android suite reads the same
+/// files (core/data `GoldenBackupTests`, `IosBackupFixtureTests`).
+///
+/// The golden backup (`fixtures/sync/golden.keelbackup`, written by
+/// `android/tools/ios-backup/run.sh golden`) is the dataset the Supabase work is checked against
+/// (docs/supabase-migration-plan.md §12, P1h): every record type the backup carries, with the
+/// edge cases sync has to get right. Restoring it and exporting again must give it back unchanged.
+///
+/// The golden's days are Sydney days, and restoring an activity or a Health reading sets it to
+/// the start of its day in the phone's time zone, so these tests run in Sydney time.
+@MainActor
+final class SharedFixtureTests: XCTestCase {
+
+    private var zoneBefore: TimeZone!
+
+    override func setUp() {
+        super.setUp()
+        zoneBefore = NSTimeZone.default
+        NSTimeZone.default = TimeZone(identifier: "Australia/Sydney")!
+    }
+
+    override func tearDown() {
+        NSTimeZone.default = zoneBefore
+        super.tearDown()
+    }
+
+    private func fixture(_ relativePath: String) throws -> Data {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()   // repo root
+        return try Data(contentsOf: root.appendingPathComponent(relativePath))
+    }
+
+    // MARK: The golden backup
+
+    func testTheGoldenBackupRestoresAndExportsUnchanged() throws {
+        let golden = try fixture("fixtures/sync/golden.keelbackup")
+        let context = TestStore.makeContext()
+        try BackupService.restore(data: golden, into: context)
+        let again = try BackupService.exportData(context: context)
+
+        let differences = try BackupComparison.differences(golden, again)
+        XCTAssertEqual(differences, [], "what changed in the round trip:\n" + differences.joined(separator: "\n"))
+    }
+
+    /// The comparison itself has to see a record twice, a missing record and a format change, or
+    /// the round trip above could pass without checking anything (found in review, 21 Dec 2026).
+    func testTheComparisonSeesWhatItShould() throws {
+        let golden = try fixture("fixtures/sync/golden.keelbackup")
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: golden) as? [String: Any])
+        var checkIns = try XCTUnwrap(json["checkIns"] as? [[String: Any]])
+        checkIns.append(checkIns[0])
+        json["checkIns"] = checkIns
+        var cycle = try XCTUnwrap(json["cycleEntries"] as? [[String: Any]])
+        cycle.removeLast()
+        json["cycleEntries"] = cycle
+        json["version"] = 2
+        let changed = try JSONSerialization.data(withJSONObject: json)
+
+        let differences = try BackupComparison.differences(golden, changed)
+        XCTAssertTrue(differences.contains { $0.hasSuffix("two rows with this id") }, "\(differences)")
+        XCTAssertTrue(differences.contains("checkIns: 9 rows became 10"), "\(differences)")
+        XCTAssertTrue(differences.contains { $0.hasPrefix("cycleEntries ") && $0.hasSuffix(": missing") }, "\(differences)")
+        XCTAssertTrue(differences.contains("version: 1 became 2"), "\(differences)")
+        XCTAssertEqual(try BackupComparison.differences(golden, golden), [])
+    }
+
+    /// The counts the server's verify step will compare (plan §5, step 6), as the restore reports them.
+    func testTheGoldenBackupRestoresEveryRecord() throws {
+        let context = TestStore.makeContext()
+        let summary = try BackupService.restore(data: try fixture("fixtures/sync/golden.keelbackup"), into: context)
+        XCTAssertEqual(summary.checkIns, 9)
+        XCTAssertEqual(summary.symptoms, 8)
+        XCTAssertEqual(summary.cycleEntries, 7)
+        XCTAssertEqual(summary.medications, 6)
+        XCTAssertEqual(summary.medicationLogs, 9)
+        XCTAssertEqual(summary.activityLogs, 8)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<CheckInSymptom>()), 9)
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<HealthSample>()), 3)
+        // Tombstones come back as tombstones, not as live entries.
+        XCTAssertEqual(try context.fetch(FetchDescriptor<CheckIn>()).filter { $0.deletedAt != nil }.count, 1)
+    }
+
+    /// Today's behaviour, written down for P1e (R6, days across time zones): restoring sets an
+    /// activity or a Health reading to the start of its day in the phone's zone, so on a phone in
+    /// a zone behind the one the backup was made in, they move to the day before. Here, Brisbane
+    /// during Sydney's daylight saving (Perth would move them all year). Check-ins, cycle entries
+    /// and doses keep their exact time. Found by this golden on 21 Dec 2026 (the Mac running the
+    /// tests was on Brisbane time). P1e decides what it should do.
+    func testRestoringInAnotherTimeZoneMovesActivityAndHealthDaysToday() throws {
+        NSTimeZone.default = TimeZone(identifier: "Australia/Brisbane")!
+        let context = TestStore.makeContext()
+        try BackupService.restore(data: try fixture("fixtures/sync/golden.keelbackup"), into: context)
+
+        let mon5OctInSydney = ISO8601DateFormatter().date(from: "2026-10-04T13:00:00Z")!
+        let sun4OctInBrisbane = ISO8601DateFormatter().date(from: "2026-10-03T14:00:00Z")!
+        let protein = try XCTUnwrap(try context.fetch(FetchDescriptor<ActivityLog>()).first { $0.activityID == "eat.protein" })
+        XCTAssertEqual(protein.date, sun4OctInBrisbane)
+        let heartRate = try XCTUnwrap(try context.fetch(FetchDescriptor<HealthSample>()).first { $0.value == 61 })
+        XCTAssertEqual(heartRate.day, sun4OctInBrisbane)
+        let checkIn = try XCTUnwrap(try context.fetch(FetchDescriptor<CheckIn>()).first { $0.energy == 70 })
+        XCTAssertEqual(checkIn.date, mon5OctInSydney)
+        let flow = try XCTUnwrap(try context.fetch(FetchDescriptor<CycleEntry>()).first { $0.id == Self.golden(0x41) })
+        XCTAssertEqual(flow.date, mon5OctInSydney)
+        let dose = try XCTUnwrap(try context.fetch(FetchDescriptor<MedicationLog>()).first { $0.id == Self.golden(0x62) })
+        XCTAssertEqual(dose.date, mon5OctInSydney)
+    }
+
+    /// A record's id in the golden (`u(n)` in make_golden.swift).
+    private static func golden(_ n: Int) -> UUID {
+        UUID(uuidString: String(format: "601DE000-0000-4000-8000-%012X", n))!
+    }
+
+    // MARK: What Android writes
+
+    /// Android's export of the iPhone sample (core/data `IosBackupFixtureTests` keeps it current)
+    /// restores here: the iOS side of the shared backup fixtures.
+    func testAnAndroidBackupRestoresHere() throws {
+        let context = TestStore.makeContext()
+        let summary = try BackupService.restore(data: try fixture("fixtures/backup/v1-android-export.keelbackup"),
+                                                into: context)
+        XCTAssertEqual(summary.checkIns, 3)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<UserProfile>()).first?.firstName, "Mischa")
+        let notes = try context.fetch(FetchDescriptor<CheckIn>()).compactMap(\.notes)
+        XCTAssertTrue(notes.contains("Slept badly 😴, ok after café"))
+        XCTAssertEqual(try context.fetchCount(FetchDescriptor<Medication>()), 3)
+    }
+}
+
+/// Compares two backups record by record: the same top-level fields, and in each table the same
+/// records (by id, in any order) with the same fields. The archive's own `exportedAt` and
+/// `appVersion` describe the export, not her data. Duplicate ids, rows without one and a change in
+/// row count are differences too.
+enum BackupComparison {
+    private struct Archive {
+        var fields: [String: AnyHashable] = [:]
+        var tables: [String: [String: [String: AnyHashable]]] = [:]
+        var counts: [String: Int] = [:]
+        var problems: [String] = []
+    }
+
+    /// One line per difference, empty when the two hold the same records.
+    static func differences(_ expected: Data, _ actual: Data) throws -> [String] {
+        let want = try parse(expected), got = try parse(actual)
+        var lines = want.problems.map { "expected \($0)" } + got.problems.map { "actual \($0)" }
+        for key in Set(want.fields.keys).union(got.fields.keys).sorted() where want.fields[key] != got.fields[key] {
+            lines.append("\(key): \(describe(want.fields[key])) became \(describe(got.fields[key]))")
+        }
+        for table in Set(want.counts.keys).union(got.counts.keys).sorted() {
+            if want.counts[table] != got.counts[table] {
+                lines.append("\(table): \(want.counts[table] ?? 0) rows became \(got.counts[table] ?? 0)")
+            }
+            let a = want.tables[table] ?? [:], b = got.tables[table] ?? [:]
+            for id in Set(a.keys).subtracting(b.keys).sorted() { lines.append("\(table) \(id): missing") }
+            for id in Set(b.keys).subtracting(a.keys).sorted() { lines.append("\(table) \(id): extra") }
+            for id in Set(a.keys).intersection(b.keys).sorted() {
+                let x = a[id]!, y = b[id]!
+                for key in Set(x.keys).union(y.keys).sorted() where x[key] != y[key] {
+                    lines.append("\(table) \(id).\(key): \(describe(x[key])) became \(describe(y[key]))")
+                }
+            }
+        }
+        return lines
+    }
+
+    private static func parse(_ data: Data) throws -> Archive {
+        let json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var archive = Archive()
+        for (key, value) in json {
+            if let rows = value as? [[String: Any]] {
+                archive.counts[key] = rows.count
+                var byID: [String: [String: AnyHashable]] = [:]
+                for row in rows {
+                    guard let id = row["id"] as? String else { archive.problems.append("\(key): a row with no id"); continue }
+                    if byID[id] != nil { archive.problems.append("\(key) \(id): two rows with this id") }
+                    byID[id] = row.compactMapValues { $0 as? AnyHashable }
+                }
+                archive.tables[key] = byID
+            } else if key != "exportedAt" && key != "appVersion" {
+                archive.fields[key] = value as? AnyHashable
+            }
+        }
+        return archive
+    }
+
+    private static func describe(_ value: AnyHashable?) -> String {
+        value.map { "\($0)" } ?? "(absent)"
+    }
+}
