@@ -1,10 +1,11 @@
 # Keel on Supabase: migration plan (scope)
 
-> Started 21 Nov 2026. **Status (13 Dec 2026): scope agreed (§1 to §9). Added 13 Dec: where
+> Started 21 Nov 2026. **Status (20 Dec 2026): scope agreed (§1 to §9). Added 13 Dec: where
 > the abstraction goes (§10), local-only mode and the upgrade (§11), how every feature gets
-> tested on both platforms (§12), and the build plan (§13). P1a iOS is in 1.0.1 (build 61,
-> TestFlight); P1a Android and P1b onwards haven't started. Every decision in §9 is answered
-> (D10 to D14 on 20 Dec 2026).**
+> tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
+> every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
+> platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1b
+> onwards haven't started. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -273,7 +274,8 @@ P1 is worth shipping early on its own: it removes the data-wiping fallback (R1),
 risk to existing customers whether or not Supabase happens.
 
 **P1 slices** (owner, D9: P1 first). R3 and R7 are sync-engine work with no effect in a
-no-network release, so they move to P3.
+no-network release, so they move to P3. The order they're built in, and each one's test gate,
+are in §13.2.
 
 | Slice | Covers | Platforms |
 |---|---|---|
@@ -284,7 +286,7 @@ no-network release, so they move to P3.
 | P1e | R6: day semantics proven with shared fixtures across time zones | iOS + Android |
 | P1f | Real schema versions and migration stages from here on (every P1 schema change gets one), and upgrade tests that open stores from earlier builds | iOS + Android |
 
-**P1a outcome, iOS (2 Dec 2026, not yet committed or shipped).** Reproduced first on the
+**P1a outcome, iOS (2 Dec 2026, commit 4a39819, in 1.0.1 build 61).** Reproduced first on the
 simulator with the shipped code: damaging only the health store took the main store from 7
 check-ins to 0 (log: "Rebuilding the local store(s)"). Fixed in `KeelSchema.openStores` +
 `StoreOpening` (pure, tested) + `AppLaunch` / `StoreRecoveryView`:
@@ -306,7 +308,7 @@ check-ins to 0 (log: "Rebuilding the local store(s)"). Fixed in `KeelSchema.open
   probe); tapping Start fresh and its dialog (no taps on this simulator; the move itself is
   unit tested); the unlock retry (simulator has no data protection).
 
-**P1a outcome, Android (20 Dec 2026, not yet committed or shipped).** The plan assumed Android
+**P1a outcome, Android (20 Dec 2026, commit fbc2136, in the versionCode 6 bundle).** The plan assumed Android
 kept a database that wouldn't open (Room has no destructive fallback configured). It doesn't:
 reproduced on the emulator (API 36, versionCode 5 code) by damaging keel-main.db's header with
 seeded entries, AndroidX logged "deleting the database file" (`SupportSQLiteOpenHelper.Callback
@@ -589,6 +591,10 @@ A feature with no automated test gets one in P1h, before any sync code lands.
 | S20 | The account's data and this phone's data merge with nothing lost |
 | S21 | Settings shows Delete all my data only in local-only mode, and Delete account, Stop syncing and Sign out only while syncing (D12) |
 
+**Where each scenario runs.** All 21 run against the fake provider in P3a and P3b (for S13 and
+S14 that's the phone's side; P2's pgTAP tests cover the server's), then against the local stack
+in P3c. S1, S2, S7, S8, S13 and S20 run again on real phones in P4.
+
 **Mode matrix.** Each feature in 12.1 is checked in five modes:
 1. Local-only, fresh install.
 2. Local-only, after the upgrade.
@@ -601,51 +607,224 @@ accounts and devices.
 
 ## 13. Build plan
 
-Each milestone ends when its exit check passes, and is committed on its own. The owner items
-(P0) run alongside.
+Each milestone ends when its test gate passes on both platforms (13.1), and is committed on its
+own. The owner items (P0) run alongside.
+
+### 13.1 How each milestone is tested (20 Dec 2026)
+
+A milestone isn't done until its gate passes. Every gate has the same parts:
+
+1. **Fails first.** The new tests are written before the change and seen to fail, or the bug is
+   reproduced, as P1a's regression test was. A test that never failed proves nothing.
+2. **Automated.** The full suites stay green on both platforms (iOS `KeelTests`, Android
+   `./gradlew check`), plus the milestone's own tests. There's no CI, so the pass counts go in
+   the commit message and the outcome note.
+3. **The real app on the simulator and the emulator.** The milestone's behaviour is driven
+   through the app (DebugHarness launch args on iOS, debug intents on Android), with
+   screenshots for anything on screen. iOS also in a Release build; Android in a release build
+   wherever the check doesn't need `run-as`.
+4. **Real phones**, whenever the milestone ships to anyone or touches what simulators can't
+   show.
+5. **An outcome note** in this file, like P1a's in §8: what was verified, and plainly what
+   wasn't.
+
+Where a behaviour exists on both platforms, its tests share names and fixtures, and
+`android/docs/test-parity.md` gets a row for each.
+
+**Tooling the gates need (checked 20 Dec 2026)**
+
+| Need | Today | Needed by |
+|---|---|---|
+| Supabase CLI | Not installed, and there's no Homebrew. Node is installed, so `npx supabase` works, or the binary from the CLI's GitHub releases | P0 spike, P2 |
+| A local stack, for `supabase start` and `supabase test db` (which runs `pg_prove` in a container, even against a remote database) | No container engine installed. Supabase recommends OrbStack on macOS (paid for business use, US$8 per user a month); Colima and Docker Desktop also work. The CLI's experimental native runtime needs no engine (Apple silicon, macOS 14 or later), but whether `supabase test db` works on it is unproven | P0 spike, P2, P3c, P4 |
+| Stores from shipped builds (L3) | No git tags. Build-number commits: iOS 53 `72173df` to 61 `125b43d` (there was no 58); Android versionCode 2 `f6210c7` to 6 `2771810`. Android's Room schemas haven't changed since 23 Oct, before versionCode 2, so its fixtures differ in data, not schema. iOS has had `KeelSchemaV1` with an empty `KeelMigrationPlan` since the first commit. Old builds on both platforms have backup and restore, but no way to restore without tapping | P1h |
+| Apps reaching the local stack | The iOS simulator and JVM tests use `127.0.0.1:54321`. The Android emulator uses `10.0.2.2:54321` and needs a debug-only cleartext exception (Android blocks plain HTTP by default); iOS may need an App Transport Security exception for local networking in debug. Confirmation and reset emails land in the stack's Mailpit (`127.0.0.1:54324`) | P3c, P4 |
+| Real phones | An iPhone and an Android phone. Nothing on Android has been checked on a real phone yet (P1a was emulator only) | P1 exit, P3c, P4, P5 |
+
+### 13.2 Milestones
 
 **P0: owner and admin, starting now**
-- D13 is answered (Keel is the dev project). Still to do: sign the DPA.
+- D10 to D14 are answered (20 Dec 2026); D13: Keel is the dev project. Still to do: sign the DPA.
 - Apple: a Services ID and key for Sign in with Apple, plus the 6-monthly secret for Android's
   web flow. Google Cloud: OAuth clients for web, iOS and Android.
 - Email: a domain and an SMTP provider for confirmation and reset emails (§6).
 - Legal review of §6, and the privacy policy rewrite.
-- D10 to D14 are answered (20 Dec 2026).
+- Choose how the local stack runs (13.1).
+- **Tooling spike, before P2. Gate:**
+  - `supabase init` and `supabase start` bring the stack up on this Mac.
+  - One pgTAP test passes with `supabase test db`, and one deliberately wrong test fails.
+  - The REST endpoint answers from the Mac, from the iOS simulator (a DEBUG probe) and from the
+    emulator (a debug build).
+  - The outcome note says which runtime was used.
 
 **P1: migration-ready release (no networking; ships as a normal update on both platforms)**
-- P1a Android: a store that won't open shows the recovery screen instead of crashing.
-- P1b to P1f as in §8.
-- P1g, write paths (R10): fix the Activities edit, route the direct inserts through
-  repositories, tombstone the eating answer, and add L2 guard tests on both platforms.
-- P1h, test foundation:
-  - `docs/feature-inventory.md` with tests mapped and gaps filled.
-  - `fixtures/sync/golden.keelbackup`.
-  - Upgrade store fixtures from the shipped builds (L3).
-  - A recorded baseline run of both suites.
-- **Exit:**
-  - Both suites pass.
-  - Every upgrade fixture opens with an export equal to the golden.
-  - No networking code or permission added; the Android release still has no `INTERNET`.
+
+Order (changed 20 Dec 2026): P1a (done on both) → P1h → P1f → P1b → P1c → P1d → P1e → P1g.
+P1h and P1f used to come last; they now come first. P1b to P1d change the schema, and proving
+nothing was lost needs the stores from shipped builds, and the tests that open them, before the
+first change lands.
+
+- **P1a: done.** iOS in 1.0.1 build 61; Android in the versionCode 6 bundle (§8).
+
+- **P1h, test foundation**
+  - `docs/feature-inventory.md`: F01 to F22 with each platform's tests, probe and manual steps,
+    and a gap test for every feature that has none.
+  - `fixtures/sync/golden.keelbackup`: every record type the format carries, with the edge
+    cases (several check-ins a day, past dates, custom and archived symptoms, moved and hidden
+    chips, each kind of dose schedule, stopped medicines, cycle entries, eating answers, manual
+    sleep).
+  - Upgrade fixtures: build each shipped build from its commit, restore the golden into it, and
+    save its store files and its own export (`fixtures/upgrade/ios/<build>/`,
+    `fixtures/upgrade/android/<versionCode>/`). The restore goes through a debug route added on a
+    throwaway branch from that commit. A commit that won't build with today's tools is replaced
+    by the nearest one that does, and the outcome note says which.
+  - Today's behaviour, written down where later slices change it: what restore and onboarding do
+    with the profile's device fields, and what happens to day-keyed records when the phone's
+    time zone changes.
+  - The baseline: test counts on both platforms.
+  - **Gate:**
+    - Every feature row names at least one automated test on each platform the feature exists
+      on.
+    - The golden restores and exports unchanged on both platforms (a test in each suite).
+    - Every upgrade fixture opens in today's build, and its export matches the one that build
+      saved. (The comparison is with each build's own export, not the golden, because older
+      builds don't carry every field.)
+
+- **P1f, schema versions**
+  - iOS: name each shipped schema as a `VersionedSchema`, or show from the fixtures that builds
+    53 to 61 all open as V1. From then on, every P1 change adds a version and a
+    `MigrationStage`.
+  - Android: Room is at `version = 1` with schemas exported. Every change bumps the version and
+    adds a `Migration`, tested with Room's `MigrationTestHelper`.
+  - **Gate:** the L3 upgrade test in both suites opens every P1h fixture through the migration
+    path. A test-only schema change with no migration step fails it (shown once, then reverted),
+    so a missed step is caught here and not on her phone.
+
+- **P1b, stable built-in symptom IDs (R2) and chip preferences (D6)**
+  - **Gate:**
+    - Fails first: two fresh stores on the same platform give a built-in symptom different IDs.
+    - `fixtures/sync/builtin-symptom-ids.json` maps each catalog name to its ID. Both suites
+      derive every ID and must match it exactly.
+    - An upgrade fixture whose links point at the old random IDs opens with every check-in
+      showing the same symptoms and severities as before, on both platforms.
+    - Moved and hidden chips are where she left them after the update.
+    - The cross-platform backup tests show built-in links resolving after a restore in each
+      direction.
+    - Simulator and emulator: update an install of the previous build that has check-ins, moved
+      chips and hidden chips. Past entries, Home and the chip row look the same before and after
+      (screenshots).
+
+- **P1c, natural keys for per-day records (R4)**
+  - **Gate:**
+    - Fails first: writing the same medicine, day and slot twice, as two phones would, gives two
+      rows. The same for an activity and day.
+    - `fixtures/sync/natural-keys.json` maps keys to IDs, and both platforms derive identical IDs.
+    - An upgrade fixture holding duplicates opens with one row per key. Which row is kept follows
+      a rule written down in the slice and tested on both platforms.
+    - Auto-log, Mark taken and skip-if-logged reminders behave as before: the existing reminder
+      tests, plus one with a merged dose.
+    - Simulator and emulator: seed duplicates through the debug harness and update. Home shows
+      the dose once, and Reports and the GP summary counts match the export.
+
+- **P1d, device state out of the profile, one profile per account (R5, R12)**
+  - **Gate:**
+    - An onboarded install from each fixture opens to Home, not the welcome screen, with Health
+      connection and reminders as they were.
+    - Profile fields come through unchanged. Restore treats device state as written down in P1h,
+      or the change goes to the owner first.
+    - Simulator and emulator: update an onboarded install. Home opens, and More > Profile shows
+      the same details.
+
+- **P1e, days across time zones (R6)**
+  - **Gate:**
+    - `fixtures/sync/days.json` lists instants with time zones (Sydney, Auckland, Perth, London,
+      Los Angeles; a daylight saving change; just before and after midnight) and the expected
+      day. Both platforms' day functions match it for every day-keyed record: medicine logs,
+      activity logs, cycle entries and how check-ins group by day.
+    - If the platforms disagree, the slice adds the local-day column (§4), and the fixture test
+      proves the fix.
+    - What happens on a time zone change (written down in P1h) is kept, or changed with the
+      owner's agreement, and tested.
+    - Simulator and emulator: log entries, change the device's time zone, and the entries stay
+      on the days the fixture says.
+
+- **P1g, write paths (R10)**
+  - Fix the Activities edit, route the direct inserts through repositories, and tombstone the
+    eating answer.
+  - **Gate:**
+    - Fails first (iOS): editing an amount on Activities leaves `updatedAt` and the sync status
+      unchanged, and clearing an eating answer leaves no tombstone.
+    - L2 on both platforms: for each synced model, every repository write leaves the row pending
+      with a newer `updatedAt`, and every delete leaves a tombstone.
+    - A static guard on both platforms fails if a synced model is inserted or deleted outside the
+      persistence layer (like the theme-colour guard). It's seen to fail on a planted violation
+      first.
+    - Simulator: edit an amount on Activities and clear an eating answer; a DEBUG probe prints
+      each row's sync status and `updatedAt`.
+
+- **P1 exit**
+  - Every slice's gate has passed, and both suites pass.
+  - The iOS Release simulator build runs each slice's checks. The Android release bundle still
+    has no `INTERNET`, and the same 26 permissions as versionCode 6.
+  - Real phones, updated the way she'll update:
+    1. Today's App Store build on an iPhone, and versionCode 6 from Play internal testing on an
+       Android phone, used with real entries for a day.
+    2. Update through TestFlight and Play internal testing.
+    3. Walk the manual steps for F01 to F22. The export after the update matches the one before,
+       apart from the intended changes.
+  - Not covered: iOS builds before 53.
 
 **P2: backend (no app changes)**
 - The `supabase/` project; migrations for §3's tables; RLS, grants, triggers, the counts
   function, `app_config`, `delete-account`.
-- pgTAP tests (L5); the `fixtures/sync/` contract fixtures and their pgTAP insert test.
-- Deploy to the Keel dev project (`fvhivsajpszuoxhatquy`) with advisors clean.
-- **Exit:** `supabase test db` passes locally and on dev.
+- pgTAP tests (L5), and contract fixtures in `fixtures/sync/contract/` (rows in, server state
+  out).
+- Deploy to the Keel dev project (`fvhivsajpszuoxhatquy`).
+- **Gate:**
+  - Fails first: the pgTAP tests are written before the migrations and fail against the empty
+    schema.
+  - `supabase test db` passes on the local stack. For every table it checks:
+    - she can read and write her own rows;
+    - another account can't read her rows, insert as her, update them or delete them;
+    - signed-out requests get nothing;
+    - `owner_id` can't be changed;
+    - an older update is dropped;
+    - tombstones are kept;
+    - the counts function counts only the caller's rows;
+    - delete-account leaves no rows in any table and no auth user.
+  - A concurrency test with two connections (outside pgTAP if it has to be) shows a cursor never
+    skips a row that commits late.
+  - Every contract fixture produces its expected server state.
+  - Through the Data API (curl with the publishable key and a local test user), each table is
+    reachable signed in and refuses signed out.
+  - On dev, the migrations apply cleanly, `supabase test db --remote --yes` passes, and the
+    security and performance advisors are clean.
+  - Both app suites are unchanged from the P1 baseline.
 
 **P3a: iOS sync engine (no network)**
 - The `SyncMode` state machine.
-- Engine rework: R8, R9, R13; paged pull with per-table cursors; reminders and insights after a
-  pull; count verification.
+- Engine rework: R8, R9 and R13; paged pull with per-table cursors; reminders and insights after
+  a pull; count verification.
 - `FakeSyncProvider`; contract tests against `fixtures/sync/`.
 - Delete the CloudKit code.
-- **Exit:** the L4 scenarios pass, L1 passes in both modes, and S17 passes.
+- **Gate:**
+  - The fake is held to the server: it passes the same contract fixtures as P2's pgTAP tests, so
+    a scenario that passes on the fake means the same on the server.
+  - L4: S1 to S21 pass against the fake. Each one written for a known bug fails first (S4 for
+    R8; S5 after an ownership re-stamp for R9).
+  - L1 runs twice: the full suite in local-only mode, and again with the fake attached.
+  - S17: in local-only mode the sync provider is never built (a test asserts it). There's no
+    networking code in the app yet.
+  - No CloudKit symbol is left in the build, and the entitlements are unchanged (HealthKit only).
+  - Simulator: a DEBUG probe attaches the fake to a real store, runs S1 and prints the counts.
+    The Release build opens and runs local-only as before.
 
 **P3b: Android sync engine (no network)**
 - The `:core:sync` port of P3a, WorkManager, and `OwnershipMigration` (closing D21 of the port
-  plan), with the same scenarios and contract tests.
-- **Exit:** as P3a.
+  plan, with R9 fixed).
+- **Gate:** as P3a, with the same scenario names and contract fixtures (a row each in
+  `test-parity.md`). The WorkManager jobs are tested with WorkManager's test helpers, and the
+  release bundle still has no `INTERNET`.
 
 **P3c: Supabase and accounts (internal builds only)**
 - iOS: supabase-swift (Keel's first third-party package, D7), only in `Sync/Supabase/`.
@@ -657,20 +836,42 @@ Each milestone ends when its exit check passes, and is committed on its own. The
   - Sync status, stop syncing, sign out, delete account.
 - Release builds don't show Back up and sync until P5. The server kill switch can turn sync off
   at any time.
-- **Exit:** S1 to S21 pass against the local stack on both platforms, and the L7 sign-in
-  checklist is done on real devices.
+- Debug routes on both platforms, for these checks and P4's script: restore a file, sign in a
+  test account, sync now, export to a known path.
+- **Gate:**
+  - Integration tests that run only when given the local stack's address (an environment
+    variable on iOS, a Gradle property on Android), so the normal suites stay offline: S1 to S21
+    through the real Supabase provider against the local stack, with test accounts confirmed
+    through Mailpit.
+  - Simulator and emulator, against the local stack:
+    - sign up by email, confirm, back up, and see the counts verified;
+    - a second simulator or emulator signs in and pulls;
+    - turn on the kill switch, and sync stops with the queue kept (S11).
+  - Release builds don't show Back up and sync, and the Android release bundle still has no
+    `INTERNET` (only internal builds do).
+  - Copy parity covers the new screens.
+  - Real phones against dev (L7):
+    - Sign in with Apple on the iPhone, and through the web flow on Android;
+    - Google on both;
+    - a reset link opening the app on both;
+    - background upload, the app killed mid-upload, and airplane mode;
+    - the Health switch.
 
 **P4: existing-customer migration, across platforms**
-- L6 in both directions.
-- A real-device upgrade:
-  1. Install today's App Store build and add data.
-  2. Update to the new build and stay local-only for a week of real use.
-  3. Opt in.
-- Second-phone and iPhone-to-Android merges.
-- **Exit:**
-  - The exports are identical on the iPhone, the Android phone and the server.
-  - Counts are verified.
-  - Nothing was lost in any run.
+- `tools/sync-e2e/`: one script that starts a clean local stack and restores the golden on the
+  iOS simulator, then syncs. It signs in on a fresh Android emulator, pulls, and exports from
+  both. Then it strips device fields, sorts by id, and compares with the golden. Then the same
+  the other way round.
+- **Gate:**
+  - The script passes in both directions (L6), and fails when one record is changed by hand
+    (shown once).
+  - The upgrade, on real phones with real entries:
+    1. Install the shipped build and use it.
+    2. Update and stay local-only for a week of real use; the export still matches.
+    3. Opt in. The server's counts match the phone's, and the exports match.
+  - A second phone of the same platform, and an iPhone with an Android phone: the merge loses
+    nothing and doubles no per-day record (S20, S7).
+  - Every run: counts verified, nothing lost.
 
 **P5: compliance and rollout**
 - **Wording and store listings:** privacy policy; Your privacy on both platforms, describing
@@ -684,4 +885,17 @@ Each milestone ends when its exit check passes, and is committed on its own. The
   1. Internal testers.
   2. TestFlight and Play internal testing.
   3. The roughly 30 live users.
-- **Exit:** owner and legal sign-off.
+- **Gate:**
+  - The Android release bundle gains `INTERNET` and nothing else, compared with versionCode 6's
+    26 permissions. Release builds point at prod, and the dev project's address isn't in either
+    binary.
+  - Prod runs the same migrations as dev (the migration lists match) with advisors clean in the
+    dashboard. A smoke test on a real phone with a test account: sign up, back up, counts
+    verified, delete the account, nothing left.
+  - The kill switch on prod: a real phone stops syncing, keeps its queue, and catches up when
+    it's turned off again.
+  - The deletion web page deletes a test account completely.
+  - At each stage, every person's backup reports matching counts before the next stage starts.
+    Any mismatch or error stops the rollout. Only counts and errors are watched, never her
+    entries.
+  - Owner and legal sign-off.
