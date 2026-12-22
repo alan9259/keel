@@ -152,7 +152,16 @@ create_account, pathway, health, ready). For a truly fresh start:
   internal testing), so every entity change now bumps the version and adds a `Migration` to that
   database's `MIGRATIONS` list, never a destructive reset (plan D6, P1f). `SchemaVersionTests`
   checks every version has its schema and step; an entity change at the same version fails
-  `UpgradeFixtureTests` (Room refuses the shipped databases).
+  `UpgradeFixtureTests` (Room refuses the shipped databases), and so does a wrong step (Room checks
+  the migrated tables). Version 2 (1.1.0, `symptom_choice`, P1b) stays open while P1 is built: until
+  a build carrying it goes to Play, P1's later slices change it in place (re-export its JSON and fix
+  `MIGRATION_1_2`); after that, the next change is version 3. Take a migration's SQL from Room's
+  exported `createSql`.
+- **Built-in symptoms** have the same id on every phone, Android or iOS (`SymptomCatalog.builtInId`,
+  plan P1b), checked against `fixtures/sync/builtin-symptom-ids.json`. Changing a built-in's wording
+  changes its id: add the old name to `SymptomCatalog.renamed` and run
+  `python3 tools/symptom-ids/make_ids.py` (from the repo root). Her moves and removals of built-ins
+  are `SymptomChoiceEntity` rows; the built-in's row only shows them.
 - **Databases never get deleted to get past a failed open** (P1a, 20 Dec 2026). AndroidX deletes a
   file SQLite calls corrupt and Room starts empty (reproduced: a damaged header on keel-main.db
   opened Keel at onboarding with everything gone). Both databases go through

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Built-in symptom catalog from `docs/keel-symptom-list-build-spec.md`, kept in
@@ -22,7 +23,11 @@ enum SymptomCatalog {
     }
 
     /// Bumped whenever the entries below change, so an existing store picks up
-    /// the new set once (see `SymptomRepository.syncBuiltIns()`).
+    /// the new set once (see `SymptomRepository.syncBuiltIns()`). Her choices
+    /// (`SymptomChoice`) are applied on top, so an update never undoes a chip she
+    /// moved or removed. Moving a built-in to another group here: a store or backup
+    /// from before 1.1.0 keeps her choices only on its rows, and a row still in the
+    /// old group would read as one she moved, so tell `recordChoices` the old group.
     static let version = 2
 
     static let builtIn: [Entry] = [
@@ -128,6 +133,34 @@ enum SymptomCatalog {
         "Sad": "Low mood",
         "Changes in appetite": "Appetite changes",
     ]
+
+    /// A built-in's id: a name-based UUID (version 5, RFC 4122) from this namespace and the name as
+    /// written here, so every phone, iOS or Android, gives a built-in the same id and a check-in's
+    /// symptoms point at the same built-in everywhere (docs/supabase-migration-plan.md, P1b, R2).
+    /// `fixtures/sync/builtin-symptom-ids.json` lists every id, and both suites check them.
+    ///
+    /// Changing a built-in's wording changes its id. Before renaming one, add the old name to
+    /// `renamed` (its rows are renamed and take the new id on the next launch), then run
+    /// `tools/symptom-ids/make_ids.py`.
+    static let builtInIDNamespace = UUID(uuidString: "EF53EA12-9EB3-4782-AC95-2C59DC948402")!
+
+    static func builtInID(for name: String) -> UUID {
+        let namespace = withUnsafeBytes(of: builtInIDNamespace.uuid) { Array($0) }
+        var bytes = Array(Insecure.SHA1.hash(data: namespace + Array(name.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50   // version 5
+        bytes[8] = (bytes[8] & 0x3F) | 0x80   // RFC 4122 variant
+        return bytes.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+    }
+
+    /// The catalog entry for a built-in's name, ignoring case. An earlier name (`renamed`) gives
+    /// the entry it became.
+    static func entry(named name: String) -> Entry? {
+        let key = name.lowercased()
+        return entryByName[key] ?? renamedByName[key].flatMap { entryByName[$0.lowercased()] }
+    }
+
+    private static let entryByName = Dictionary(builtIn.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+    private static let renamedByName = Dictionary(renamed.map { ($0.key.lowercased(), $0.value) }, uniquingKeysWith: { first, _ in first })
 
     /// Position in `defaultOrder`, for sorting the default chips.
     static func defaultRank(of name: String) -> Int {

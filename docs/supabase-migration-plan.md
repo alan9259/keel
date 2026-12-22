@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f is done (22 Dec 2026, §8); P1b is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f and P1b are done (22 Dec 2026, §8); P1c is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -91,7 +91,7 @@ customers move across **without losing or re-entering anything**.
 | `UserProfile` / `user_profile` → `profiles` | Yes, split | One row per account: name, birth year, mobile, contact email, pathway, region, hysterectomy, periods-not-applicable. **Device fields move out** (`healthKitAuthorized`, `onboardingCompletedAt`, `appVersion`, `deviceModel`, `osVersion`): onboarding and health connection are per device. |
 | `CheckIn` / `check_in` → `check_ins` | Yes | Many per day is normal; no natural key. |
 | `Symptom`, custom only / `symptom` → `symptoms` | Yes | Her own symptoms. |
-| `Symptom`, built-in | No rows | Built-ins come from `SymptomCatalog` on each device. Needs stable IDs first (§4, R2). Her per-chip choices (moved, hidden) sync as a small preferences row (owner, D6). |
+| `Symptom`, built-in | No rows | Built-ins come from `SymptomCatalog` on each device. Needs stable IDs first (§4, R2). Her choices (a chip she moved or removed) sync as her own small records, one per built-in she changed (`SymptomChoice`, P1b; owner, D6). |
 | `CheckInSymptom` / `check_in_symptom` → `check_in_symptoms` | Yes | After the built-in ID fix. |
 | `CycleEntry` / `cycle_entry` → `cycle_entries` | Yes | Her logged periods only (imported flow lives in the health store). |
 | `Medication` / `medication` → `medications` | Yes | Each device schedules its own reminders from these rows after a pull. |
@@ -427,10 +427,75 @@ today's behaviour is written down where later slices change it.
   `MigrationTestHelper` comes with the first real migration; until a version 2 exists it has
   nothing to run.
 - **The first new version** (likely P1d) does the freeze in `KeelSchemaV1`'s comment: V1 as today's
-  models, V0 as builds 50 to 52's, and V2 for the change.
+  models, V0 as builds 50 to 52's, and V2 for the change. (It came sooner: P1b, below.)
 - iOS 437 and Android 829 tests pass. Not run on a device or emulator: nothing in P1f changes what
   the app does (Android's empty `MIGRATIONS` list is exercised by `UpgradeFixtureTests` and
   `StoreOpenerTests`, which open real database files through `MainDatabase.open`).
+
+
+**P1b outcome (22 Dec 2026, done).**
+- **Built-in ids (R2).** A built-in's id is a name-based UUID (version 5): SHA-1 of a fixed
+  namespace and its catalog name (`SymptomCatalog.builtInID`, Android `builtInId`).
+  `fixtures/sync/builtin-symptom-ids.json` lists all 54, plus the 6 earlier names. Python's own
+  `uuid5` writes it (`tools/symptom-ids/make_ids.py`), so neither app checks itself, and both suites
+  match it.
+  - Fails first: two fresh stores gave every built-in a different id, on both platforms.
+  - At every launch, a built-in without its id gets it. Two rows for one built-in become one,
+    keeping the row changed last. A restore does the same to the backup's rows, so a backup from an
+    earlier build or the other platform lands on the shared ids.
+  - iOS links by relationship, so changing the id keeps every link. Android moves each link in the
+    same transaction.
+  - Neither `updatedAt` nor the sync status changes: this isn't her edit, and the first sync queues
+    every row anyway (R14).
+- **Her chip choices (D6)** are a new record, `SymptomChoice` (Android `symptom_choice`). There's
+  one per built-in she moved or removed; the built-in's row shows its effect.
+  - Fails first: a catalog update put a chip she had moved back in its catalog group, and lost
+    the group of a chip under an earlier name.
+  - Moving or removing a built-in now writes her choice (queued to upload) and leaves the row as
+    reference data. Before, it marked the built-in pending, and built-ins are never uploaded. Her
+    own symptoms work as before.
+  - Choices are read from the rows at launch (stores from builds up to 1.0.1 and versionCode 6) and
+    after a restore. The backup format is unchanged: its rows already carry how her chips look.
+    Restored choices take the backup's owner, as its other records do.
+  - Chip choices belong on the server as one row per built-in, not one per account (§7).
+  - A future catalog change that moves a built-in to another group has to tell this step the old
+    group, or a row still in it reads as one she moved (noted at `SymptomCatalog.version`).
+- **The first schema change, so the P1f freeze happened here.**
+  - iOS: `KeelSchemaV0` (builds 50 to 52) and `KeelSchemaV1` (53 to 61) are frozen copies,
+    written from the model sources at their commits. `KeelSchemaV2` (the live models,
+    `SymptomChoice` added) follows them, with lightweight stages between. The frozen V1 matches
+    P1f's recorded `1.0.0` shape exactly.
+  - All 11 iOS fixtures open through the stages. Without V0 in the plan, builds 50 to 52 fail to
+    open, as the P1f probe predicted.
+  - Android: Room version 2 with `MIGRATION_1_2`, which makes the table from Room's exported SQL.
+    The 5 Android fixtures open through it. With that SQL wrong (one column `NOT NULL`), they fail
+    with Room's "Migration didn't properly handle". That's the check `MigrationTestHelper` would
+    run, done on real shipped files instead, so `room-testing` isn't needed.
+  - V2 on iOS and version 2 on Android stay open while P1 is built, until a build carrying them
+    goes to TestFlight or Play.
+- **The golden** now has built-ins on their shared ids, and a moved or hidden built-in as
+  reference data, as 1.1.0 writes them. The old-id case is covered by the exports the shipped
+  builds made (`fixtures/upgrade/*/*/export.keelbackup`). The committed Android export changed
+  only in its built-in's id.
+- **Real app, simulator and emulator:**
+  - Build 61, and versionCode 6, each built from its commit. Each was given 5 check-ins (built-in
+    and custom symptoms), Joint pain moved to Mood & self and Headache removed, through its own
+    restore.
+  - Then this build installed over it. Home, Stats (every symptom's day count), the check-in's
+    quick chips and the More picker are the same before and after, on both.
+  - The built-ins have their shared ids in the stores, both choices are recorded, and all 13 links
+    resolve.
+  - iOS was checked in Debug (a new `-uitPrintSymptoms` probe) and Release (the store read with
+    `sqlite3`). The iOS chip row was compared as text (`-uitPrintQuickChips`), because the entry
+    screen can't be scrolled from `simctl`; on Android it's a screenshot.
+- Tests: iOS 452 and Android 844 pass, Android Lint passes.
+- **For P3:**
+  - Never upload built-in rows: their choices carry what's hers.
+  - Rows a remap touched aren't re-queued: the R14 fix (queue everything before the first sync)
+    covers them.
+  - On the emulator, one `uiautomator` dump read as the recovery screen while screenshots showed
+    Home. It was most likely a dump file left from an earlier session: the dumps were failing on a
+    starved emulator, and no failed open was logged.
 
 ---
 
@@ -528,7 +593,9 @@ every feature would need testing twice.
   - Since 30 Oct 2026, new tables aren't exposed to the Data API automatically, so each
     migration grants `select, insert, update` to `authenticated` only, never `anon`.
 - **Special tables:**
-  - `profiles` is keyed by account (R12). Chip preferences (D6) are one row per account.
+  - `profiles` is keyed by account (R12). Chip choices (D6) are one row per built-in she changed
+    (`symptom_choices`, keyed by owner and the built-in's id), so moving one chip on one phone
+    and removing another on a second keeps both; one row per account would lose one (P1b).
   - Health tables accept inserts and updates from the client and are never pulled. Turning the
     consent off deletes them (§6).
   - An `app_config` row holds the kill switch and minimum version, read only once she has
@@ -825,7 +892,7 @@ first change lands.
       fields, types, optionality, relationships, unique attributes), compared with the live
       models. A model change without a new version fails it, which the upgrade test alone can't
       catch, because an in-place additive change still opens.
-    - iOS: the freeze above, done in the slice that adds the first new version, with its stage
+    - iOS: the freeze above, done in the slice that adds the first new version (P1b), with its stage
       tested against every fixture.
     - Android: `room-testing` with the exported schemas as test assets, a `MIGRATIONS` list wired
       into both builders, and a test that every version has a committed schema and a migration
@@ -835,7 +902,7 @@ first change lands.
     6, through the migration path. A test-only model change with no new version fails a test on
     each platform (shown once, then reverted).
 
-- **P1b, stable built-in symptom IDs (R2) and chip preferences (D6)**
+- **P1b, stable built-in symptom IDs (R2) and chip preferences (D6): done 22 Dec 2026** (outcome in §8)
   - **Gate:**
     - Fails first: two fresh stores on the same platform give a built-in symptom different IDs.
     - `fixtures/sync/builtin-symptom-ids.json` maps each catalog name to its ID. Both suites

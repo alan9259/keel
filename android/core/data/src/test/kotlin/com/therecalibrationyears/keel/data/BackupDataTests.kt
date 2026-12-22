@@ -15,6 +15,7 @@ import com.therecalibrationyears.keel.data.db.MedicationLogEntity
 import com.therecalibrationyears.keel.data.db.SymptomEntity
 import com.therecalibrationyears.keel.data.db.UserProfileEntity
 import com.therecalibrationyears.keel.domain.Hysterectomy
+import com.therecalibrationyears.keel.domain.SymptomCatalog
 import java.io.File
 import java.time.Instant
 import kotlinx.coroutines.runBlocking
@@ -49,11 +50,14 @@ private class BackupStore {
 private val day = Instant.parse("2026-10-21T00:00:00Z")
 private const val OWNER = "local-TEST"
 
+/** A built-in has the same id on every phone (plan P1b); restoring gives any other id that one. */
+private val SLEEPING = SymptomCatalog.builtInId("Trouble sleeping")
+
 private suspend fun seed(s: BackupStore) {
     val t = s.clock.now()
-    s.main.symptoms().upsert(SymptomEntity("S1", "Trouble sleeping", categoryRaw = "sleep", ownerID = "", createdAt = t, updatedAt = t))
+    s.main.symptoms().upsert(SymptomEntity(SLEEPING, "Trouble sleeping", categoryRaw = "sleep", ownerID = "", createdAt = t, updatedAt = t))
     s.main.checkIns().upsert(CheckInEntity("C1", day, "okay", 60, ownerID = OWNER, createdAt = t, updatedAt = t))
-    s.main.checkIns().upsertLink(CheckInSymptomEntity("L1", "C1", "S1", severity = 2, ownerID = OWNER, createdAt = t, updatedAt = t))
+    s.main.checkIns().upsertLink(CheckInSymptomEntity("L1", "C1", SLEEPING, severity = 2, ownerID = OWNER, createdAt = t, updatedAt = t))
     s.main.medications().upsert(
         MedicationEntity("M1", "Oestrogel", dosage = "2 pumps", timing = "Morning", kindRaw = "treatment", autoLogDoses = true, ownerID = OWNER, createdAt = t, updatedAt = t),
     )
@@ -85,7 +89,7 @@ class BackupRoundTripTests {
         assertEquals(1, r.cycleEntries.size)
         assertEquals(1, s.health.samples().all().size) // the health store round-trips
         // The check-in keeps its symptom link.
-        assertEquals("S1", r.checkInSymptoms.single().symptomID)
+        assertEquals(SLEEPING, r.checkInSymptoms.single().symptomID)
         assertEquals("C1", r.checkInSymptoms.single().checkInID)
         assertEquals("M1", r.medicationLogs.single().medicationID)
     }
@@ -171,7 +175,7 @@ class BackupRoundTripTests {
         seed(s)
         val json = Json.parseToJsonElement(s.service.exportData().decodeToString()).jsonObject
         val links = json["checkInSymptoms"]!!.jsonArray + Json.parseToJsonElement(
-            """{"id":"L2","checkInID":"C9","symptomID":"S1","ownerID":"o","createdAt":"2026-10-21T00:00:00Z","updatedAt":"2026-10-21T00:00:00Z","syncStatusRaw":"synced"}""",
+            """{"id":"L2","checkInID":"C9","symptomID":"$SLEEPING","ownerID":"o","createdAt":"2026-10-21T00:00:00Z","updatedAt":"2026-10-21T00:00:00Z","syncStatusRaw":"synced"}""",
         )
         val logs = json["medicationLogs"]!!.jsonArray + Json.parseToJsonElement(
             """{"id":"G2","date":"2026-10-21T00:00:00Z","taken":true,"medicationID":"M9","ownerID":"o","createdAt":"2026-10-21T00:00:00Z","updatedAt":"2026-10-21T00:00:00Z","syncStatusRaw":"synced"}""",

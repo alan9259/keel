@@ -155,10 +155,12 @@ class CheckInDataTests {
         db.symptoms().upsert(SymptomEntity("GONE", "Retired symptom", "body", ownerID = "", createdAt = t, updatedAt = t))
         symptoms.syncBuiltIns()
         val all = db.symptoms().all()
-        assertEquals("Trouble sleeping", all.first { it.id == "OLD" }.name)
-        assertEquals(1, all.count { it.name == "Trouble sleeping" }) // no second chip
-        assertTrue(all.first { it.id == "GONE" }.isArchived)
-        assertNull(all.first { it.id == "GONE" }.deletedAt)
+        assertTrue(all.none { it.name == "Insomnia" })
+        // No second chip: the renamed row, on the id its new name has everywhere (plan P1b).
+        assertEquals(SymptomCatalog.builtInId("Trouble sleeping"), all.single { it.name == "Trouble sleeping" }.id)
+        val gone = all.single { it.name == "Retired symptom" }
+        assertTrue(gone.isArchived)
+        assertNull(gone.deletedAt)
     }
 
     @Test fun findOrCreateCustomCreatesOnceIgnoringCaseAndSpaces() = runBlocking {

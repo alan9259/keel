@@ -248,6 +248,7 @@ final class AppEnvironment {
         deleteAll(CheckIn.self)
         deleteAll(Medication.self)
         deleteAll(Symptom.self)
+        deleteAll(SymptomChoice.self)
         deleteAll(UserProfile.self)
         deleteAll(CycleEntry.self)
         deleteAll(Insight.self)

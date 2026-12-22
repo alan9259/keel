@@ -3,6 +3,7 @@ package com.therecalibrationyears.keel.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -69,6 +70,38 @@ interface SymptomDao {
     @Upsert suspend fun upsert(symptom: SymptomEntity)
     /** One transaction, so readers see all of the rows or none of them. */
     @Upsert suspend fun upsertAll(symptoms: List<SymptomEntity>)
+
+    /** Her choices for built-ins (`SymptomChoiceEntity`), removed ones included. */
+    @Query("SELECT * FROM symptom_choice")
+    suspend fun choices(): List<SymptomChoiceEntity>
+
+    @Upsert suspend fun upsertChoice(choice: SymptomChoiceEntity)
+    @Upsert suspend fun upsertChoices(choices: List<SymptomChoiceEntity>)
+
+    /** A built-in's row and her choice for it, written together. */
+    @Transaction
+    suspend fun choose(symptom: SymptomEntity, choice: SymptomChoiceEntity) {
+        upsert(symptom)
+        upsertChoice(choice)
+    }
+
+    @Query("UPDATE check_in_symptom SET symptomID = :to WHERE symptomID = :from")
+    suspend fun moveLinks(from: String, to: String)
+
+    @Query("DELETE FROM symptom WHERE id = :id")
+    suspend fun delete(id: String)
+
+    /**
+     * Built-ins onto new ids (`BuiltInSymptomIds`), in one transaction: the rows under their new
+     * ids first, then every link moved from each old id ([moved]), then the old rows removed, so no
+     * link is ever cleared.
+     */
+    @Transaction
+    suspend fun renumber(renumbered: List<SymptomEntity>, moved: Map<String, String>) {
+        upsertAll(renumbered)
+        moved.forEach { (from, to) -> moveLinks(from, to) }
+        moved.keys.forEach { delete(it) }
+    }
 }
 
 @Dao

@@ -46,6 +46,7 @@ abstract class BackupDao {
     @Query("DELETE FROM insight") protected abstract suspend fun deleteInsights()
     @Query("DELETE FROM activity_log") protected abstract suspend fun deleteActivityLogs()
     @Query("DELETE FROM user_profile") protected abstract suspend fun deleteProfiles()
+    @Query("DELETE FROM symptom_choice") protected abstract suspend fun deleteSymptomChoices()
 
     @Insert protected abstract suspend fun insertProfiles(rows: List<UserProfileEntity>)
     @Insert protected abstract suspend fun insertSymptoms(rows: List<SymptomEntity>)
@@ -56,15 +57,18 @@ abstract class BackupDao {
     @Insert protected abstract suspend fun insertMedicationLogs(rows: List<MedicationLogEntity>)
     @Insert protected abstract suspend fun insertInsights(rows: List<InsightEntity>)
     @Insert protected abstract suspend fun insertActivityLogs(rows: List<ActivityLogEntity>)
+    @Insert protected abstract suspend fun insertSymptomChoices(rows: List<SymptomChoiceEntity>)
 
     /**
-     * Replace everything with [records] in one transaction: children wiped before parents,
+     * Replace everything with [records] and her chip [choices] (which a backup doesn't carry: the
+     * restore reads them from its symptoms) in one transaction: children wiped before parents,
      * parents inserted before the rows that point at them. Nothing is half-restored.
      */
     @Transaction
-    open suspend fun replaceAll(records: RecordSnapshot) {
+    open suspend fun replaceAll(records: RecordSnapshot, choices: List<SymptomChoiceEntity> = emptyList()) {
         deleteCheckInSymptoms(); deleteMedicationLogs(); deleteCheckIns(); deleteMedications(); deleteSymptoms()
-        deleteCycleEntries(); deleteInsights(); deleteActivityLogs(); deleteProfiles()
+        deleteCycleEntries(); deleteInsights(); deleteActivityLogs(); deleteProfiles(); deleteSymptomChoices()
+        insertSymptomChoices(choices)
         insertSymptoms(records.symptoms)
         insertProfiles(records.profiles)
         insertCycleEntries(records.cycleEntries)

@@ -23,6 +23,7 @@ enum KeelSchema {
         ChatMessage.self,
         ActivityLog.self,
         DailySummary.self,
+        SymptomChoice.self,
     ]
 
     /// Apple Health imports. These live in a separate, local-only store and are NOT
@@ -35,7 +36,7 @@ enum KeelSchema {
 
     static let models: [any PersistentModel.Type] = mainModels + healthModels
 
-    static var schema: Schema { Schema(versionedSchema: KeelSchemaV1.self) }
+    static var schema: Schema { Schema(versionedSchema: KeelSchemaV2.self) }
 
     /// An in-memory container for tests and previews. The app itself opens its stores
     /// with `openStores()`.
@@ -217,27 +218,30 @@ enum StoreOpening {
     }
 }
 
-/// The current schema version: the models every build from 53 to 61 wrote (they didn't change
-/// in between), recorded in `fixtures/schema/ios/1.0.0.txt`.
+/// The schema 1.1.0 ships: builds 53 to 61's models (`KeelSchemaV1`) plus her chip choices
+/// (`SymptomChoice`, plan P1b). These are the live model classes.
 ///
-/// Never change a model inside a version, not even by one optional field. Once the plan has a
-/// second version with a stage, SwiftData opens a store only if it matches one version's shape
-/// exactly (shown with a probe on 21 Dec 2026; anything else fails with `unknownDataStoreSchema`).
-/// `SchemaVersionTests` fails on an in-place change. To change a model (plan P1f):
-/// 1. Freeze these models as nested copies inside `KeelSchemaV1`, and add `KeelSchemaV0`, a frozen
-///    copy of builds 50 to 52's models (commit 8888809), with a lightweight stage V0 to V1.
-/// 2. Add `KeelSchemaV2` with the changed models (the live ones) and a stage V1 to V2.
-/// 3. Record each version's shape, and check every upgrade fixture still opens.
-enum KeelSchemaV1: VersionedSchema {
-    static var versionIdentifier = Schema.Version(1, 0, 0)
+/// Never change a model inside a version that has reached a phone, not even by one optional
+/// field: with more than one version, SwiftData opens a store only if it matches one version's
+/// shape exactly (shown with a probe on 21 Dec 2026; anything else fails with
+/// `unknownDataStoreSchema` and she sees `StoreRecoveryView`). `SchemaVersionTests` fails on an
+/// in-place change. V2 is still open while P1 is built (no build with it has gone to TestFlight or
+/// the App Store); P1's later slices change it and re-record `fixtures/schema/ios/2.0.0.txt`. Once
+/// a build carries it, freeze it like V1 and add V3 for the next change.
+enum KeelSchemaV2: VersionedSchema {
+    static var versionIdentifier = Schema.Version(2, 0, 0)
     static var models: [any PersistentModel.Type] { KeelSchema.models }
 }
 
-/// The ordered list of schema versions and the stages between them. One version today; every
-/// model change appends a version and a stage (see `KeelSchemaV1`).
+/// Every shape a phone can hold, oldest first, and the stages between them. Both stages are
+/// lightweight (fields and models only added); data work happens in app code after the open.
+/// `UpgradeFixtureTests` opens a store from every shipped build through them.
 enum KeelMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [KeelSchemaV1.self] }
-    static var stages: [MigrationStage] { [] }
+    static var schemas: [any VersionedSchema.Type] { [KeelSchemaV0.self, KeelSchemaV1.self, KeelSchemaV2.self] }
+    static var stages: [MigrationStage] {
+        [.lightweight(fromVersion: KeelSchemaV0.self, toVersion: KeelSchemaV1.self),
+         .lightweight(fromVersion: KeelSchemaV1.self, toVersion: KeelSchemaV2.self)]
+    }
 }
 
 /// Supplies the current owner id (stable Sign in with Apple user id) to

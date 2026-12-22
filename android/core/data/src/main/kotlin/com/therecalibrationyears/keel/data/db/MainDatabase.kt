@@ -6,19 +6,19 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Her records (port of the iOS main SwiftData store). Tables are added as each milestone
- * ports its models. Version 1 stays editable until the first Play upload; from then on
- * every schema change is a migration and never a destructive reset (plan D6).
+ * Her records (port of the iOS main SwiftData store). Every schema change is a version with a
+ * step in [MIGRATIONS], never a destructive reset (plan D6, P1f).
  */
 @Database(
     entities = [
         UserProfileEntity::class, CheckInEntity::class, SymptomEntity::class, CheckInSymptomEntity::class,
         MedicationEntity::class, MedicationLogEntity::class, ActivityLogEntity::class, CycleEntryEntity::class,
-        InsightEntity::class,
+        InsightEntity::class, SymptomChoiceEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -37,11 +37,28 @@ abstract class MainDatabase : RoomDatabase() {
         const val FILE_NAME = "keel-main.db"
 
         /**
-         * One step from each version to the next, oldest first (plan P1f). Version 1 is what
-         * every shipped build so far wrote; a schema change bumps the version and adds its step
-         * here, never a destructive reset. `SchemaVersionTests` checks every step is here.
+         * Version 2 (1.1.0, plan P1b, D6): her chip choices get their own table, as Room's
+         * `schemas/.../2.json` defines it. Its rows come from the symptoms' own rows at the next
+         * launch (`SymptomRepository.syncBuiltIns`), so the step only makes the table.
          */
-        val MIGRATIONS: Array<Migration> = emptyArray()
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `symptom_choice` (`id` TEXT NOT NULL, `categoryRaw` TEXT, `isHidden` INTEGER NOT NULL, " + // not-copy: SQL
+                        "`ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, " + // not-copy: SQL
+                        "`syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))", // not-copy: SQL
+                )
+            }
+        }
+
+        /**
+         * One step from each version to the next, oldest first (plan P1f). Version 1 is what
+         * every build up to versionCode 6 wrote; a schema change bumps the version and adds its
+         * step here, never a destructive reset. `SchemaVersionTests` checks every step is here.
+         * Version 2 stays open while P1 is built (no build with it has gone to Play); once one
+         * has, the next change is version 3.
+         */
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
 
         /**
          * Her records at [name] (a file name in the app's databases folder, or a full path in

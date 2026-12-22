@@ -485,6 +485,28 @@ enum DebugHarness {
             fflush(stdout)
         }
 
+        if args.contains("-uitPrintSymptoms") {
+            // Built-in ids, her chip choices and each check-in's symptoms, as the running app holds
+            // them after its launch work (plan P1b): compare before and after an update.
+            let symptoms = (try? env.context.fetch(FetchDescriptor<Symptom>())) ?? []
+            let builtIns = symptoms.filter { !$0.isCustom }
+            let onTheirIDs = builtIns.filter { $0.id == SymptomCatalog.builtInID(for: $0.name) }.count
+            probe("KEEL_SYMPTOMS builtIns=\(builtIns.count) onTheirIDs=\(onTheirIDs) custom=\(symptoms.count - builtIns.count)")
+            let names = Dictionary(builtIns.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            for choice in ((try? env.context.fetch(FetchDescriptor<SymptomChoice>())) ?? []).sorted(by: { names[$0.id] ?? "" < names[$1.id] ?? "" }) {
+                probe("KEEL_CHOICE \(names[choice.id] ?? "?") group=\(choice.categoryRaw ?? "-") hidden=\(choice.isHidden) \(choice.syncStatusRaw)")
+            }
+            for s in builtIns.sorted(by: { $0.name < $1.name })
+            where s.isArchived || s.categoryRaw != SymptomCatalog.entry(named: s.name)?.category.rawValue {
+                probe("KEEL_CHIP \(s.name) group=\(s.categoryRaw) archived=\(s.isArchived)")
+            }
+            for checkIn in env.checkIns.all().sorted(by: { $0.date < $1.date }) {
+                let logged = (checkIn.symptomLinks ?? []).filter { $0.deletedAt == nil }
+                    .map { "\($0.symptom?.name ?? "?") \($0.severity)" }.sorted()
+                probe("KEEL_ENTRY \(checkIn.date.formatted(.iso8601)) \(logged.joined(separator: ", "))")
+            }
+        }
+
         if args.contains("-uitPrintQuickChips") {
             // The real quick-chip order the check-in row would render, from the running app.
             let order = env.symptoms.defaultChips().map(\.name)

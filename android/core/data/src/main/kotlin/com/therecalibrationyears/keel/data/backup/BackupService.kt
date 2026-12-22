@@ -1,5 +1,7 @@
 package com.therecalibrationyears.keel.data.backup
 
+import com.therecalibrationyears.keel.data.BuiltInSymptomIds
+import com.therecalibrationyears.keel.data.SymptomChoices
 import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.data.db.RecordSnapshot
@@ -61,16 +63,23 @@ class BackupService(
         val connectedHere = here.any { it.healthConnected }
         val onboardedHere = here.mapNotNull { it.onboardingCompletedAt }.minOrNull()
 
+        // A backup from an earlier build, or from an iPhone, holds random built-in ids: give them
+        // the ids every phone uses, with the check-ins still linked. Her chip choices come from the
+        // rows (the backup carries how her chips look), owned as its records are (plan P1b).
+        val ids = BuiltInSymptomIds.plan(backup.symptoms)
+        val owner = (backup.profiles.firstOrNull { it.deletedAt == null } ?: backup.profiles.firstOrNull())?.ownerID.orEmpty()
+        val choices = SymptomChoices.recorded(ids.symptoms, emptySet(), owner)
+        val links = backup.checkInSymptoms.map { link -> ids.moved[link.symptomID]?.let { link.copy(symptomID = it) } ?: link }
         val checkInIds = backup.checkIns.map { it.id }.toSet()
-        val symptomIds = backup.symptoms.map { it.id }.toSet()
+        val symptomIds = ids.symptoms.map { it.id }.toSet()
         val medicationIds = backup.medications.map { it.id }.toSet()
         main.backup().replaceAll(
             RecordSnapshot(
                 profiles = backup.profiles.map { it.copy(healthConnected = connectedHere, onboardingCompletedAt = onboardedHere) },
-                symptoms = backup.symptoms,
+                symptoms = ids.symptoms,
                 checkIns = backup.checkIns,
                 // A link whose check-in or symptom isn't in the archive is skipped.
-                checkInSymptoms = backup.checkInSymptoms.filter { it.checkInID in checkInIds && it.symptomID in symptomIds },
+                checkInSymptoms = links.filter { it.checkInID in checkInIds && it.symptomID in symptomIds },
                 cycleEntries = backup.cycleEntries,
                 medications = backup.medications,
                 // A log whose medicine isn't in the archive keeps its day, unlinked.
@@ -78,6 +87,7 @@ class BackupService(
                 insights = backup.insights,
                 activityLogs = backup.activityLogs,
             ),
+            choices,
         )
         health.samples().deleteAll()
         health.samples().insertAll(backup.healthSamples)

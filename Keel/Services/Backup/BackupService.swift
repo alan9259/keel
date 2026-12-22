@@ -195,6 +195,14 @@ enum BackupService {
             context.insert(dto.model(medication: med))
         }
 
+        // A backup from an earlier build, or from Android, holds random built-in ids: give
+        // them the ids every phone uses, with the check-ins still linked. Her chip choices
+        // come from the rows (the backup carries how her chips look), owned as its records
+        // are (plan P1b).
+        try SymptomRepository.giveBuiltInsTheirIDs(in: context)
+        let owner = backup.profiles.first { $0.deletedAt == nil }?.ownerID ?? backup.profiles.first?.ownerID ?? ""
+        try SymptomRepository.recordChoices(in: context, ownerID: owner)
+
         try context.save()
 
         return Summary(
@@ -227,6 +235,7 @@ enum BackupService {
         try purge(CheckIn.self)
         try purge(Medication.self)
         try purge(Symptom.self)
+        try purge(SymptomChoice.self)
         try purge(CycleEntry.self)
         try purge(Insight.self)
         try purge(ActivityLog.self)

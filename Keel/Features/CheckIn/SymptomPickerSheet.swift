@@ -359,21 +359,18 @@ struct SymptomPickerSheet: View {
         for idString in ids {
             guard let id = UUID(uuidString: idString),
                   let s = symptoms.first(where: { $0.id == id }), s.categoryRaw != raw else { continue }
-            s.categoryRaw = raw
-            s.touch()
+            env.symptoms.move(s, toCategoryRaw: raw)
             moved = true
         }
-        if moved { try? env.context.save(); Haptics.success() }
+        if moved { Haptics.success() }
         dropTarget = nil
         return moved
     }
 
     /// Remove from the picker via archive (keeps history, reversible later).
     private func remove(_ s: Symptom) {
-        s.isArchived = true
-        s.touch()
         selected[s.id] = nil
-        try? env.context.save()
+        env.symptoms.remove(s)
         Haptics.success()
     }
 

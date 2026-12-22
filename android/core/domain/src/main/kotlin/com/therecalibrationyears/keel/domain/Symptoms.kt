@@ -1,5 +1,9 @@
 package com.therecalibrationyears.keel.domain
 
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.UUID
+
 /**
  * Gentle grouping for symptoms in the "more" picker (port of iOS `SymptomCategory`). Raw
  * values are stored on the symptom, so the older names (`sleep`, `body`, `cognition`,
@@ -49,7 +53,13 @@ enum class SymptomCategory(val raw: String, val label: String) {
 object SymptomCatalog {
     data class Entry(val category: SymptomCategory, val name: String, val isDefault: Boolean = false)
 
-    /** Bumped whenever the entries change, so an existing store picks up the new set once. */
+    /**
+     * Bumped whenever the entries change, so an existing store picks up the new set once. Her
+     * choices (`SymptomChoiceEntity`) are applied on top, so an update never undoes a chip she moved
+     * or removed. Moving a built-in to another group here: a database or backup from before 1.1.0
+     * keeps her choices only on its rows, and a row still in the old group would read as one she
+     * moved, so tell `SymptomChoices.recorded` the old group.
+     */
     const val VERSION = 2
 
     private fun e(c: SymptomCategory, name: String, isDefault: Boolean = false) = Entry(c, name, isDefault)
@@ -128,6 +138,38 @@ object SymptomCatalog {
     )
 
     fun defaultRank(name: String): Int = defaultOrder.indexOf(name).let { if (it < 0) defaultOrder.size else it }
+
+    /** The catalog entry for a built-in's name, ignoring case; an earlier name ([renamed]) gives the entry it became. */
+    fun entry(named: String): Entry? {
+        val key = named.lowercase()
+        return entryByName[key] ?: renamedByName[key]?.let { entryByName[it.lowercase()] }
+    }
+
+    private val entryByName: Map<String, Entry> by lazy { builtIn.associateBy { it.name.lowercase() } }
+    private val renamedByName: Map<String, String> by lazy { renamed.mapKeys { it.key.lowercase() } }
+
+    /**
+     * A built-in's id (iOS `SymptomCatalog.builtInID`): a name-based UUID (version 5, RFC 4122) from
+     * this namespace and the name as written here, so every phone, Android or iOS, gives a built-in
+     * the same id and a check-in's symptoms point at the same built-in everywhere (plan P1b, R2).
+     * `fixtures/sync/builtin-symptom-ids.json` lists every id, and both suites check them.
+     *
+     * Changing a built-in's wording changes its id. Before renaming one, add the old name to
+     * [renamed] (its rows are renamed and take the new id on the next launch), then run
+     * `tools/symptom-ids/make_ids.py`.
+     */
+    val BUILT_IN_ID_NAMESPACE: UUID = UUID.fromString("EF53EA12-9EB3-4782-AC95-2C59DC948402")
+
+    /** Upper case, as iOS writes a UUID. */
+    fun builtInId(name: String): String {
+        val namespace = ByteBuffer.allocate(16)
+            .putLong(BUILT_IN_ID_NAMESPACE.mostSignificantBits).putLong(BUILT_IN_ID_NAMESPACE.leastSignificantBits).array()
+        val bytes = MessageDigest.getInstance("SHA-1").run { update(namespace); digest(name.toByteArray(Charsets.UTF_8)) }
+        bytes[6] = (bytes[6].toInt() and 0x0F or 0x50).toByte() // version 5
+        bytes[8] = (bytes[8].toInt() and 0x3F or 0x80).toByte() // RFC 4122 variant
+        val buffer = ByteBuffer.wrap(bytes, 0, 16)
+        return UUID(buffer.long, buffer.long).toString().uppercase()
+    }
 
     private val rankByName = builtIn.withIndex().associate { (i, e) -> e.name.lowercase() to i }
 

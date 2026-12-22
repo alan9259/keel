@@ -20,6 +20,7 @@ enum OwnershipMigration {
         moved += restamp(CheckIn.self, in: context, from: old, to: new)
         moved += restamp(CheckInSymptom.self, in: context, from: old, to: new)
         moved += restamp(Symptom.self, in: context, from: old, to: new)
+        moved += restamp(SymptomChoice.self, in: context, from: old, to: new)
         moved += restamp(ActivityLog.self, in: context, from: old, to: new)
         moved += restamp(HealthSample.self, in: context, from: old, to: new)
         moved += restamp(HealthActivitySample.self, in: context, from: old, to: new)

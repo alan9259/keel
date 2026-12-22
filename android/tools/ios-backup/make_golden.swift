@@ -6,9 +6,12 @@
 // raw values only, whole-second dates), with the edge cases sync has to get right. Both suites
 // restore it and export it again unchanged (iOS SharedFixtureTests, Android GoldenBackupTests).
 // Legacy shapes stay in fixtures/backup/v1-ios-sample.keelbackup.
+// Built-ins have the ids every phone gives them (plan P1b), as every export from 1.1.0 does.
 //
 // "The shape today's apps write" was checked against the code on 21 Dec 2026: moving or hiding a
-// chip marks the symptom pending with a new updatedAt; unticking a dose soft-deletes it (nothing
+// built-in chip gives it a new updatedAt and records her choice (plan P1b, 22 Dec 2026; the backup
+// carries how the chip looks, and a restore reads her choice back from it), while her own symptom
+// is marked pending with a new updatedAt; unticking a dose soft-deletes it (nothing
 // writes taken: false); deleting a medicine sets isActive false and leaves its doses; deleting a
 // check-in tombstones its links; saving a schedule always fills weekdaysMask (the slots' days),
 // doseTimesJSON, and doseTime (the first timed dose, on the day it was saved); dose and activity
@@ -37,12 +40,22 @@ let patchSlot = "3A4B5C6D-7E8F-4A9B-8C0D-1E2F3A4B5C6D"
 let patchTimes = "[{\"id\":\"\(patchSlot)\",\"weekdays\":[2,5],\"hour\":9,\"minute\":0}]"
 func untimed(_ id: String) -> String { "[{\"id\":\"\(id)\",\"weekdays\":[1,2,3,4,5,6,7]}]" }
 
+// Built-ins carry the id every phone gives them (plan P1b), from fixtures/sync/builtin-symptom-ids.json.
+struct BuiltInIDs: Decodable { struct Entry: Decodable { let name: String; let id: UUID }; let builtIns: [Entry] }
+let builtInIDs: [String: UUID] = {
+    let data = try! Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2]))
+    return Dictionary(uniqueKeysWithValues: try! JSONDecoder().decode(BuiltInIDs.self, from: data).builtIns.map { ($0.name, $0.id) })
+}()
+let builtInNames = [0x10: "Hot flushes", 0x11: "Night sweats", 0x12: "Palpitations", 0x13: "Vaginal dryness", 0x14: "Restless legs"]
+func symptomID(_ n: Int) -> UUID { builtInNames[n].map { builtInIDs[$0]! } ?? u(n) }
+
 func symptom(_ n: Int, _ name: String, _ category: String, custom: Bool = false, archived: Bool = false,
              chip: Bool = false, changed: Bool = false, deleted: Date? = nil) -> SymptomDTO {
-    // Built-ins are reference data (no owner, never uploaded) until she moves or hides one.
-    let pending = custom || changed
-    return SymptomDTO(id: u(n), name: name, categoryRaw: category, isCustom: custom, isArchived: archived, isDefaultChip: chip,
-                      ownerID: custom ? owner : "", createdAt: created, updatedAt: deleted ?? (pending ? edited : created),
+    precondition(custom == (builtInNames[n] == nil) && (custom || builtInNames[n] == name), "builtInNames is out of date")
+    // Built-ins are reference data (no owner, never uploaded), even once she moves or hides one.
+    let pending = custom
+    return SymptomDTO(id: symptomID(n), name: name, categoryRaw: category, isCustom: custom, isArchived: archived, isDefaultChip: chip,
+                      ownerID: custom ? owner : "", createdAt: created, updatedAt: deleted ?? (custom || changed ? edited : created),
                       deletedAt: deleted, syncStatusRaw: pending ? "pendingUpload" : "synced")
 }
 
@@ -54,7 +67,7 @@ func checkIn(_ n: Int, _ date: Date, _ mood: String, _ energy: Int, notes: Strin
 }
 
 func link(_ n: Int, _ checkIn: Int, _ symptom: Int, _ severity: Int, source: String = "manual", deleted: Date? = nil) -> CheckInSymptomDTO {
-    CheckInSymptomDTO(id: u(n), checkInID: u(checkIn), symptomID: u(symptom), severity: severity, sourceRaw: source,
+    CheckInSymptomDTO(id: u(n), checkInID: u(checkIn), symptomID: symptomID(symptom), severity: severity, sourceRaw: source,
                       ownerID: owner, createdAt: created, updatedAt: deleted ?? created, deletedAt: deleted,
                       syncStatusRaw: "pendingUpload")
 }

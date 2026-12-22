@@ -14,7 +14,7 @@ case $1 in
   golden)  cp $here/make_golden.swift $out/main.swift
            swiftc -O -o $out/golden $out/KeelBackupStructs.swift $out/main.swift 2>&1 | grep -v warning || true
            mkdir -p $repo/fixtures/sync
-           $out/golden $repo/fixtures/sync/golden.keelbackup ;;
+           $out/golden $repo/fixtures/sync/golden.keelbackup $repo/fixtures/sync/builtin-symptom-ids.json ;;
   read)    cp $here/read_backup.swift $out/main.swift
            swiftc -O -o $out/read $out/KeelBackupStructs.swift $out/main.swift 2>&1 | grep -v warning || true
            $out/read $2 ;;

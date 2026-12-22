@@ -15,6 +15,8 @@
 | Android, with P1h | 827 | all pass | the same |
 | iOS, with P1f | 437 | all pass | the same |
 | Android, with P1f | 829 | all pass | the same |
+| iOS, with P1b | 452 | all pass | the same |
+| Android, with P1b | 844 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had
@@ -96,7 +98,7 @@ as it's built (P3).
 | F01 | Onboarding | OnboardingStateTests, RootRoutingTests, PrePermissionScreenTests | feature/onboarding OnboardingFlowTests; core/domain RootRoutingTests, PathwayTests; core/data UserRepositoryTests | |
 | F02 | Home | MedicationHomeLogTests, StatsDayCountsTests, ActivityAggregationTests | feature/home HomeModelTests, HomeScreenTests; core/data HomeDataTests; core/domain GreetingTests, EnergySummaryTests | iOS: Home's rules live in its views, so the last-7-days strips have no test |
 | F03 | Check-in | CheckInRepositoryTests, AlcoholTests, EatingLogTests, SpeechOnDeviceTests | feature/checkin CheckInModelTests, CheckInScreenTests; core/data CheckInDataTests, AlcoholSummaryTests; core/domain CheckInRulesTests, MoodTests, EnergyLevelTests; core/platform SpeechOnDeviceTests | |
-| F04 | Symptoms | SymptomRepositoryTests, QuickChipRankingTests, SymptomTallyTests | core/domain SymptomCatalogTests, QuickChipRankingTests, SymptomTallyTests; core/data CheckInDataTests | Stable built-in IDs: P1b |
+| F04 | Symptoms | SymptomRepositoryTests, QuickChipRankingTests, SymptomTallyTests, BuiltInSymptomIDTests, SymptomChoiceTests | core/domain SymptomCatalogTests, QuickChipRankingTests, SymptomTallyTests; core/data CheckInDataTests, BuiltInSymptomIdTests, SymptomChoiceTests | Built-in ids shared by every phone and her chip choices as their own record: done in P1b |
 | F05 | Past entries | CheckInRepositoryTests (update, delete leaves tombstones) | core/data CheckInDataTests | |
 | F06 | Medicines and treatments | MedicationRepositoryTests, MedicationScheduleTests, DoseScheduleTests, DoseScheduleSummaryTests, DoseUnitTests, TreatmentCatalogTests, MedicationNameCleanupTests | core/data MedicationRepositoryTests, TreatmentCatalogTests; core/domain MedicationRepositoryRulesTests, MedicationScheduleTests, DoseScheduleTests, DoseScheduleSummaryTests, DoseUnitTests, MedicationNameCleanupTests; feature/medications TreatmentFormTests, TreatmentPickerTests, MedicationsScreenTests | Duplicate doses across devices: P1c |
 | F07 | Reminders | MedReminderPlanTests, ReminderWordingTests, ReminderExplainerTests, ReminderHourLabelTests, NotificationGateTests | core/domain MedReminderPlanTests, ReminderRulesTests, ReminderWordingTests, NotificationGateTests; app KeelRemindersTests, ReminderPosterTests, ReminderTopUpTests; core/platform ReminderSchedulerTests; core/data ReminderSettingsTests; feature/settings RemindersScreenTests, ExactTimingTests | Delivery and taps: real devices only |
@@ -129,7 +131,7 @@ person checks on a phone, in local-only mode, in the order she'd meet them.
 | F01 | `-uitForceOnboarding`, `-uitOnboardRightPlace` / `Create` / `Pathway` / `Health` / `Ready` | `uitForceOnboarding`, `uitOnboardStep` | Fresh install: each step, Back, finish; relaunch stays past onboarding |
 | F02 | `-uitSeedMed -uitSeedWeek -uitSeedCheckIn` | `uitSeedMed uitSeedWeek uitSeedCheckIn` | Today card, last 7 days of energy and sleep, tick a medicine |
 | F03 | `-uitShowCheckIn`, `-uitEntryHandoff`, `-uitSymptomPicker`, `-uitSymptomComposer` | `uitSeedCheckIn` | Mood, energy, symptoms with severity, notes by voice and typing, alcohol, sleep, eating; save |
-| F04 | `-uitSeedSymptoms`, `-uitManySymptoms`, `-uitSensitiveSymptoms`, `-uitEditSymptoms`, `-uitPrintQuickChips` | (by hand) | Add and rename a custom symptom; move a chip to another group and hide one; the sensitive group stays hidden until chosen |
+| F04 | `-uitSeedSymptoms`, `-uitManySymptoms`, `-uitSensitiveSymptoms`, `-uitEditSymptoms`, `-uitPrintQuickChips`, `-uitPrintSymptoms` | (by hand) | Add and rename a custom symptom; move a chip to another group and hide one; the sensitive group stays hidden until chosen |
 | F05 | `-uitPastEntry`, `-uitEditCheckIn`, `-uitMultiEntry`, `-uitYesterday` | (by hand) | Two entries on one day, one on a past date; edit one; delete one |
 | F06 | `-uitRouteMeds`, `-uitAddTreatment`, `-uitTreatmentDetail`, `-uitSupplements`, `-uitSeedSchedules`, `-uitSeedPumpMed`, `-uitSeedAutoLogMed` | `uitSeedMed`, `uitRoute` | Pick from the catalog, set a schedule of each kind, auto-log, mark taken, stop, delete |
 | F07 | `-uitReminderExplainer`, `-uitMedReminderProbe`, `-uitReminderDump`, `-uitAllReminders`, `-uitRouteReminders` | `uitReminderExplainer`, `uitRemindSoon`, `uitRemindSoonAutoLog`, `uitExactTimingAgain`, `uitTopUpNow` | A reminder arrives; Mark taken; Always mark taken; lifestyle reminders on and off |

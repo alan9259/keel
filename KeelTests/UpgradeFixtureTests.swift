@@ -10,6 +10,10 @@ import SwiftData
 /// appear, with whatever the store holds for it. The one thing let go is generated text: builds 50
 /// to 52 wrote a daily reflection at launch, and today's app deletes those and never exports them
 /// (V1 has no generated text).
+///
+/// The launch's symptom step runs too (P1b): every build gave built-ins random ids, so after it
+/// each built-in has its catalog id, and every check-in's links follow it. Everything else is as
+/// that build left it.
 @MainActor
 final class UpgradeFixtureTests: XCTestCase {
 
@@ -21,6 +25,7 @@ final class UpgradeFixtureTests: XCTestCase {
 
     override func tearDownWithError() throws {
         for folder in folders { try? FileManager.default.removeItem(at: folder) }
+        UserDefaults.standard.removeObject(forKey: "keel.symptomCatalogVersion")
     }
 
     func testEveryShippedBuildsStoreOpensWithNothingLost() throws {
@@ -35,8 +40,12 @@ final class UpgradeFixtureTests: XCTestCase {
                 XCTFail("build \(build)'s store didn't open"); continue
             }
             XCTAssertFalse(rebuilt, "build \(build)'s health store had to be rebuilt")
+            // Every shipped build recorded catalog version 2, so only the id step runs.
+            UserDefaults.standard.set(SymptomCatalog.version, forKey: "keel.symptomCatalogVersion")
+            SymptomRepository(context: container.mainContext, ownerID: { "" }).syncBuiltIns()
             let now = try BackupService.exportData(context: container.mainContext)
-            let then = try withoutGeneratedText(try Data(contentsOf: saved.appendingPathComponent("export.keelbackup")))
+            let saidThen = try Data(contentsOf: saved.appendingPathComponent("export.keelbackup"))
+            let then = try withBuiltInsOnTheirIDs(try withoutGeneratedText(saidThen))
 
             let differences = try BackupComparison.differences(then, now, allowingNewFields: true)
             XCTAssertEqual(differences, [], "build \(build) lost or changed:\n" + differences.joined(separator: "\n"))
@@ -49,6 +58,28 @@ final class UpgradeFixtureTests: XCTestCase {
         var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         json["dailySummaries"] = [Any]()
         json["chatMessages"] = [Any]()
+        return try JSONSerialization.data(withJSONObject: json)
+    }
+
+    /// The export with each built-in on its catalog id, and every link to it moved with it.
+    private func withBuiltInsOnTheirIDs(_ data: Data) throws -> Data {
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var moved: [String: String] = [:]
+        json["symptoms"] = try XCTUnwrap(json["symptoms"] as? [[String: Any]]).map { symptom in
+            guard symptom["isCustom"] as? Bool == false, let name = symptom["name"] as? String,
+                  let id = symptom["id"] as? String else { return symptom }
+            var symptom = symptom
+            moved[id] = SymptomCatalog.builtInID(for: name).uuidString
+            symptom["id"] = moved[id]
+            return symptom
+        }
+        XCTAssertFalse(moved.isEmpty)
+        json["checkInSymptoms"] = try XCTUnwrap(json["checkInSymptoms"] as? [[String: Any]]).map { link in
+            guard let id = link["symptomID"] as? String, let to = moved[id] else { return link }
+            var link = link
+            link["symptomID"] = to
+            return link
+        }
         return try JSONSerialization.data(withJSONObject: json)
     }
 

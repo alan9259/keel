@@ -1,0 +1,182 @@
+entity ActivityLog
+  attribute activityID: String
+  attribute amount: Double
+  attribute createdAt: Date
+  attribute date: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute sourceRaw: String
+  attribute syncStatusRaw: String
+  attribute updatedAt: Date
+entity ChatMessage
+  attribute createdAt: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute roleRaw: String
+  attribute syncStatusRaw: String
+  attribute text: String
+  attribute updatedAt: Date
+entity CheckIn
+  attribute createdAt: Date
+  attribute date: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute energy: Int
+  attribute id: UUID
+  attribute moodRaw: String
+  attribute notes: Optional<String> optional
+  attribute ownerID: String
+  attribute syncStatusRaw: String
+  attribute updatedAt: Date
+  relationship symptomLinks: CheckInSymptom to many delete cascade optional inverse checkIn
+entity CheckInSymptom
+  attribute createdAt: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute severity: Int
+  attribute sourceRaw: String
+  attribute syncStatusRaw: String
+  attribute updatedAt: Date
+  relationship checkIn: CheckIn to one delete nullify optional inverse symptomLinks
+  relationship symptom: Symptom to one delete nullify optional inverse checkInLinks
+entity CycleEntry
+  attribute createdAt: Date
+  attribute date: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute flowLevelRaw: Optional<String> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute sourceRaw: String
+  attribute syncStatusRaw: String
+  attribute typeRaw: String
+  attribute updatedAt: Date
+entity DailySummary
+  attribute createdAt: Date
+  attribute day: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute generatedAt: Date
+  attribute id: UUID
+  attribute ownerID: String
+  attribute signalsJSON: Optional<String> optional
+  attribute sourceRaw: String
+  attribute syncStatusRaw: String
+  attribute text: String
+  attribute updatedAt: Date
+entity HealthActivitySample
+  attribute activityID: String
+  attribute amount: Double
+  attribute createdAt: Date
+  attribute date: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute syncStatusRaw: String
+  attribute updatedAt: Date
+entity HealthSample
+  attribute createdAt: Date
+  attribute day: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute sourceRaw: String
+  attribute syncStatusRaw: String
+  attribute typeID: String
+  attribute unit: String
+  attribute updatedAt: Date
+  attribute value: Double
+entity Insight
+  attribute accentRaw: String
+  attribute createdAt: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute detail: String
+  attribute generatedAt: Date
+  attribute iconKey: String
+  attribute id: UUID
+  attribute ownerID: String
+  attribute syncStatusRaw: String
+  attribute timeframe: String
+  attribute title: String
+  attribute updatedAt: Date
+entity Medication
+  attribute autoLogDoses: Bool
+  attribute catalogGroupID: Optional<String> optional
+  attribute createdAt: Date
+  attribute cycleAnchor: Optional<Date> optional
+  attribute cycleLength: Int
+  attribute cyclePauseDays: Int
+  attribute date: Optional<Date> optional
+  attribute deletedAt: Optional<Date> optional
+  attribute dosage: String
+  attribute doseAmount: Optional<Double> optional
+  attribute doseChangedAt: Optional<Date> optional
+  attribute doseTime: Optional<Date> optional
+  attribute doseTimesJSON: Optional<String> optional
+  attribute doseUnitRaw: Optional<String> optional
+  attribute frequencyRaw: Optional<String> optional
+  attribute id: UUID
+  attribute isActive: Bool
+  attribute isCompounded: Bool
+  attribute isOffLabel: Bool
+  attribute isTracked: Bool
+  attribute kindRaw: String
+  attribute methodRaw: Optional<String> optional
+  attribute name: String
+  attribute note: Optional<String> optional
+  attribute ownerID: String
+  attribute scheduleKindRaw: Optional<String> optional
+  attribute stoppedAt: Optional<Date> optional
+  attribute syncStatusRaw: String
+  attribute timeOfDayRaw: Optional<String> optional
+  attribute timing: String
+  attribute updatedAt: Date
+  attribute weekdaysMask: Int
+  relationship logs: MedicationLog to many delete cascade optional inverse medication
+entity MedicationLog
+  attribute createdAt: Date
+  attribute date: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute ownerID: String
+  attribute slot: Optional<String> optional
+  attribute syncStatusRaw: String
+  attribute taken: Bool
+  attribute updatedAt: Date
+  relationship medication: Medication to one delete nullify optional inverse logs
+entity Symptom
+  attribute categoryRaw: String
+  attribute createdAt: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute id: UUID
+  attribute isArchived: Bool
+  attribute isCustom: Bool
+  attribute isDefaultChip: Bool
+  attribute name: String
+  attribute ownerID: String
+  attribute syncStatusRaw: String
+  attribute updatedAt: Date
+  relationship checkInLinks: CheckInSymptom to many delete nullify optional inverse symptom
+entity UserProfile
+  attribute appVersion: Optional<String> optional
+  attribute appleUserID: Optional<String> optional
+  attribute birthYear: Optional<Int> optional
+  attribute createdAt: Date
+  attribute deletedAt: Optional<Date> optional
+  attribute deviceModel: Optional<String> optional
+  attribute email: Optional<String> optional
+  attribute firstName: String
+  attribute healthKitAuthorized: Bool
+  attribute id: UUID
+  attribute lastName: Optional<String> optional
+  attribute localeID: Optional<String> optional
+  attribute mobile: Optional<String> optional
+  attribute osVersion: Optional<String> optional
+  attribute ownerID: String
+  attribute pathwayRaw: Optional<String> optional
+  attribute periodsNotApplicableReason: Optional<String> optional
+  attribute region: Optional<String> optional
+  attribute syncStatusRaw: String
+  attribute timeZoneID: Optional<String> optional
+  attribute trackingStartDate: Date
+  attribute updatedAt: Date

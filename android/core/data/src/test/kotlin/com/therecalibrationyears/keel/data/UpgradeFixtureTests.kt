@@ -3,9 +3,20 @@ package com.therecalibrationyears.keel.data
 import com.therecalibrationyears.keel.data.backup.BackupService
 import com.therecalibrationyears.keel.domain.KeelClock
 import com.therecalibrationyears.keel.domain.StoreOpening.Outcome
+import com.therecalibrationyears.keel.domain.SymptomCatalog
 import java.io.File
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
@@ -22,6 +33,10 @@ import org.robolectric.annotation.Config
  * made then (`tools/upgrade-fixtures/make_android.sh`). Today's build must open every one and lose
  * nothing that build held: every record, and every field of the export that build saved, comes
  * out the same. A field today's format added may appear, with whatever the database holds for it.
+ *
+ * The launch's symptom step runs too (P1b): every build gave built-ins random ids, so after it each
+ * built-in has its catalog id, and every check-in's links follow it. Everything else is as that
+ * build left it.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -44,12 +59,36 @@ class UpgradeFixtureTests {
             val opened = StoreOpener(RuntimeEnvironment.getApplication(), folder).open()
             if (opened !is Outcome.Opened) { fail("versionCode $build didn't open: $opened"); continue }
             assertEquals("versionCode $build's health database had to be rebuilt", false, opened.rebuiltHealthStore)
+            // Every shipped build recorded catalog version 2, so only the id step runs.
+            val settings = SettingsStore(tempDataStore(temp.newFolder("settings$build"))).apply { setSymptomCatalogVersion(SymptomCatalog.VERSION) }
+            SymptomRepository(opened.main.symptoms(), opened.main.checkIns(), settings, { "" }, KeelClock.System).syncBuiltIns()
             val now = BackupService(opened.main, opened.health, KeelClock.System) { "today" }.exportData()
             opened.main.close()
             opened.health.close()
 
-            val differences = BackupComparison.differences(File(saved, "export.keelbackup").readBytes(), now, allowingNewFields = true)
+            val then = withBuiltInsOnTheirIds(File(saved, "export.keelbackup").readBytes())
+            val differences = BackupComparison.differences(then, now, allowingNewFields = true)
             assertEquals("versionCode $build lost or changed:\n" + differences.joinToString("\n"), emptyList<String>(), differences)
         }
+    }
+
+    /** The export with each built-in on its catalog id, and every link to it moved with it. */
+    private fun withBuiltInsOnTheirIds(data: ByteArray): ByteArray {
+        val json = Json.parseToJsonElement(data.toString(Charsets.UTF_8)).jsonObject
+        val moved = mutableMapOf<String, String>()
+        val symptoms = json.getValue("symptoms").jsonArray.map { element ->
+            val symptom = element.jsonObject
+            if (symptom.getValue("isCustom").jsonPrimitive.boolean) return@map symptom
+            val to = SymptomCatalog.builtInId(symptom.getValue("name").jsonPrimitive.content)
+            moved[symptom.getValue("id").jsonPrimitive.content] = to
+            JsonObject(symptom + ("id" to JsonPrimitive(to)))
+        }
+        assertTrue(moved.isNotEmpty())
+        val links = json.getValue("checkInSymptoms").jsonArray.map { element ->
+            val link = element.jsonObject
+            val to = link["symptomID"]?.jsonPrimitive?.contentOrNull?.let(moved::get) ?: return@map link
+            JsonObject(link + ("symptomID" to JsonPrimitive(to)))
+        }
+        return JsonObject(json + mapOf("symptoms" to JsonArray(symptoms), "checkInSymptoms" to JsonArray(links))).toString().toByteArray()
     }
 }

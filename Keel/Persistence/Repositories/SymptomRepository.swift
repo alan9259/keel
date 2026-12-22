@@ -12,6 +12,8 @@ protocol SymptomRepositoring {
     func findOrCreateCustom(name: String, category: SymptomCategory) -> Symptom
     @discardableResult
     func findOrCreateCustom(name: String, categoryRaw: String) -> Symptom
+    func move(_ symptom: Symptom, toCategoryRaw raw: String)
+    func remove(_ symptom: Symptom)
 }
 
 @MainActor
@@ -26,18 +28,91 @@ struct SymptomRepository: SymptomRepositoring {
     /// global (`ownerID == ""`, `isCustom == false`).
     ///
     /// Deliberately version-gated rather than run every launch: once she has
-    /// moved or removed a chip herself, that stays her call.
+    /// moved or removed a chip herself, that stays her call. Giving built-ins their
+    /// ids runs every launch: it changes nothing once they have them.
+    ///
+    /// Before any of that, a store from builds up to 1.0.1 gets its built-ins' ids and a
+    /// `SymptomChoice` for each chip she changed (plan P1b), so the catalog step keeps them.
     func syncBuiltIns() {
         let defaults = UserDefaults.standard
         let stored = defaults.integer(forKey: Self.versionKey)
         let existing = (try? context.fetchCount(FetchDescriptor<Symptom>())) ?? 0
+        let gaveIDs = (try? Self.giveBuiltInsTheirIDs(in: context)) == true
+        let recorded = (try? Self.recordChoices(in: context, ownerID: ownerID())) == true
+        if gaveIDs || recorded { try? context.save() }
         guard stored < SymptomCatalog.version || existing == 0 else { return }
         reconcileBuiltIns()
         defaults.set(SymptomCatalog.version, forKey: Self.versionKey)
+        // A built-in renamed by the catalog takes its new name's id.
+        if (try? Self.giveBuiltInsTheirIDs(in: context)) == true { try? context.save() }
+    }
+
+    /// Gives each built-in she has changed a `SymptomChoice`, read from its row: the group it's
+    /// in, if that isn't the catalog's, and whether she removed it. Stores and backups from builds
+    /// up to 1.0.1 kept her choices only on the rows (plan P1b, D6). A built-in that already has a
+    /// choice, or that the catalog dropped, is left as it is. Run after `giveBuiltInsTheirIDs`.
+    /// Returns whether anything changed; the caller saves.
+    @discardableResult
+    nonisolated static func recordChoices(in context: ModelContext, ownerID: String) throws -> Bool {
+        var chosen = Set(try context.fetch(FetchDescriptor<SymptomChoice>()).map(\.id))
+        let rows = try context.fetch(FetchDescriptor<Symptom>()).filter { !$0.isCustom && $0.deletedAt == nil }
+        let names = Set(rows.map { $0.name.lowercased() })
+        var changed = false
+        for row in rows {
+            // Under an earlier name, unless the current one has its own row.
+            guard let entry = SymptomCatalog.entry(named: row.name),
+                  entry.name.lowercased() == row.name.lowercased() || !names.contains(entry.name.lowercased())
+            else { continue }
+            let id = SymptomCatalog.builtInID(for: entry.name)
+            let moved = row.categoryRaw != entry.category.rawValue
+            guard !chosen.contains(id), moved || row.isArchived else { continue }
+            context.insert(SymptomChoice(symptomID: id, categoryRaw: moved ? row.categoryRaw : nil,
+                                         isHidden: row.isArchived, ownerID: ownerID,
+                                         createdAt: row.updatedAt, updatedAt: row.updatedAt))
+            chosen.insert(id)
+            changed = true
+        }
+        return changed
+    }
+
+    /// Gives every built-in the id its name has on every phone (`SymptomCatalog.builtInID`).
+    /// Builds up to 1.0.1 gave each one a random id per phone, so a store or backup from them
+    /// holds ids no other phone has (docs/supabase-migration-plan.md, P1b, R2). A check-in links
+    /// to its symptoms by relationship, so changing the id keeps every link.
+    ///
+    /// Two rows for one built-in become one: her check-ins' links move to the row changed last,
+    /// and the other row goes (built-ins are reference data, never uploaded). Neither `updatedAt`
+    /// nor the sync status changes: this isn't her edit, and the first sync uploads every row
+    /// anyway (R14). Returns whether anything changed; the caller saves.
+    @discardableResult
+    nonisolated static func giveBuiltInsTheirIDs(in context: ModelContext) throws -> Bool {
+        let builtIns = try context.fetch(FetchDescriptor<Symptom>()).filter { !$0.isCustom }
+        var changed = false
+        for (id, rows) in Dictionary(grouping: builtIns, by: { SymptomCatalog.builtInID(for: $0.name) }) {
+            // Changed last wins; then the one that already has the id; then a fixed order.
+            let ordered = rows.sorted { a, b in
+                if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+                if (a.id == id) != (b.id == id) { return a.id == id }
+                return a.id.uuidString < b.id.uuidString
+            }
+            let keeper = ordered[0]
+            for other in ordered.dropFirst() {
+                for link in other.checkInLinks ?? [] { link.symptom = keeper }
+                context.delete(other)
+                changed = true
+            }
+            if keeper.id != id {
+                keeper.id = id
+                changed = true
+            }
+        }
+        return changed
     }
 
     private func reconcileBuiltIns() {
         let all = (try? context.fetch(FetchDescriptor<Symptom>())) ?? []
+        let choices = Dictionary(((try? context.fetch(FetchDescriptor<SymptomChoice>())) ?? [])
+            .filter { $0.deletedAt == nil }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var byName: [String: Symptom] = [:]
         for symptom in all where !symptom.isCustom {
             byName[symptom.name.lowercased()] = symptom
@@ -53,23 +128,30 @@ struct SymptomRepository: SymptomRepositoring {
             byName[old.lowercased()] = nil
         }
 
+        // The catalog's group and default-chip set, with her choices on top.
         var catalogNames: Set<String> = []
         for entry in SymptomCatalog.builtIn {
             let key = entry.name.lowercased()
             catalogNames.insert(key)
+            let choice = choices[SymptomCatalog.builtInID(for: entry.name)]
             if let symptom = byName[key] {
-                symptom.categoryRaw = entry.category.rawValue
+                symptom.categoryRaw = choice?.categoryRaw ?? entry.category.rawValue
+                symptom.isArchived = choice?.isHidden ?? symptom.isArchived
                 symptom.isDefaultChip = entry.isDefault
                 markReferenceData(symptom)
             } else {
-                context.insert(Symptom(
+                let symptom = Symptom(
+                    id: SymptomCatalog.builtInID(for: entry.name),
                     name: entry.name,
                     category: entry.category,
                     isCustom: false,
+                    isArchived: choice?.isHidden ?? false,
                     isDefaultChip: entry.isDefault,
                     ownerID: "",
                     syncStatus: .synced // built-ins aren't user data to upload
-                ))
+                )
+                symptom.categoryRaw = choice?.categoryRaw ?? entry.category.rawValue
+                context.insert(symptom)
             }
         }
 
@@ -173,6 +255,55 @@ struct SymptomRepository: SymptomRepositoring {
         let trimmed = query.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return allActive() }
         return allActive().filter { $0.name.localizedCaseInsensitiveContains(trimmed) }
+    }
+
+    /// Move to another group (drag and drop in the picker's edit mode). For a built-in that's her
+    /// choice, kept as its own record (plan P1b, D6); her own symptom's row is hers to change.
+    /// Saves.
+    func move(_ symptom: Symptom, toCategoryRaw raw: String) {
+        guard symptom.categoryRaw != raw else { return }
+        if symptom.isCustom {
+            symptom.categoryRaw = raw
+            symptom.touch()
+        } else {
+            let catalogGroup = SymptomCatalog.entry(named: symptom.name)?.category.rawValue
+            choose(symptom) { $0.categoryRaw = raw == catalogGroup ? nil : raw }
+            symptom.categoryRaw = raw
+            markReferenceData(symptom)
+        }
+        try? context.save()
+    }
+
+    /// "Remove from list": archived, so past check-ins keep it. For a built-in that's her choice,
+    /// as with `move`. Saves.
+    func remove(_ symptom: Symptom) {
+        if symptom.isCustom {
+            symptom.isArchived = true
+            symptom.touch()
+        } else {
+            choose(symptom) { $0.isHidden = true }
+            symptom.isArchived = true
+            markReferenceData(symptom)
+        }
+        try? context.save()
+    }
+
+    /// Her choice for a built-in, made from how its row looks now if she has none yet, then
+    /// changed and queued to upload.
+    private func choose(_ symptom: Symptom, _ change: (SymptomChoice) -> Void) {
+        let id = symptom.id
+        let existing = try? context.fetch(FetchDescriptor<SymptomChoice>(predicate: #Predicate { $0.id == id })).first
+        let choice = existing ?? {
+            let catalogGroup = SymptomCatalog.entry(named: symptom.name)?.category.rawValue
+            let made = SymptomChoice(symptomID: id,
+                                     categoryRaw: symptom.categoryRaw == catalogGroup ? nil : symptom.categoryRaw,
+                                     isHidden: symptom.isArchived, ownerID: ownerID())
+            context.insert(made)
+            return made
+        }()
+        change(choice)
+        choice.deletedAt = nil
+        choice.touch()
     }
 
     @discardableResult

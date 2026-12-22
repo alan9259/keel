@@ -102,7 +102,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 3,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000010",
+      "symptomID" : "EF2C0A16-D912-5569-A053-D1B57BCA11C6",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2025-01-15T08:00:00Z"
     },
@@ -113,7 +113,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 2,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000011",
+      "symptomID" : "E6B5EFB0-E5FD-519F-AF3D-79FCD7F02BEE",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2025-01-15T08:00:00Z"
     },
@@ -135,7 +135,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 2,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000013",
+      "symptomID" : "A3AEB4D2-5090-5F3C-8086-1B0391B3A2DB",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2025-01-15T08:00:00Z"
     },
@@ -146,7 +146,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 1,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000014",
+      "symptomID" : "EFF48584-A018-5930-9707-37FB399069CC",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2025-01-15T08:00:00Z"
     },
@@ -168,7 +168,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 3,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000012",
+      "symptomID" : "3A958497-3F82-5822-BBB1-EB2CF75FDE60",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2025-01-15T08:00:00Z"
     },
@@ -180,7 +180,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 1,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000010",
+      "symptomID" : "EF2C0A16-D912-5569-A053-D1B57BCA11C6",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2026-10-07T01:00:00Z"
     },
@@ -192,7 +192,7 @@
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "severity" : 2,
       "sourceRaw" : "manual",
-      "symptomID" : "601DE000-0000-4000-8000-000000000011",
+      "symptomID" : "E6B5EFB0-E5FD-519F-AF3D-79FCD7F02BEE",
       "syncStatusRaw" : "pendingUpload",
       "updatedAt" : "2026-10-06T22:00:00Z"
     }
@@ -729,7 +729,7 @@
     {
       "categoryRaw" : "body",
       "createdAt" : "2025-01-15T08:00:00Z",
-      "id" : "601DE000-0000-4000-8000-000000000010",
+      "id" : "EF2C0A16-D912-5569-A053-D1B57BCA11C6",
       "isArchived" : false,
       "isCustom" : false,
       "isDefaultChip" : true,
@@ -741,7 +741,7 @@
     {
       "categoryRaw" : "sleep",
       "createdAt" : "2025-01-15T08:00:00Z",
-      "id" : "601DE000-0000-4000-8000-000000000011",
+      "id" : "E6B5EFB0-E5FD-519F-AF3D-79FCD7F02BEE",
       "isArchived" : false,
       "isCustom" : false,
       "isDefaultChip" : true,
@@ -753,19 +753,19 @@
     {
       "categoryRaw" : "mood",
       "createdAt" : "2025-01-15T08:00:00Z",
-      "id" : "601DE000-0000-4000-8000-000000000012",
+      "id" : "3A958497-3F82-5822-BBB1-EB2CF75FDE60",
       "isArchived" : false,
       "isCustom" : false,
       "isDefaultChip" : false,
       "name" : "Palpitations",
       "ownerID" : "",
-      "syncStatusRaw" : "pendingUpload",
+      "syncStatusRaw" : "synced",
       "updatedAt" : "2026-10-20T07:15:30Z"
     },
     {
       "categoryRaw" : "intimacy",
       "createdAt" : "2025-01-15T08:00:00Z",
-      "id" : "601DE000-0000-4000-8000-000000000013",
+      "id" : "A3AEB4D2-5090-5F3C-8086-1B0391B3A2DB",
       "isArchived" : false,
       "isCustom" : false,
       "isDefaultChip" : false,
@@ -777,13 +777,13 @@
     {
       "categoryRaw" : "sleep",
       "createdAt" : "2025-01-15T08:00:00Z",
-      "id" : "601DE000-0000-4000-8000-000000000014",
+      "id" : "EFF48584-A018-5930-9707-37FB399069CC",
       "isArchived" : true,
       "isCustom" : false,
       "isDefaultChip" : false,
       "name" : "Restless legs",
       "ownerID" : "",
-      "syncStatusRaw" : "pendingUpload",
+      "syncStatusRaw" : "synced",
       "updatedAt" : "2026-10-20T07:15:30Z"
     },
     {

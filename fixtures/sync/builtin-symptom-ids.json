@@ -1,0 +1,248 @@
+{
+  "about": "Built-in symptom ids: uuid5(namespace, name as written, UTF-8), upper case. Written by tools/symptom-ids/make_ids.py; never edit by hand.",
+  "namespace": "EF53EA12-9EB3-4782-AC95-2C59DC948402",
+  "builtIns": [
+    {
+      "name": "Trouble sleeping",
+      "id": "2031E307-6B2D-57CE-A285-CF82F7161F47"
+    },
+    {
+      "name": "Restless sleep",
+      "id": "5892F8E5-EAB6-52AD-AF9E-CD04BFD062A7"
+    },
+    {
+      "name": "Night sweats",
+      "id": "E6B5EFB0-E5FD-519F-AF3D-79FCD7F02BEE"
+    },
+    {
+      "name": "Vivid dreams",
+      "id": "9F1B2D1F-AC07-5140-B1E5-6044193E229E"
+    },
+    {
+      "name": "Restless legs",
+      "id": "EFF48584-A018-5930-9707-37FB399069CC"
+    },
+    {
+      "name": "Fatigue or low energy",
+      "id": "30CACAF1-383D-5472-930E-4FA211447D4F"
+    },
+    {
+      "name": "Afternoon crashes",
+      "id": "08789DDC-A334-5512-AF92-8D3557F022D8"
+    },
+    {
+      "name": "Hot flushes",
+      "id": "EF2C0A16-D912-5569-A053-D1B57BCA11C6"
+    },
+    {
+      "name": "Palpitations",
+      "id": "3A958497-3F82-5822-BBB1-EB2CF75FDE60"
+    },
+    {
+      "name": "Dizziness",
+      "id": "C3ACAA36-8D56-5554-AD78-516080E50D31"
+    },
+    {
+      "name": "Headache",
+      "id": "BAA22CA9-C0A7-5E16-9AF1-45D4DF63953D"
+    },
+    {
+      "name": "Migraine",
+      "id": "F6CCAF69-3B18-5A5C-87F0-8B61607320BA"
+    },
+    {
+      "name": "Tinnitus (ringing in the ears)",
+      "id": "A60BCFBB-6D73-51ED-B61D-B131F7F64E83"
+    },
+    {
+      "name": "Pins and needles",
+      "id": "E3648012-886B-5E78-BBEB-215E6DA09E3E"
+    },
+    {
+      "name": "Skin-crawling sensation",
+      "id": "6F628DCA-4A35-50A2-A7A1-66E0BD241E04"
+    },
+    {
+      "name": "Joint pain",
+      "id": "86CEC4AB-6B8B-50E6-8DB2-1D84F9DBC461"
+    },
+    {
+      "name": "Muscle aches",
+      "id": "7BED1DC1-52F0-53F1-A0B3-AD3D25CA24E2"
+    },
+    {
+      "name": "Stiffness",
+      "id": "BD9FD0A5-687C-5669-8353-2983892528A2"
+    },
+    {
+      "name": "Frozen shoulder",
+      "id": "40C8042B-39B4-51FE-B383-0F6207754EF3"
+    },
+    {
+      "name": "Foot pain",
+      "id": "16220A94-2F43-5434-9E90-7C47873E9F8D"
+    },
+    {
+      "name": "Brain fog",
+      "id": "6B5F843C-DB4D-5E62-901D-4D5FDFAFB19D"
+    },
+    {
+      "name": "Memory slips",
+      "id": "AEABDA2C-73C2-5F7B-8D37-11CBFE433073"
+    },
+    {
+      "name": "Word-finding difficulty",
+      "id": "92FCBDA4-1E32-5876-B5CC-A02F09194CE6"
+    },
+    {
+      "name": "Trouble focusing",
+      "id": "B7C4575F-066E-5C31-A195-85113887FDA1"
+    },
+    {
+      "name": "Anxious",
+      "id": "8E9C8DDD-4F28-587E-A840-BB9B51609915"
+    },
+    {
+      "name": "Irritable",
+      "id": "CE810C89-B332-5964-90F2-FE0BCC03D7A0"
+    },
+    {
+      "name": "Low mood",
+      "id": "7BE59561-85DE-5F80-9F73-33C3EC3970C8"
+    },
+    {
+      "name": "Mood swings",
+      "id": "8302D669-8B53-57E3-AA79-9C4A3A548B40"
+    },
+    {
+      "name": "Not feeling like myself",
+      "id": "3BFE1F16-D857-5F9B-A95D-2960C311B13A"
+    },
+    {
+      "name": "Overwhelmed",
+      "id": "5BB78B0D-01DB-5880-B67F-02A44A8FD345"
+    },
+    {
+      "name": "Flat or numb",
+      "id": "DE6C6E1E-BBDF-518D-AE85-D47D9C17FEF8"
+    },
+    {
+      "name": "Tearful",
+      "id": "9B5D6DB4-5A9F-539C-9C04-454B8893DEE6"
+    },
+    {
+      "name": "Low motivation",
+      "id": "AE62A3F4-5C8C-589E-9F94-FACD034D4352"
+    },
+    {
+      "name": "Loss of confidence",
+      "id": "C23BBEBB-E374-5431-A4B1-F50F0380A3D7"
+    },
+    {
+      "name": "Dry skin",
+      "id": "0E6190CA-6D07-59F9-BF4A-E39F7DEF1482"
+    },
+    {
+      "name": "Itchy skin",
+      "id": "0D696916-E8A1-5B6B-9156-85C2B18103D0"
+    },
+    {
+      "name": "Hair thinning",
+      "id": "1312941D-5FD3-59BC-82B0-5689D3593799"
+    },
+    {
+      "name": "Brittle nails",
+      "id": "C459AB97-1921-52D8-AD2D-F154BAB06C38"
+    },
+    {
+      "name": "Dry eyes",
+      "id": "7B2154A5-4B6C-5E47-BB2F-8485F5F1398D"
+    },
+    {
+      "name": "Dry mouth",
+      "id": "31C51897-AA74-5515-9B85-17A89437B375"
+    },
+    {
+      "name": "Bloating",
+      "id": "1C0E0544-FC10-555E-BF45-C5CE57F1A25B"
+    },
+    {
+      "name": "Nausea",
+      "id": "C481EF6D-FF46-5F89-B78C-9D3BDF384075"
+    },
+    {
+      "name": "Weight changes",
+      "id": "26660D3F-4DF2-5927-BBD5-CEE1324C9BC4"
+    },
+    {
+      "name": "Constipation",
+      "id": "9D581804-553A-57A5-8DB6-A40557A2DB0D"
+    },
+    {
+      "name": "Heartburn",
+      "id": "B25B05BF-90A7-57A7-B382-80D2A0EB1967"
+    },
+    {
+      "name": "Appetite changes",
+      "id": "48481A2A-79D5-5D47-A66D-D40C0C324148"
+    },
+    {
+      "name": "Reduced alcohol tolerance",
+      "id": "2695C41D-EB67-56C7-9B20-5284F7437BD4"
+    },
+    {
+      "name": "Vaginal dryness",
+      "id": "A3AEB4D2-5090-5F3C-8086-1B0391B3A2DB"
+    },
+    {
+      "name": "Low libido",
+      "id": "DBC21E2B-A3C9-5C0A-8200-E5D2F516124B"
+    },
+    {
+      "name": "Painful sex",
+      "id": "4466A09C-C730-53FE-8A73-BB7C7AA283A8"
+    },
+    {
+      "name": "Urinary urgency or frequency",
+      "id": "7EE8688D-1704-5A0A-A24A-68FA5424B53C"
+    },
+    {
+      "name": "Recurring UTIs",
+      "id": "BB92E68B-30CC-5EDE-938F-27E73ECC9B1C"
+    },
+    {
+      "name": "Bladder leaks",
+      "id": "C3C7A11A-0368-5EC6-86D0-598059E798AB"
+    },
+    {
+      "name": "Waking to wee",
+      "id": "BF05B2BC-8D2B-54B4-B364-0A7915A91829"
+    }
+  ],
+  "earlierNames": [
+    {
+      "name": "Insomnia",
+      "id": "9E25C93C-856B-5B72-8318-5469FC6FA9F7"
+    },
+    {
+      "name": "Restless",
+      "id": "E8832988-8FAB-5920-AE74-3671432E1D28"
+    },
+    {
+      "name": "Memory issues",
+      "id": "3B85419E-F05A-5D1C-AD73-28365FE32E45"
+    },
+    {
+      "name": "Difficulty focusing",
+      "id": "F7EC2B43-F2EC-5ECE-B802-A34640E5B97F"
+    },
+    {
+      "name": "Sad",
+      "id": "A726D8E6-71A0-5798-9014-22172D136BBC"
+    },
+    {
+      "name": "Changes in appetite",
+      "id": "706D48E5-C028-5EED-B436-DCE0CF04D564"
+    }
+  ]
+}
