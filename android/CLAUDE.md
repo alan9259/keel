@@ -148,9 +148,11 @@ create_account, pathway, health, ready). For a truly fresh start:
 - **Robolectric** tests use `@Config(sdk = [34])`: SDK 35+ sandboxes need Java 21. Compose UI
   tests also need a phone-sized screen (`qualifiers = "w412dp-h915dp-xxhdpi"`); the default
   320x470dp screen leaves buttons off-screen and clicks silently miss.
-- **Room** schema JSON lives in `core/data/schemas` and is committed. Version 1 stays editable
-  until the first Play upload (reinstall the debug app after changing it); after that every
-  change is a `Migration`, never a destructive reset (plan D6).
+- **Room** schema JSON lives in `core/data/schemas` and is committed. Version 1 has shipped (Play
+  internal testing), so every entity change now bumps the version and adds a `Migration` to that
+  database's `MIGRATIONS` list, never a destructive reset (plan D6, P1f). `SchemaVersionTests`
+  checks every version has its schema and step; an entity change at the same version fails
+  `UpgradeFixtureTests` (Room refuses the shipped databases).
 - **Databases never get deleted to get past a failed open** (P1a, 20 Dec 2026). AndroidX deletes a
   file SQLite calls corrupt and Room starts empty (reproduced: a damaged header on keel-main.db
   opened Keel at onboarding with everything gone). Both databases go through

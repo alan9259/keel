@@ -217,17 +217,24 @@ enum StoreOpening {
     }
 }
 
-/// The current schema version. New models and additive fields (new optional or
-/// defaulted properties) migrate automatically as long as they stay inside this
-/// version. A destructive change (a rename, a type change, a drop) means a new
-/// `VersionedSchema` and a `MigrationStage` in `KeelMigrationPlan`, never a reset.
+/// The current schema version: the models every build from 53 to 61 wrote (they didn't change
+/// in between), recorded in `fixtures/schema/ios/1.0.0.txt`.
+///
+/// Never change a model inside a version, not even by one optional field. Once the plan has a
+/// second version with a stage, SwiftData opens a store only if it matches one version's shape
+/// exactly (shown with a probe on 21 Dec 2026; anything else fails with `unknownDataStoreSchema`).
+/// `SchemaVersionTests` fails on an in-place change. To change a model (plan P1f):
+/// 1. Freeze these models as nested copies inside `KeelSchemaV1`, and add `KeelSchemaV0`, a frozen
+///    copy of builds 50 to 52's models (commit 8888809), with a lightweight stage V0 to V1.
+/// 2. Add `KeelSchemaV2` with the changed models (the live ones) and a stage V1 to V2.
+/// 3. Record each version's shape, and check every upgrade fixture still opens.
 enum KeelSchemaV1: VersionedSchema {
     static var versionIdentifier = Schema.Version(1, 0, 0)
     static var models: [any PersistentModel.Type] { KeelSchema.models }
 }
 
-/// The ordered list of schema versions and the stages between them. Empty stages
-/// today (one version); each future breaking change appends a version and a stage.
+/// The ordered list of schema versions and the stages between them. One version today; every
+/// model change appends a version and a stage (see `KeelSchemaV1`).
 enum KeelMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] { [KeelSchemaV1.self] }
     static var stages: [MigrationStage] { [] }

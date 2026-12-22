@@ -13,6 +13,8 @@
 | iOS, with P1h | 433 | all pass | the same |
 | Android, before P1h | 817 | all pass | `./gradlew check` (unit tests, debug variant, plus Lint) |
 | Android, with P1h | 827 | all pass | the same |
+| iOS, with P1f | 437 | all pass | the same |
+| Android, with P1f | 829 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had

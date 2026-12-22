@@ -40,10 +40,15 @@ $ANDROID_HOME/platform-tools/adb shell cmd alarm set-timezone Australia/Brisbane
 `KEEL_FIXTURE_WORK` sets the scratch folder (default `$TMPDIR/keel-upgrade-fixtures`);
 `KEEL_FIXTURE_KEEP=1` keeps the worktree afterwards.
 
-## The builds (21 Dec 2026)
+## The builds (21 and 22 Dec 2026)
+
+Builds before 50 belonged to the old developer account's app ID, so they can't update into this
+app. Builds 50 to 52 kept the onboarded flag in the Keychain; `patch_ios.py` calls whichever
+`markOnboarded` the build has.
 
 | Platform | Build | Commit |
 |---|---|---|
+| iOS | 50, 51, 52 (the older store shape) | `12cfbef`, `fc8a0d7`, `8888809` |
 | iOS | 53, 54, 55, 56, 57, 59, 60, 61 (there was no 58) | `72173df`, `0d67b6f`, `d8b5ec7`, `98f9f26`, `c8ac1b1`, `b79dfd5`, `94f85a8`, `125b43d` |
 | Android | versionCode 2, 3, 4, 5, 6 | `f6210c7`, `556dd4b`, `0950475`, `c9b2bfd`, `2771810` |
 
@@ -55,4 +60,7 @@ What each build did to the golden, besides restoring it:
   profile a new `updatedAt` (marking her onboarded).
 - **iOS:** left out the three medicine settings its backup didn't carry yet, and marked every
   record synced (finding R14: the placeholder sync marks rows synced without sending anything).
+- **iOS 50 to 52:** also lacked fields the golden has (alcohol, her background, the medicine
+  settings), so those never reached their stores, and wrote a daily reflection at launch (today's
+  app deletes those; the upgrade test lets them go).
 - **Android:** kept everything else; records stay pending (there's no sync engine).

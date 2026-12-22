@@ -11,6 +11,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
 import androidx.room.Upsert
 import com.therecalibrationyears.keel.domain.FlowLevel
 import com.therecalibrationyears.keel.domain.SyncStatus
@@ -159,6 +160,13 @@ abstract class HealthDatabase : RoomDatabase() {
         const val FILE_NAME = "keel-health.db"
 
         /**
+         * One step from each version to the next, oldest first (plan P1f). Version 1 is what
+         * every shipped build so far wrote; a schema change bumps the version and adds its step
+         * here, never a destructive reset. `SchemaVersionTests` checks every step is here.
+         */
+        val MIGRATIONS: Array<Migration> = emptyArray()
+
+        /**
          * The database at [name] (a file name in the app's databases folder, or a full path in
          * tests). It isn't opened until first used; `StoreOpener` opens it at launch. A file
          * SQLite reports as corrupt is kept as it is ([KeepCorruptFilesOpenHelperFactory]).
@@ -166,6 +174,7 @@ abstract class HealthDatabase : RoomDatabase() {
         fun open(context: Context, name: String = FILE_NAME): HealthDatabase =
             Room.databaseBuilder(context, HealthDatabase::class.java, name)
                 .openHelperFactory(KeepCorruptFilesOpenHelperFactory())
+                .addMigrations(*MIGRATIONS)
                 .build()
 
         fun inMemory(context: Context): HealthDatabase =

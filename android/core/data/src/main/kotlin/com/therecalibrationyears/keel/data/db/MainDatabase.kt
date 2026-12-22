@@ -5,6 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
+import androidx.room.migration.Migration
 
 /**
  * Her records (port of the iOS main SwiftData store). Tables are added as each milestone
@@ -36,6 +37,13 @@ abstract class MainDatabase : RoomDatabase() {
         const val FILE_NAME = "keel-main.db"
 
         /**
+         * One step from each version to the next, oldest first (plan P1f). Version 1 is what
+         * every shipped build so far wrote; a schema change bumps the version and adds its step
+         * here, never a destructive reset. `SchemaVersionTests` checks every step is here.
+         */
+        val MIGRATIONS: Array<Migration> = emptyArray()
+
+        /**
          * Her records at [name] (a file name in the app's databases folder, or a full path in
          * tests). It isn't opened until first used; `StoreOpener` opens it at launch. A file
          * SQLite reports as corrupt is kept as it is ([KeepCorruptFilesOpenHelperFactory]):
@@ -44,6 +52,7 @@ abstract class MainDatabase : RoomDatabase() {
         fun open(context: Context, name: String = FILE_NAME): MainDatabase =
             Room.databaseBuilder(context, MainDatabase::class.java, name)
                 .openHelperFactory(KeepCorruptFilesOpenHelperFactory())
+                .addMigrations(*MIGRATIONS)
                 .build()
 
         fun inMemory(context: Context): MainDatabase =

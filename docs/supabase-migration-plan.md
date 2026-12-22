@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f is done (22 Dec 2026, §8); P1b is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -408,6 +408,30 @@ P1h is done (21 Dec 2026). Its gate: every feature has automated tests on both p
 golden restores and exports unchanged on both, every upgrade fixture opens with nothing lost, and
 today's behaviour is written down where later slices change it.
 
+**P1f outcome (22 Dec 2026, done).**
+- **Upgrade fixtures for iOS builds 50 to 52** (the older store shape): today's code opens all 11
+  iOS builds (50 to 61) and all 5 Android ones with nothing lost. The one thing let go is
+  generated text: builds 50 to 52 wrote a daily reflection at launch, which today's app deletes on
+  purpose. Builds 50 to 52 also lacked fields the golden has (alcohol, her background, the
+  medicine settings), so those never reached their stores.
+- **iOS schema snapshot:** `SchemaVersionTests` compares each version's models with
+  `fixtures/schema/ios/<version>.txt` (14 entities in 1.0.0), checks every version after the first
+  has a stage, and that the live models are the newest version. A throwaway optional field on
+  `CheckIn` failed it (then reverted); the upgrade test alone can't catch that, because an in-place
+  change still opens. The `KeelSchemaV1` comment, which said additive fields migrate inside a
+  version, now gives the rule and the steps for the first new version.
+- **Android:** a `MIGRATIONS` list on both databases (empty: version 1 is all that's shipped),
+  and `SchemaVersionTests` checks every version has its committed schema and a step from the one
+  before. A throwaway column at version 1 made every fixture fail to open in `UpgradeFixtureTests`
+  (Room: "changed schema but forgot to update the version number"), then reverted. Room's
+  `MigrationTestHelper` comes with the first real migration; until a version 2 exists it has
+  nothing to run.
+- **The first new version** (likely P1d) does the freeze in `KeelSchemaV1`'s comment: V1 as today's
+  models, V0 as builds 50 to 52's, and V2 for the change.
+- iOS 437 and Android 829 tests pass. Not run on a device or emulator: nothing in P1f changes what
+  the app does (Android's empty `MIGRATIONS` list is exercised by `UpgradeFixtureTests` and
+  `StoreOpenerTests`, which open real database files through `MainDatabase.open`).
+
 ---
 
 ## 9. Decisions for the owner
@@ -775,7 +799,7 @@ first change lands.
       saved. (The comparison is with each build's own export, not the golden, because older
       builds don't carry every field.)
 
-- **P1f, schema versions**
+- **P1f, schema versions: done 22 Dec 2026** (outcome in §8)
   - **What's on phones (checked 21 Dec 2026).**
     - iOS: two store shapes can update into today's app. Builds 50 to 52 share one; builds 53 to
       61 share today's, because no stored field changed in between (`git diff` of `Keel/Models`).

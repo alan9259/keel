@@ -7,6 +7,9 @@ import sys
 
 path = sys.argv[1] + '/Keel/App/DebugHarness.swift'
 src = open(path).read()
+# Builds before 53 kept the onboarded flag in the Keychain (`env.auth.markOnboarded()`).
+environment = open(sys.argv[1] + '/Keel/App/AppEnvironment.swift').read()
+mark_onboarded = 'env.markOnboarded()' if 'func markOnboarded' in environment else 'env.auth.markOnboarded()'
 anchor = '''        if args.contains("-uitBackupRoundtrip") {
             runBackupRoundtrip(env: env)
         }
@@ -19,7 +22,7 @@ hook = '''
         if let path = fixtureEnv["KEEL_FIXTURE_RESTORE"] {
             do {
                 try BackupService.restore(data: try Data(contentsOf: URL(fileURLWithPath: path)), into: env.context)
-                env.markOnboarded()
+                {MARK_ONBOARDED}
                 try env.context.save()
                 try Data("ok".utf8).write(to: URL(fileURLWithPath: path + ".restored"))
             } catch { print("KEEL_FIXTURE error=\\(error)"); fflush(stdout) }
@@ -33,4 +36,4 @@ hook = '''
             }
         }
 '''
-open(path, 'w').write(src.replace(anchor, anchor + hook))
+open(path, 'w').write(src.replace(anchor, anchor + hook.replace('{MARK_ONBOARDED}', mark_onboarded)))

@@ -73,4 +73,7 @@ tasks.withType<Test>().configureEach {
 tasks.withType<Test>().configureEach {
     inputs.dir(rootProject.layout.projectDirectory.dir("../fixtures")).withPropertyName("sharedFixtures")
         .withPathSensitivity(PathSensitivity.RELATIVE)
+    // SchemaVersionTests reads the committed Room schemas.
+    inputs.dir(layout.projectDirectory.dir("schemas")).withPropertyName("roomSchemas")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
 }

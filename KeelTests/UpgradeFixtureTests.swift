@@ -7,7 +7,9 @@ import SwiftData
 /// launching once more, and the export it made then (`tools/upgrade-fixtures/make_ios.sh`).
 /// Today's build must open every one and lose nothing that build held: every record, and every
 /// field of the export that build saved, comes out the same. A field today's format added may
-/// appear, with whatever the store holds for it.
+/// appear, with whatever the store holds for it. The one thing let go is generated text: builds 50
+/// to 52 wrote a daily reflection at launch, and today's app deletes those and never exports them
+/// (V1 has no generated text).
 @MainActor
 final class UpgradeFixtureTests: XCTestCase {
 
@@ -24,7 +26,7 @@ final class UpgradeFixtureTests: XCTestCase {
     func testEveryShippedBuildsStoreOpensWithNothingLost() throws {
         let builds = try FileManager.default.contentsOfDirectory(atPath: fixtures.path)
             .compactMap(Int.init).sorted()
-        XCTAssertEqual(builds, [53, 54, 55, 56, 57, 59, 60, 61], "a shipped build's fixture is missing")
+        XCTAssertEqual(builds, [50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61], "a shipped build's fixture is missing")
 
         for build in builds {
             let saved = fixtures.appendingPathComponent("\(build)", isDirectory: true)
@@ -34,11 +36,20 @@ final class UpgradeFixtureTests: XCTestCase {
             }
             XCTAssertFalse(rebuilt, "build \(build)'s health store had to be rebuilt")
             let now = try BackupService.exportData(context: container.mainContext)
-            let then = try Data(contentsOf: saved.appendingPathComponent("export.keelbackup"))
+            let then = try withoutGeneratedText(try Data(contentsOf: saved.appendingPathComponent("export.keelbackup")))
 
             let differences = try BackupComparison.differences(then, now, allowingNewFields: true)
             XCTAssertEqual(differences, [], "build \(build) lost or changed:\n" + differences.joined(separator: "\n"))
         }
+    }
+
+    /// The export with its daily reflections and companion chat left out: generated text that
+    /// today's app removes on purpose.
+    private func withoutGeneratedText(_ data: Data) throws -> Data {
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json["dailySummaries"] = [Any]()
+        json["chatMessages"] = [Any]()
+        return try JSONSerialization.data(withJSONObject: json)
     }
 
     /// The fixture's store files, copied so opening them (which can fold in the write-ahead log)
