@@ -7,7 +7,8 @@ import SwiftData
 ///
 /// A dose, a period day and an activity are stored as the start of the local day she logged them
 /// on, and read back by the day they fall on in the phone's zone at the time. After flying west
-/// (Sydney to Perth), each reads as the day before, and auto-log logs that day's dose again.
+/// (Sydney to Perth), each reads as the day before, and auto-log logs that day's dose again (since
+/// P1c onto the same record, whose id comes from the medicine, day and slot, so no second dose).
 /// After flying east they stay on their day. A check-in is stored at its exact time.
 @MainActor
 final class TimeZoneChangeTests: XCTestCase {
@@ -57,16 +58,19 @@ final class TimeZoneChangeTests: XCTestCase {
     }
 
     /// The Monday dose auto-logged in Sydney reads as Sunday's in Perth, so opening Keel there on
-    /// Monday logs Monday's dose a second time.
+    /// Monday logs Monday's dose again. Until P1c that added a second dose; now it's the same
+    /// record (Monday's key), moved onto Perth's Monday.
     func testAutoLogLogsTheDayAgainAfterFlyingWest() throws {
         moveTo("Australia/Sydney")
         let repo = MedicationRepository(context: context, ownerID: { "test-owner" })
-        _ = try medicine(autoLog: true)
+        let med = try medicine(autoLog: true)
         XCTAssertEqual(repo.autoLogTodaysDueDoses(now: mondayInSydney).count, 1)
 
         moveTo("Australia/Perth")
         XCTAssertEqual(repo.autoLogTodaysDueDoses(now: mondayInPerth).count, 1)
-        XCTAssertEqual(try context.fetch(FetchDescriptor<MedicationLog>()).filter { $0.deletedAt == nil }.count, 2)
+        XCTAssertEqual(try context.fetch(FetchDescriptor<MedicationLog>()).filter { $0.deletedAt == nil }.count, 1)
+        let slot = med.schedule.slots.first?.id.uuidString
+        XCTAssertTrue(repo.isTaken(med, on: mondayInPerth, slot: slot))
     }
 
     func testAPeriodDayReadsAsTheDayBeforeAfterFlyingWest() {

@@ -29,7 +29,9 @@ import org.robolectric.annotation.Config
  * back by the day they fall on in the phone's zone at the time: after flying west (Sydney to
  * Perth) each reads as the day before, and auto-log logs that day's dose again. Unlike iOS, an
  * activity (her sleep entry, an eating answer) is looked up at the exact start of the day, so after
- * a flight either way it shows on no day, and saving that day again adds a second row.
+ * a flight either way it shows on no day. Until P1c, logging the dose or saving the sleep again
+ * added a second row; now each goes onto the same record (its id comes from its key), which moves
+ * to the new zone's day.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -75,14 +77,18 @@ class TimeZoneChangeTests {
         assertTrue(medications.isTaken(med, sunday, null))
     }
 
-    /** The Monday dose auto-logged in Sydney reads as Sunday's in Perth, so Monday's is logged again. */
+    /**
+     * The Monday dose auto-logged in Sydney reads as Sunday's in Perth, so Monday's is logged again:
+     * since P1c onto the same record (Monday's key), moved onto Perth's Monday.
+     */
     @Test fun autoLogLogsTheDayAgainAfterFlyingWest() = runBlocking {
-        medicine(autoLog = true)
+        val med = medicine(autoLog = true)
         assertEquals(1, medications.autoLogTodaysDueDoses().size)
 
         flyToPerth()
         assertEquals(1, medications.autoLogTodaysDueDoses().size)
-        assertEquals(2, db.backup().snapshot().medicationLogs.count { it.deletedAt == null })
+        assertEquals(1, db.backup().snapshot().medicationLogs.count { it.deletedAt == null })
+        assertTrue(medications.loggedSlots(med, monday).isNotEmpty())
     }
 
     @Test fun aPeriodDayReadsAsTheDayBeforeAfterFlyingWest() = runBlocking {
@@ -94,7 +100,8 @@ class TimeZoneChangeTests {
         assertTrue(cycle.isPeriodDay(sunday))
     }
 
-    @Test fun aSleepEntryShowsOnNoDayAfterFlyingWestAndSavingAgainAddsARow() = runBlocking {
+    /** Since P1c, saving it again updates the one record (Monday's key), moved onto Perth's Monday. */
+    @Test fun aSleepEntryShowsOnNoDayAfterFlyingWestAndSavingAgainUpdatesIt() = runBlocking {
         val activity = ActivityRepository(db.activityLogs(), phone) { "o" }
         activity.saveManualSleep(monday, 7.5)
 
@@ -102,7 +109,8 @@ class TimeZoneChangeTests {
         assertNull(activity.manualSleep(monday))
         assertNull(activity.manualSleep(sunday))
         activity.saveManualSleep(monday, 6.0)
-        assertEquals(2, db.backup().snapshot().activityLogs.count { it.activityID == "sleep" && it.deletedAt == null })
+        assertEquals(1, db.backup().snapshot().activityLogs.count { it.activityID == "sleep" && it.deletedAt == null })
+        assertEquals(6.0, activity.manualSleep(monday)!!, 0.0)
     }
 
     /** Flying east, doses and period days stay on their day; the sleep entry is still lost from view. */

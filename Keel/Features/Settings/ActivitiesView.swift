@@ -640,12 +640,7 @@ struct ActivitiesView: View {
     private func amount(for id: String) -> Double { log(for: id)?.amount ?? 0 }
 
     private func setAmount(_ id: String, _ amount: Double) {
-        if let existing = log(for: id) {
-            existing.amount = amount
-        } else if amount > 0 {
-            context.insert(ActivityLog(date: selectedDay, activityID: id, amount: amount, ownerID: env.auth.ownerID))
-        }
-        try? context.save()
+        ActivityLogs.setAmount(amount, for: id, on: selectedDay, ownerID: env.auth.ownerID, in: context)
     }
 
     private func format(_ v: Double, decimal: Bool) -> String {

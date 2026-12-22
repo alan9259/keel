@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// Built-in symptom catalog from `docs/keel-symptom-list-build-spec.md`, kept in
@@ -145,11 +144,7 @@ enum SymptomCatalog {
     static let builtInIDNamespace = UUID(uuidString: "EF53EA12-9EB3-4782-AC95-2C59DC948402")!
 
     static func builtInID(for name: String) -> UUID {
-        let namespace = withUnsafeBytes(of: builtInIDNamespace.uuid) { Array($0) }
-        var bytes = Array(Insecure.SHA1.hash(data: namespace + Array(name.utf8)).prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50   // version 5
-        bytes[8] = (bytes[8] & 0x3F) | 0x80   // RFC 4122 variant
-        return bytes.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+        NameBasedUUID.make(namespace: builtInIDNamespace, name: name)
     }
 
     /// The catalog entry for a built-in's name, ignoring case. An earlier name (`renamed`) gives

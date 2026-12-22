@@ -370,14 +370,26 @@ struct MedicationRepository: MedicationRepositoring {
                 existing.softDelete()
             }
         } else if taken {
-            let entry = MedicationLog(
-                date: date.startOfDay,
-                slot: slot,
-                taken: true,
-                medication: medication,
-                ownerID: ownerID()
-            )
-            context.insert(entry)
+            // The dose's id comes from its key (plan P1c), so a second phone logging it makes the
+            // same record. One from before (unticked, or on another day boundary after a time zone
+            // change) comes back onto this day.
+            let id = NaturalKeys.medicationLogID(medicationID: medication.id, day: NaturalKeys.dayKey(date), slot: slot)
+            if let earlier = NaturalKeys.medicationLog(id, in: context) {
+                earlier.date = date.startOfDay
+                earlier.taken = true
+                earlier.medication = medication
+                earlier.deletedAt = nil
+                earlier.touch()
+            } else {
+                context.insert(MedicationLog(
+                    id: id,
+                    date: date.startOfDay,
+                    slot: slot,
+                    taken: true,
+                    medication: medication,
+                    ownerID: ownerID()
+                ))
+            }
         }
         try? context.save()
     }

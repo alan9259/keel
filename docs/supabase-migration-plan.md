@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f and P1b are done (22 Dec 2026, §8); P1c is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f, P1b and P1c are done (22 Dec 2026, §8); P1d is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -93,10 +93,10 @@ customers move across **without losing or re-entering anything**.
 | `Symptom`, custom only / `symptom` → `symptoms` | Yes | Her own symptoms. |
 | `Symptom`, built-in | No rows | Built-ins come from `SymptomCatalog` on each device. Needs stable IDs first (§4, R2). Her choices (a chip she moved or removed) sync as her own small records, one per built-in she changed (`SymptomChoice`, P1b; owner, D6). |
 | `CheckInSymptom` / `check_in_symptom` → `check_in_symptoms` | Yes | After the built-in ID fix. |
-| `CycleEntry` / `cycle_entry` → `cycle_entries` | Yes | Her logged periods only (imported flow lives in the health store). |
+| `CycleEntry` / `cycle_entry` → `cycle_entries` | Yes | Her logged periods only (imported flow lives in the health store). Natural key (type, day), id from the key (P1c). |
 | `Medication` / `medication` → `medications` | Yes | Each device schedules its own reminders from these rows after a pull. |
-| `MedicationLog` / `medication_log` → `medication_logs` | Yes | Natural key (medicine, day, slot). Needs dedupe (§4, R4). |
-| `ActivityLog`, manual / `activity_log` → `activity_logs` | Yes | Includes eating yes/no and manual sleep. Natural key (activity, day). |
+| `MedicationLog` / `medication_log` → `medication_logs` | Yes | Natural key (medicine, day, slot), id from the key (§4, R4; P1c). |
+| `ActivityLog`, manual / `activity_log` → `activity_logs` | Yes | Includes eating yes/no and manual sleep. Natural key (activity, day), id from the key (P1c). |
 | `Insight` | No | Derived by `PatternEngine` on each device. |
 | `ChatMessage`, `DailySummary` | No | Purged in V1; drop from the schema later. |
 | `HealthSample`, `HealthActivitySample`, `HealthFlowSample` (iOS health store, Android `keel-health.db`) → `health_samples`, `health_activity_samples`, `health_flow_samples` | **Yes (owner, D2)**, behind its own consent | For insights shown back to her only, never studied across users (owner, D2). Upload only, through its own sync path and tables, so the "health data never mixes with her entries" isolation stays. Rows record source platform and device; two phones importing the same day need a natural key (type + day + source) like R4. Her consent for this is separate from her entries (§6). The server copy is a backup and analysis store; each phone still reads its own import. |
@@ -170,8 +170,9 @@ Found on 21 Dec 2026, making the P1h upgrade fixtures:
    cycle, medicine logs, activity logs), in batches, as upserts keyed by the row's own UUID.
    A checkpoint after each batch means a killed app or lost signal resumes, never duplicates.
 5. If the account already had data (second phone, reinstall, iPhone to Android): merge, not
-   replace. Same UUID: newer `updatedAt` wins, tombstones included. Different UUIDs: both kept,
-   except natural-key rows, which merge (R4).
+   replace. Same UUID: newer `updatedAt` wins, tombstones included. Different UUIDs: both kept.
+   A per-day record's id comes from its key (P1c), so the same dose from two phones is the same
+   UUID and merges by that rule (R4).
 6. **Verify:** the server returns row counts per table for her account; the app compares them
    with what it meant to send. Only on a match does it say she's backed up. On a mismatch it
    retries and logs; it never claims success.
@@ -497,6 +498,68 @@ today's behaviour is written down where later slices change it.
     Home. It was most likely a dump file left from an earlier session: the dumps were failing on a
     starved emulator, and no failed open was logged.
 
+
+**P1c outcome (22 Dec 2026, done).**
+- **The ids (R4).** A dose, an activity entry and a period day each get a name-based UUID
+  (version 5) of their key (`NaturalKeys`, on both platforms):
+  - `medication-log|<medicine id>|<day>|<slot>`
+  - `activity-log|<activity>|<day>`
+  - `cycle-entry|<type>|<day>`
+
+  `<day>` is the calendar date as the phone reads it, and her account isn't in the key, so signing
+  in never changes an id (the server keys rows by owner and id, §7). `fixtures/sync/natural-keys.json`
+  is written by Python's `uuid5` (`tools/natural-keys/make_keys.py`), and both suites match it.
+  Cycle entries weren't in R4 but are the same kind of record (one per day; unmarking a day on one
+  phone left the other phone's row), so they're included.
+- **Fails first, both platforms:**
+  - Two phones logging the same dose, activity or period day made records with different ids.
+  - Ticking a dose again after unticking it, or saving her sleep again after clearing it, added
+    a second record beside the removed one.
+- **Writes** go to the key's id. A record from before (removed, or on another day boundary after a
+  time zone change) comes back onto the day being written. iOS's Activities screen and the
+  check-in's sleep now write through `ActivityLogs`, moved out of the views unchanged otherwise.
+  Editing an Activities amount still doesn't mark it for upload, and clearing an eating answer still
+  deletes the row, so P1g's failing tests still stand.
+- **Records from earlier builds** get their key's id at every launch and on restore. A record
+  already on a name-based id keeps it even when its key would now give another day (she changed
+  time zone), so ids never change once made. Version-5 ids are what mark them: every earlier id
+  was random.
+  - **The merge rule for two records with one key:** a live record beats a removed one, because
+    the screens show the live one. Otherwise the one changed last is kept, then the one already on
+    the id, then the lower id. The others are deleted, since nothing has uploaded them.
+  - A dose whose medicine isn't there has no key and is left as it is.
+  - Neither `updatedAt` nor the sync status changes; the R14 fix queues everything before the first
+    sync.
+- **Shipped builds:** every upgrade fixture holds the old golden's two duplicates (one dose twice,
+  water twice on a day). All 11 iOS and 5 Android fixtures open with one record per key, and every
+  other field is as the build left it (the upgrade tests run in Sydney time).
+- **Reminders and auto-log:** a merged dose reads taken as before, so its reminder is skipped and
+  auto-log logs nothing more (a test on each platform).
+- **Time zones (for P1e).** Two results P1h recorded changed, both being the duplicate R4 is about:
+  - After flying west, auto-log logs Monday again onto the same record instead of a second one.
+  - On Android, saving that night's sleep again updates the record instead of adding a row.
+
+  In both cases the record moves to the new zone's day. Reads are unchanged: a dose still reads as
+  the day before after flying west. `TimeZoneChangeTests` records the new results on both.
+- **The golden** now has key ids and no duplicate keys, as 1.1.0 writes it. Its generator derives
+  the ids independently, with Sydney days, and both suites restore and export it unchanged.
+- **Real app, simulator and emulator:**
+  - Build 61 and versionCode 6 were each built from their commit and given duplicates through their
+    own restore:
+    - today's dose logged twice;
+    - yesterday's live on one phone and unticked on the other;
+    - water and sleep each saved twice with different amounts;
+    - a period day marked twice (light, then heavy).
+  - Then this build installed over each. Home shows the dose once, before and after, and Stats
+    ("taken on 2 of 30 days"), Cycle and the GP summary preview are the same.
+  - After the update each store holds one record per key, all on key ids (iOS `-uitPrintRecords`,
+    Android via `sqlite3`), with the kept copy as the rule says: water 5, sleep 7.5, heavy flow.
+  - The one visible change: versionCode 6's Stats showed the older of the two sleep entries
+    (6.5 hours) and now shows her later one (7.5), as iOS already did. Before, which duplicate a
+    screen showed depended on read order.
+- Tests: iOS 465 and Android 856 pass, Android Lint passes. The committed Android export changed
+  only in the iPhone sample's 5 per-day ids.
+
 ---
 
 ## 9. Decisions for the owner
@@ -579,6 +642,10 @@ every feature would need testing twice.
 - One typed table per synced record (§3), with snake_case columns. Envelope: `id uuid` (set by
   the client), `owner_id uuid` referencing `auth.users` on delete cascade, `created_at`,
   `updated_at` (client clock, for last-write-wins), `deleted_at`, `server_seq bigint`.
+- **Primary key `(owner_id, id)`** on every table, not `id` alone. The same backup restored into
+  two accounts carries the same UUIDs, and per-day and built-in-related ids come from keys without
+  her account in them (P1b, P1c), so two accounts can hold the same id. Upserts conflict on
+  `(owner_id, id)`.
 - **Write path:** plain upserts and selects through the Data API; no custom RPC.
   - A `before insert or update` trigger takes a per-account advisory lock.
   - It drops an update whose `updated_at` is older than the stored row's. Last-write-wins is
@@ -916,7 +983,7 @@ first change lands.
       chips and hidden chips. Past entries, Home and the chip row look the same before and after
       (screenshots).
 
-- **P1c, natural keys for per-day records (R4)**
+- **P1c, natural keys for per-day records (R4): done 22 Dec 2026** (outcome in §8)
   - **Gate:**
     - Fails first: writing the same medicine, day and slot twice, as two phones would, gives two
       rows. The same for an activity and day.

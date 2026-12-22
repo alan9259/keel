@@ -1,11 +1,13 @@
 package com.therecalibrationyears.keel.data.backup
 
 import com.therecalibrationyears.keel.data.BuiltInSymptomIds
+import com.therecalibrationyears.keel.data.NaturalKeyMerge
 import com.therecalibrationyears.keel.data.SymptomChoices
 import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.data.db.RecordSnapshot
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -73,6 +75,22 @@ class BackupService(
         val checkInIds = backup.checkIns.map { it.id }.toSet()
         val symptomIds = ids.symptoms.map { it.id }.toSet()
         val medicationIds = backup.medications.map { it.id }.toSet()
+        // Its doses, activities and period days get their key's id, one record per key (P1c).
+        val zone = clock.zone()
+        val logs = NaturalKeyMerge.plan(
+            // A log whose medicine isn't in the archive keeps its day, unlinked (and has no key).
+            backup.medicationLogs.map { if (it.medicationID in medicationIds) it else it.copy(medicationID = null) },
+            id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { log, id -> log.copy(id = id) },
+            key = { log -> log.medicationID?.let { NaturalKeys.medicationLogId(it, log.date.atZone(zone).toLocalDate(), log.slot) } },
+        ).rows
+        val activityLogs = NaturalKeyMerge.plan(
+            backup.activityLogs, id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { log, id -> log.copy(id = id) },
+            key = { NaturalKeys.activityLogId(it.activityID, it.date.atZone(zone).toLocalDate()) },
+        ).rows
+        val cycleEntries = NaturalKeyMerge.plan(
+            backup.cycleEntries, id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { e, id -> e.copy(id = id) },
+            key = { NaturalKeys.cycleEntryId(it.typeRaw, it.date.atZone(zone).toLocalDate()) },
+        ).rows
         main.backup().replaceAll(
             RecordSnapshot(
                 profiles = backup.profiles.map { it.copy(healthConnected = connectedHere, onboardingCompletedAt = onboardedHere) },
@@ -80,12 +98,11 @@ class BackupService(
                 checkIns = backup.checkIns,
                 // A link whose check-in or symptom isn't in the archive is skipped.
                 checkInSymptoms = links.filter { it.checkInID in checkInIds && it.symptomID in symptomIds },
-                cycleEntries = backup.cycleEntries,
+                cycleEntries = cycleEntries,
                 medications = backup.medications,
-                // A log whose medicine isn't in the archive keeps its day, unlinked.
-                medicationLogs = backup.medicationLogs.map { if (it.medicationID in medicationIds) it else it.copy(medicationID = null) },
+                medicationLogs = logs,
                 insights = backup.insights,
-                activityLogs = backup.activityLogs,
+                activityLogs = activityLogs,
             ),
             choices,
         )

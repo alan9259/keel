@@ -8,10 +8,10 @@ import com.therecalibrationyears.keel.domain.CyclePhase
 import com.therecalibrationyears.keel.domain.CycleStats
 import com.therecalibrationyears.keel.domain.FlowLevel
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.SyncStatus
 import java.time.Instant
 import java.time.LocalDate
-import java.util.UUID
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -38,6 +38,15 @@ class CycleRepository(
     suspend fun entries(from: LocalDate, to: LocalDate): List<CycleEntryEntity> = dao.liveBetween(start(from), start(to.plusDays(1)))
 
     private suspend fun periodEntry(day: LocalDate): CycleEntryEntity? = dao.liveBetween(start(day), start(day.plusDays(1))).firstOrNull()
+
+    /** Entries from earlier builds get their key's id, and two for one key become one ([NaturalKeyMerge], plan P1c). */
+    suspend fun giveRecordsTheirIds() = writes.withLock {
+        val plan = NaturalKeyMerge.plan(
+            dao.all(), id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { e, id -> e.copy(id = id) },
+            key = { NaturalKeys.cycleEntryId(it.typeRaw, dayOf(it)) },
+        )
+        if (plan.changesAnything) dao.renumber(plan.deleted, plan.renumbered)
+    }
 
     suspend fun isPeriodDay(day: LocalDate): Boolean = periodEntry(day) != null
 
@@ -82,10 +91,21 @@ class CycleRepository(
 
     private fun today(): LocalDate = clock.now().atZone(clock.zone()).toLocalDate()
 
-    private suspend fun newEntry(day: LocalDate, level: FlowLevel, now: Instant) = CycleEntryEntity(
-        id = UUID.randomUUID().toString().uppercase(), date = start(day), typeRaw = CycleEntryType.PERIOD_START.raw,
-        flowLevelRaw = level.raw, sourceRaw = MANUAL, ownerID = ownerId(), createdAt = now, updatedAt = now,
-    )
+    /**
+     * A new period day, on its key's id (plan P1c), so a second phone marking it makes the same
+     * record. One from before (unmarked, or on another day boundary after a time zone change) comes
+     * back onto this day.
+     */
+    private suspend fun newEntry(day: LocalDate, level: FlowLevel, now: Instant): CycleEntryEntity {
+        val id = NaturalKeys.cycleEntryId(CycleEntryType.PERIOD_START.raw, day)
+        return dao.byId(id)?.copy(
+            date = start(day), typeRaw = CycleEntryType.PERIOD_START.raw, flowLevelRaw = level.raw, sourceRaw = MANUAL,
+            deletedAt = null, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw,
+        ) ?: CycleEntryEntity(
+            id = id, date = start(day), typeRaw = CycleEntryType.PERIOD_START.raw,
+            flowLevelRaw = level.raw, sourceRaw = MANUAL, ownerID = ownerId(), createdAt = now, updatedAt = now,
+        )
+    }
 
     private fun CycleEntryEntity.softDeleted(now: Instant) =
         copy(deletedAt = now, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw)

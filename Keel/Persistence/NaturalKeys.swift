@@ -1,0 +1,130 @@
+import CryptoKit
+import Foundation
+import SwiftData
+
+/// A name-based UUID (version 5, RFC 4122): SHA-1 of a namespace and a name, UTF-8. The same name
+/// gives the same id on every phone, iOS or Android, which is what makes built-in symptoms (P1b)
+/// and per-day records (P1c) one record across phones.
+enum NameBasedUUID {
+    static func make(namespace: UUID, name: String) -> UUID {
+        let space = withUnsafeBytes(of: namespace.uuid) { Array($0) }
+        var bytes = Array(Insecure.SHA1.hash(data: space + Array(name.utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50   // version 5
+        bytes[8] = (bytes[8] & 0x3F) | 0x80   // RFC 4122 variant
+        return bytes.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+    }
+
+    /// True for a name-based id. Every other id Keel has written is random (version 4).
+    static func isNameBased(_ id: UUID) -> Bool { id.uuid.6 >> 4 == 5 }
+}
+
+/// Ids for per-day records (docs/supabase-migration-plan.md, P1c, finding R4): a dose, an activity
+/// and a period day each have one record per day, so their id comes from that key. Two phones
+/// logging the same dose give it the same id, and sync makes it one record instead of two.
+/// `fixtures/sync/natural-keys.json` lists sample keys and ids; both suites check them.
+///
+/// Her account isn't in the key, so signing in never changes an id (the server keys rows by owner
+/// and id). The day is the calendar date as the phone reads it when the record is written.
+enum NaturalKeys {
+    static let namespace = UUID(uuidString: "D61EF20F-ABEB-4418-B95E-5ED08F056462")!
+
+    /// The day `date` falls on, as yyyy-MM-dd in `calendar`'s time zone.
+    static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    /// A dose: the medicine, the day, and the dose slot (nil for a whole-day tick).
+    static func medicationLogID(medicationID: UUID, day: String, slot: String?) -> UUID {
+        NameBasedUUID.make(namespace: namespace, name: "medication-log|\(medicationID.uuidString)|\(day)|\(slot ?? "")")
+    }
+
+    static func activityLogID(activityID: String, day: String) -> UUID {
+        NameBasedUUID.make(namespace: namespace, name: "activity-log|\(activityID)|\(day)")
+    }
+
+    static func cycleEntryID(typeRaw: String, day: String) -> UUID {
+        NameBasedUUID.make(namespace: namespace, name: "cycle-entry|\(typeRaw)|\(day)")
+    }
+}
+
+extension NaturalKeys {
+    /// Gives every per-day record its key's id, and makes the records that share a key one.
+    /// Builds up to 1.0.1 gave each a random id, so a store or backup from them can hold two for
+    /// one key: two phones (or auto-log on both) logging one dose, or a check-in and the Activities
+    /// screen saving one night's sleep (R4, R10).
+    ///
+    /// A record already on a name-based id keeps it, even when its key would now give another day
+    /// (she changed time zone): ids never change once made, so this runs at every launch and after
+    /// a restore and changes nothing the second time. A dose whose medicine isn't there has no key
+    /// and is left as it is. Which record of a key is kept: `keptFirst`. The others go (nothing
+    /// has uploaded them). Neither `updatedAt` nor the sync status changes, as with built-in ids:
+    /// the first sync uploads every row anyway (R14). Returns whether anything changed; the caller
+    /// saves.
+    @discardableResult
+    nonisolated static func giveRecordsTheirIDs(in context: ModelContext, calendar: Calendar = .current) throws -> Bool {
+        let doses = merge(try context.fetch(FetchDescriptor<MedicationLog>()), in: context, key: { log in
+            log.medication.map { medicationLogID(medicationID: $0.id, day: dayKey(log.date, calendar: calendar), slot: log.slot) }
+        }, setID: { $0.id = $1 })
+        let activities = merge(try context.fetch(FetchDescriptor<ActivityLog>()), in: context, key: {
+            activityLogID(activityID: $0.activityID, day: dayKey($0.date, calendar: calendar))
+        }, setID: { $0.id = $1 })
+        let cycle = merge(try context.fetch(FetchDescriptor<CycleEntry>()), in: context, key: {
+            cycleEntryID(typeRaw: $0.typeRaw, day: dayKey($0.date, calendar: calendar))
+        }, setID: { $0.id = $1 })
+        return doses || activities || cycle
+    }
+
+    private nonisolated static func merge<T: PersistentModel & Syncable>(
+        _ rows: [T], in context: ModelContext, key: (T) -> UUID?, setID: (T, UUID) -> Void
+    ) -> Bool {
+        var groups: [UUID: [T]] = [:]
+        for row in rows {
+            guard let id = NameBasedUUID.isNameBased(row.id) ? row.id : key(row) else { continue }
+            groups[id, default: []].append(row)
+        }
+        var changed = false
+        for (id, group) in groups {
+            let ordered = group.sorted {
+                keptFirst((live: $0.deletedAt == nil, updatedAt: $0.updatedAt, onID: $0.id == id, id: $0.id),
+                          (live: $1.deletedAt == nil, updatedAt: $1.updatedAt, onID: $1.id == id, id: $1.id))
+            }
+            for other in ordered.dropFirst() {
+                context.delete(other)
+                changed = true
+            }
+            if ordered[0].id != id {
+                setID(ordered[0], id)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    typealias Candidate = (live: Bool, updatedAt: Date, onID: Bool, id: UUID)
+
+    /// Which of two records sharing a key is kept: a live one over a removed one (the screens show
+    /// the live one, so what she sees doesn't change), then the one changed last, then the one
+    /// already on the key's id, then a fixed order.
+    nonisolated static func keptFirst(_ a: Candidate, _ b: Candidate) -> Bool {
+        if a.live != b.live { return a.live }
+        if a.updatedAt != b.updatedAt { return a.updatedAt > b.updatedAt }
+        if a.onID != b.onID { return a.onID }
+        return a.id.uuidString < b.id.uuidString
+    }
+
+    // The record for a key, whatever its state, so a write brings it back rather than adding a
+    // second record beside a removed one.
+
+    static func medicationLog(_ id: UUID, in context: ModelContext) -> MedicationLog? {
+        try? context.fetch(FetchDescriptor<MedicationLog>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    static func activityLog(_ id: UUID, in context: ModelContext) -> ActivityLog? {
+        try? context.fetch(FetchDescriptor<ActivityLog>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    static func cycleEntry(_ id: UUID, in context: ModelContext) -> CycleEntry? {
+        try? context.fetch(FetchDescriptor<CycleEntry>(predicate: #Predicate { $0.id == id })).first
+    }
+}

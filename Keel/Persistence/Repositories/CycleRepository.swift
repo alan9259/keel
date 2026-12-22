@@ -58,8 +58,7 @@ struct CycleRepository: CycleRepositoring {
                 existing.source = .manual
                 existing.touch()
             } else {
-                context.insert(CycleEntry(date: date.startOfDay, type: .periodStart,
-                                          flowLevel: level, source: .manual, ownerID: ownerID()))
+                markPeriodDay(date, level: level)
             }
         } else {
             existing?.softDelete()
@@ -73,11 +72,27 @@ struct CycleRepository: CycleRepositoring {
         if let existing = periodEntry(on: date) {
             existing.softDelete()
         } else {
-            let entry = CycleEntry(date: date.startOfDay, type: .periodStart,
-                                   flowLevel: .unspecified, ownerID: ownerID())
-            context.insert(entry)
+            markPeriodDay(date, level: .unspecified)
         }
         try? context.save()
+    }
+
+    /// A new period day, on its key's id (plan P1c), so a second phone marking it makes the same
+    /// record. One from before (unmarked, or on another day boundary after a time zone change)
+    /// comes back onto this day. The caller saves.
+    private func markPeriodDay(_ date: Date, level: FlowLevel) {
+        let id = NaturalKeys.cycleEntryID(typeRaw: CycleEntryType.periodStart.rawValue, day: NaturalKeys.dayKey(date))
+        if let earlier = NaturalKeys.cycleEntry(id, in: context) {
+            earlier.date = date.startOfDay
+            earlier.type = .periodStart
+            earlier.flowLevel = level
+            earlier.source = .manual
+            earlier.deletedAt = nil
+            earlier.touch()
+        } else {
+            context.insert(CycleEntry(id: id, date: date.startOfDay, type: .periodStart,
+                                      flowLevel: level, source: .manual, ownerID: ownerID()))
+        }
     }
 
     /// Cycle arithmetic over her recent period starts (for the timeline, the

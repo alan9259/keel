@@ -76,8 +76,8 @@ final class SharedFixtureTests: XCTestCase {
         XCTAssertEqual(summary.symptoms, 8)
         XCTAssertEqual(summary.cycleEntries, 7)
         XCTAssertEqual(summary.medications, 6)
-        XCTAssertEqual(summary.medicationLogs, 9)
-        XCTAssertEqual(summary.activityLogs, 8)
+        XCTAssertEqual(summary.medicationLogs, 8)
+        XCTAssertEqual(summary.activityLogs, 7)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<CheckInSymptom>()), 9)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<HealthSample>()), 3)
         // Tombstones come back as tombstones, not as live entries.
@@ -103,9 +103,13 @@ final class SharedFixtureTests: XCTestCase {
         XCTAssertEqual(heartRate.day, sun4OctInBrisbane)
         let checkIn = try XCTUnwrap(try context.fetch(FetchDescriptor<CheckIn>()).first { $0.energy == 70 })
         XCTAssertEqual(checkIn.date, mon5OctInSydney)
-        let flow = try XCTUnwrap(try context.fetch(FetchDescriptor<CycleEntry>()).first { $0.id == Self.golden(0x41) })
+        // Their ids are the golden's, made from Sydney days: ids never change once made (P1c).
+        let flowID = NaturalKeys.cycleEntryID(typeRaw: "flow", day: "2026-10-05")
+        let flow = try XCTUnwrap(try context.fetch(FetchDescriptor<CycleEntry>()).first { $0.id == flowID })
         XCTAssertEqual(flow.date, mon5OctInSydney)
-        let dose = try XCTUnwrap(try context.fetch(FetchDescriptor<MedicationLog>()).first { $0.id == Self.golden(0x62) })
+        let doseID = NaturalKeys.medicationLogID(medicationID: Self.golden(0x50), day: "2026-10-05",
+                                                 slot: "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B")
+        let dose = try XCTUnwrap(try context.fetch(FetchDescriptor<MedicationLog>()).first { $0.id == doseID })
         XCTAssertEqual(dose.date, mon5OctInSydney)
     }
 

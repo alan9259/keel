@@ -12,8 +12,10 @@ import SwiftData
 /// (V1 has no generated text).
 ///
 /// The launch's symptom step runs too (P1b): every build gave built-ins random ids, so after it
-/// each built-in has its catalog id, and every check-in's links follow it. Everything else is as
-/// that build left it.
+/// each built-in has its catalog id, and every check-in's links follow it. So does its per-day step
+/// (P1c): doses, activities and period days get their key's id, and the golden's two duplicates (a
+/// dose twice, water twice on a day) become one record each, the one `NaturalKeys.keptFirst` keeps.
+/// Everything else is as that build left it. Run in Sydney time, the golden's, so the days are its.
 @MainActor
 final class UpgradeFixtureTests: XCTestCase {
 
@@ -22,8 +24,16 @@ final class UpgradeFixtureTests: XCTestCase {
         .appendingPathComponent("fixtures/upgrade/ios", isDirectory: true)
 
     private var folders: [URL] = []
+    private var zoneBefore: TimeZone!
+
+    override func setUp() {
+        super.setUp()
+        zoneBefore = NSTimeZone.default
+        NSTimeZone.default = TimeZone(identifier: "Australia/Sydney")!
+    }
 
     override func tearDownWithError() throws {
+        NSTimeZone.default = zoneBefore
         for folder in folders { try? FileManager.default.removeItem(at: folder) }
         UserDefaults.standard.removeObject(forKey: "keel.symptomCatalogVersion")
     }
@@ -43,9 +53,11 @@ final class UpgradeFixtureTests: XCTestCase {
             // Every shipped build recorded catalog version 2, so only the id step runs.
             UserDefaults.standard.set(SymptomCatalog.version, forKey: "keel.symptomCatalogVersion")
             SymptomRepository(context: container.mainContext, ownerID: { "" }).syncBuiltIns()
+            try NaturalKeys.giveRecordsTheirIDs(in: container.mainContext)
+            try container.mainContext.save()
             let now = try BackupService.exportData(context: container.mainContext)
             let saidThen = try Data(contentsOf: saved.appendingPathComponent("export.keelbackup"))
-            let then = try withBuiltInsOnTheirIDs(try withoutGeneratedText(saidThen))
+            let then = try withPerDayRecordsMerged(try withBuiltInsOnTheirIDs(try withoutGeneratedText(saidThen)))
 
             let differences = try BackupComparison.differences(then, now, allowingNewFields: true)
             XCTAssertEqual(differences, [], "build \(build) lost or changed:\n" + differences.joined(separator: "\n"))
@@ -80,6 +92,36 @@ final class UpgradeFixtureTests: XCTestCase {
             link["symptomID"] = to
             return link
         }
+        return try JSONSerialization.data(withJSONObject: json)
+    }
+
+    /// The export with each dose, activity and period day on its key's id, and one record per key.
+    private func withPerDayRecordsMerged(_ data: Data) throws -> Data {
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let dates = ISO8601DateFormatter()
+        func day(_ row: [String: Any]) -> String { NaturalKeys.dayKey(dates.date(from: row["date"] as! String)!) }
+        func merged(_ table: String, key: ([String: Any]) -> UUID?) throws -> [[String: Any]] {
+            let rows = try XCTUnwrap(json[table] as? [[String: Any]])
+            var kept: [UUID: [String: Any]] = [:]   // as the build wrote them, ids included
+            var unkeyed: [[String: Any]] = []
+            for row in rows {
+                guard let id = key(row) else { unkeyed.append(row); continue }
+                func candidate(_ r: [String: Any]) -> NaturalKeys.Candidate {
+                    (live: r["deletedAt"] == nil, updatedAt: dates.date(from: r["updatedAt"] as! String)!,
+                     onID: r["id"] as? String == id.uuidString, id: UUID(uuidString: r["id"] as! String)!)
+                }
+                if let other = kept[id], !NaturalKeys.keptFirst(candidate(row), candidate(other)) { continue }
+                kept[id] = row
+            }
+            return unkeyed + kept.map { id, row in row.merging(["id": id.uuidString]) { $1 } }
+        }
+        json["medicationLogs"] = try merged("medicationLogs") { row in
+            (row["medicationID"] as? String).flatMap(UUID.init(uuidString:)).map {
+                NaturalKeys.medicationLogID(medicationID: $0, day: day(row), slot: row["slot"] as? String)
+            }
+        }
+        json["activityLogs"] = try merged("activityLogs") { NaturalKeys.activityLogID(activityID: $0["activityID"] as! String, day: day($0)) }
+        json["cycleEntries"] = try merged("cycleEntries") { NaturalKeys.cycleEntryID(typeRaw: $0["typeRaw"] as! String, day: day($0)) }
         return try JSONSerialization.data(withJSONObject: json)
     }
 

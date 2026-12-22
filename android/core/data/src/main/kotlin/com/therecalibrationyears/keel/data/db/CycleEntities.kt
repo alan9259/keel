@@ -5,6 +5,7 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import com.therecalibrationyears.keel.domain.CycleDay
 import com.therecalibrationyears.keel.domain.CycleEntryType
@@ -49,4 +50,24 @@ interface CycleDao {
     suspend fun liveBetween(start: Instant, end: Instant): List<CycleEntryEntity>
 
     @Upsert suspend fun upsert(entry: CycleEntryEntity)
+
+    /** Every entry, removed ones included. */
+    @Query("SELECT * FROM cycle_entry")
+    suspend fun all(): List<CycleEntryEntity>
+
+    /** The entry with [id], whatever its state (plan P1c). */
+    @Query("SELECT * FROM cycle_entry WHERE id = :id")
+    suspend fun byId(id: String): CycleEntryEntity?
+
+    @Query("DELETE FROM cycle_entry WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<String>)
+
+    @Upsert suspend fun upsertAll(entries: List<CycleEntryEntity>)
+
+    /** A merge's result ([com.therecalibrationyears.keel.data.NaturalKeyMerge]) in one transaction. */
+    @Transaction
+    suspend fun renumber(deleted: List<String>, renumbered: List<CycleEntryEntity>) {
+        deleteIds(deleted)
+        upsertAll(renumbered)
+    }
 }

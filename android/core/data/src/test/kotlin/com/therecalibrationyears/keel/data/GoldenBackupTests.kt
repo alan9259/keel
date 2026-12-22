@@ -4,8 +4,10 @@ import com.therecalibrationyears.keel.data.backup.BackupService
 import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import java.io.File
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -89,8 +91,8 @@ class GoldenBackupTests {
         assertEquals(8, summary.symptoms)
         assertEquals(7, summary.cycleEntries)
         assertEquals(6, summary.medications)
-        assertEquals(9, summary.medicationLogs)
-        assertEquals(8, summary.activityLogs)
+        assertEquals(8, summary.medicationLogs)
+        assertEquals(7, summary.activityLogs)
         val stored = main.backup().snapshot()
         assertEquals(9, stored.checkInSymptoms.size)
         assertEquals(3, health.samples().all().size)
@@ -115,8 +117,11 @@ class GoldenBackupTests {
         val stored = main.backup().snapshot()
         assertEquals(mon5OctInSydney, stored.activityLogs.single { it.activityID == "eat.protein" }.date)
         assertEquals(mon5OctInSydney, stored.checkIns.single { it.energy == 70 }.date)
-        assertEquals(mon5OctInSydney, stored.cycleEntries.single { it.id == golden(0x41) }.date)
-        assertEquals(mon5OctInSydney, stored.medicationLogs.single { it.id == golden(0x62) }.date)
+        // Their ids are the golden's, made from Sydney days: ids never change once made (P1c).
+        val mon5Oct = LocalDate.of(2026, 10, 5)
+        assertEquals(mon5OctInSydney, stored.cycleEntries.single { it.id == NaturalKeys.cycleEntryId("flow", mon5Oct) }.date)
+        val doseId = NaturalKeys.medicationLogId(golden(0x50), mon5Oct, "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B")
+        assertEquals(mon5OctInSydney, stored.medicationLogs.single { it.id == doseId }.date)
     }
 
     /** A record's id in the golden (`u(n)` in make_golden.swift). */

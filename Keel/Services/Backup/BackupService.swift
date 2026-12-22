@@ -202,6 +202,8 @@ enum BackupService {
         try SymptomRepository.giveBuiltInsTheirIDs(in: context)
         let owner = backup.profiles.first { $0.deletedAt == nil }?.ownerID ?? backup.profiles.first?.ownerID ?? ""
         try SymptomRepository.recordChoices(in: context, ownerID: owner)
+        // Its doses, activities and period days get their key's id, one record per key (P1c).
+        try NaturalKeys.giveRecordsTheirIDs(in: context)
 
         try context.save()
 

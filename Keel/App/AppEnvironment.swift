@@ -120,6 +120,9 @@ final class AppEnvironment {
         CloudKitDebugProbe.start()
         #endif
         symptoms.syncBuiltIns()
+        // Doses, activities and period days from earlier builds get their key's id, and two for
+        // one key become one (plan P1c). Before anything reads them.
+        if (try? NaturalKeys.giveRecordsTheirIDs(in: context)) == true { try? context.save() }
         // Backup exports and GP summary PDFs are copies of her data in the temp folder;
         // none is being shared at launch, so clear any left from last time.
         BackupService.removeExports()

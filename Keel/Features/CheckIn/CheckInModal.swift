@@ -521,23 +521,6 @@ struct CheckInModal: View {
     /// overwrites Health; clearing her own entry removes it.
     private func saveSleepIfNeeded() {
         guard !sleepFromHealth else { return }
-        let day = entryDate.startOfDay
-        let descriptor = FetchDescriptor<ActivityLog>(
-            predicate: #Predicate { $0.activityID == "sleep" && $0.date == day && $0.deletedAt == nil }
-        )
-        let existing = try? env.context.fetch(descriptor).first
-        if let hours = sleepHours {
-            if let existing {
-                existing.amount = hours
-                existing.source = .manual
-                existing.touch()
-            } else {
-                env.context.insert(ActivityLog(date: day, activityID: "sleep", amount: hours,
-                                               source: .manual, ownerID: env.auth.ownerID))
-            }
-        } else if let existing, existing.source == .manual {
-            existing.softDelete() // she cleared her own entry
-        }
-        try? env.context.save()
+        ActivityLogs.saveManualSleep(sleepHours, on: entryDate, ownerID: env.auth.ownerID, in: env.context)
     }
 }

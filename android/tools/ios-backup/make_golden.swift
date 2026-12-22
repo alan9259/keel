@@ -7,6 +7,8 @@
 // restore it and export it again unchanged (iOS SharedFixtureTests, Android GoldenBackupTests).
 // Legacy shapes stay in fixtures/backup/v1-ios-sample.keelbackup.
 // Built-ins have the ids every phone gives them (plan P1b), as every export from 1.1.0 does.
+// No two doses, activities or period days share a key (P1c): 1.1.0 never writes them, and the
+// shipped builds' exports (fixtures/upgrade/) hold the old golden's two duplicates for the merge.
 //
 // "The shape today's apps write" was checked against the code on 21 Dec 2026: moving or hiding a
 // built-in chip gives it a new updatedAt and records her choice (plan P1b, 22 Dec 2026; the backup
@@ -16,6 +18,7 @@
 // check-in tombstones its links; saving a schedule always fills weekdaysMask (the slots' days),
 // doseTimesJSON, and doseTime (the first timed dose, on the day it was saved); dose and activity
 // dates are the start of a local day.
+import CryptoKit
 import Foundation
 
 func d(_ s: String) -> Date { ISO8601DateFormatter().date(from: s)! }
@@ -72,18 +75,37 @@ func link(_ n: Int, _ checkIn: Int, _ symptom: Int, _ severity: Int, source: Str
                       syncStatusRaw: "pendingUpload")
 }
 
+// Doses, activities and period days have their key's id (plan P1c): uuid5 of the key, with the day
+// as a Sydney calendar date. Written here independently of either app; both suites restore and export
+// the golden unchanged, so both derive the same ids. fixtures/sync/natural-keys.json has the format.
+let naturalKeys = UUID(uuidString: "D61EF20F-ABEB-4418-B95E-5ED08F056462")!
+func uuid5(_ namespace: UUID, _ name: String) -> UUID {
+    let space = withUnsafeBytes(of: namespace.uuid) { Array($0) }
+    var b = Array(Insecure.SHA1.hash(data: space + Array(name.utf8)).prefix(16))
+    b[6] = (b[6] & 0x0F) | 0x50
+    b[8] = (b[8] & 0x3F) | 0x80
+    return b.withUnsafeBytes { UUID(uuid: $0.load(as: uuid_t.self)) }
+}
+let sydneyDays: DateFormatter = {
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "Australia/Sydney"); f.dateFormat = "yyyy-MM-dd"
+    return f
+}()
+func key(_ parts: String...) -> UUID { uuid5(naturalKeys, parts.joined(separator: "|")) }
+
 func cycle(_ n: Int, _ date: Date, _ type: String, _ flow: String?, deleted: Date? = nil) -> CycleEntryDTO {
-    CycleEntryDTO(id: u(n), date: date, typeRaw: type, flowLevelRaw: flow, sourceRaw: "manual",
+    CycleEntryDTO(id: key("cycle-entry", type, sydneyDays.string(from: date)), date: date, typeRaw: type, flowLevelRaw: flow, sourceRaw: "manual",
                   ownerID: owner, createdAt: date, updatedAt: deleted ?? date, deletedAt: deleted, syncStatusRaw: "pendingUpload")
 }
 
 func dose(_ n: Int, _ date: Date, _ medicine: Int, slot: String?, deleted: Date? = nil) -> MedicationLogDTO {
-    MedicationLogDTO(id: u(n), date: date, slot: slot, taken: true, medicationID: u(medicine),
+    MedicationLogDTO(id: key("medication-log", u(medicine).uuidString, sydneyDays.string(from: date), slot ?? ""),
+                     date: date, slot: slot, taken: true, medicationID: u(medicine),
                      ownerID: owner, createdAt: date, updatedAt: deleted ?? date, deletedAt: deleted, syncStatusRaw: "pendingUpload")
 }
 
 func activity(_ n: Int, _ date: Date, _ id: String, _ amount: Double, source: String = "manual", deleted: Date? = nil) -> ActivityLogDTO {
-    ActivityLogDTO(id: u(n), date: date, activityID: id, amount: amount, sourceRaw: source,
+    ActivityLogDTO(id: key("activity-log", id, sydneyDays.string(from: date)), date: date, activityID: id, amount: amount, sourceRaw: source,
                    ownerID: owner, createdAt: date, updatedAt: deleted ?? date, deletedAt: deleted, syncStatusRaw: "pendingUpload")
 }
 
@@ -209,7 +231,6 @@ let backup = KeelBackup(
         dose(0x64, tue6Oct, 0x52, slot: nil),
         dose(0x65, d("2026-08-12T14:00:00Z"), 0x54, slot: nil),
         dose(0x66, tue6Oct, 0x50, slot: gelMorning, deleted: d("2026-10-06T23:00:00Z")),
-        dose(0x67, sat3Oct, 0x50, slot: gelMorning),                  // the same dose again, as a second phone writes it (R4)
         dose(0x68, d("2026-09-27T14:00:00Z"), 0x55, slot: nil),       // a live dose of the deleted medicine
     ],
     insights: [InsightDTO(id: u(0x70), title: "Cycle length", detail: "Your last three cycles ran 26 to 31 days.",
@@ -224,7 +245,6 @@ let backup = KeelBackup(
         activity(0x84, mon5Oct, "eat.veg", 0),                         // eating: an explicit no
         activity(0x85, tue6Oct, "meditation", 1),
         activity(0x86, tue6Oct, "exercise", 2, deleted: d("2026-10-06T21:00:00Z")),
-        activity(0x87, sat3Oct, "water", 2),                           // a second row for the same day (R10)
     ],
     chatMessages: [],
     dailySummaries: [],

@@ -135,6 +135,26 @@ interface MedicationDao {
 
     @Upsert suspend fun upsert(medication: MedicationEntity)
     @Upsert suspend fun upsertLog(log: MedicationLogEntity)
+
+    /** Every dose, removed ones included. */
+    @Query("SELECT * FROM medication_log")
+    suspend fun allLogs(): List<MedicationLogEntity>
+
+    /** The dose with [id], whatever its state (plan P1c). */
+    @Query("SELECT * FROM medication_log WHERE id = :id")
+    suspend fun logById(id: String): MedicationLogEntity?
+
+    @Query("DELETE FROM medication_log WHERE id IN (:ids)")
+    suspend fun deleteLogs(ids: List<String>)
+
+    @Upsert suspend fun upsertLogs(logs: List<MedicationLogEntity>)
+
+    /** A merge's result ([com.therecalibrationyears.keel.data.NaturalKeyMerge]) in one transaction. */
+    @Transaction
+    suspend fun renumberLogs(deleted: List<String>, renumbered: List<MedicationLogEntity>) {
+        deleteLogs(deleted)
+        upsertLogs(renumbered)
+    }
 }
 
 @Dao
@@ -155,4 +175,24 @@ interface ActivityLogDao {
     @Upsert suspend fun upsert(log: ActivityLogEntity)
 
     @Delete suspend fun delete(log: ActivityLogEntity)
+
+    /** Every entry, removed ones included. */
+    @Query("SELECT * FROM activity_log")
+    suspend fun all(): List<ActivityLogEntity>
+
+    /** The entry with [id], whatever its state (plan P1c). */
+    @Query("SELECT * FROM activity_log WHERE id = :id")
+    suspend fun byId(id: String): ActivityLogEntity?
+
+    @Query("DELETE FROM activity_log WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<String>)
+
+    @Upsert suspend fun upsertAll(logs: List<ActivityLogEntity>)
+
+    /** A merge's result ([com.therecalibrationyears.keel.data.NaturalKeyMerge]) in one transaction. */
+    @Transaction
+    suspend fun renumber(deleted: List<String>, renumbered: List<ActivityLogEntity>) {
+        deleteIds(deleted)
+        upsertAll(renumbered)
+    }
 }

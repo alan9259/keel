@@ -2,9 +2,12 @@ package com.therecalibrationyears.keel.data
 
 import com.therecalibrationyears.keel.data.backup.BackupService
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.StoreOpening.Outcome
 import com.therecalibrationyears.keel.domain.SymptomCatalog
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -35,8 +38,10 @@ import org.robolectric.annotation.Config
  * out the same. A field today's format added may appear, with whatever the database holds for it.
  *
  * The launch's symptom step runs too (P1b): every build gave built-ins random ids, so after it each
- * built-in has its catalog id, and every check-in's links follow it. Everything else is as that
- * build left it.
+ * built-in has its catalog id, and every check-in's links follow it. So does its per-day step (P1c):
+ * doses, activities and period days get their key's id, and the golden's two duplicates (a dose
+ * twice, water twice on a day) become one record each, the one [NaturalKeys.keptFirst] keeps.
+ * Everything else is as that build left it. Run in Sydney time, the golden's, so the days are its.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -61,15 +66,47 @@ class UpgradeFixtureTests {
             assertEquals("versionCode $build's health database had to be rebuilt", false, opened.rebuiltHealthStore)
             // Every shipped build recorded catalog version 2, so only the id step runs.
             val settings = SettingsStore(tempDataStore(temp.newFolder("settings$build"))).apply { setSymptomCatalogVersion(SymptomCatalog.VERSION) }
-            SymptomRepository(opened.main.symptoms(), opened.main.checkIns(), settings, { "" }, KeelClock.System).syncBuiltIns()
-            val now = BackupService(opened.main, opened.health, KeelClock.System) { "today" }.exportData()
+            SymptomRepository(opened.main.symptoms(), opened.main.checkIns(), settings, { "" }, sydney).syncBuiltIns()
+            MedicationRepository(opened.main.medications(), { "" }, sydney).giveRecordsTheirIds()
+            ActivityRepository(opened.main.activityLogs(), sydney) { "" }.giveRecordsTheirIds()
+            CycleRepository(opened.main.cycle(), { "" }, sydney).giveRecordsTheirIds()
+            val now = BackupService(opened.main, opened.health, sydney) { "today" }.exportData()
             opened.main.close()
             opened.health.close()
 
-            val then = withBuiltInsOnTheirIds(File(saved, "export.keelbackup").readBytes())
+            val then = withPerDayRecordsMerged(withBuiltInsOnTheirIds(File(saved, "export.keelbackup").readBytes()))
             val differences = BackupComparison.differences(then, now, allowingNewFields = true)
             assertEquals("versionCode $build lost or changed:\n" + differences.joinToString("\n"), emptyList<String>(), differences)
         }
+    }
+
+    private val sydney = object : KeelClock {
+        override fun now(): Instant = Instant.now()
+        override fun zone(): ZoneId = ZoneId.of("Australia/Sydney")
+    }
+
+    /** The export with each dose, activity and period day on its key's id, and one record per key. */
+    private fun withPerDayRecordsMerged(data: ByteArray): ByteArray {
+        val json = Json.parseToJsonElement(data.toString(Charsets.UTF_8)).jsonObject
+        fun JsonObject.text(name: String) = get(name)?.jsonPrimitive?.contentOrNull
+        fun JsonObject.day() = Instant.parse(text("date")!!).atZone(sydney.zone()).toLocalDate()
+        fun merged(table: String, key: (JsonObject) -> String?): JsonArray {
+            val kept = linkedMapOf<String, JsonObject>() // as the build wrote them, ids included
+            val unkeyed = mutableListOf<JsonObject>()
+            for (row in json.getValue(table).jsonArray.map { it.jsonObject }) {
+                val id = key(row) ?: run { unkeyed += row; null } ?: continue
+                fun candidate(r: JsonObject) = NaturalKeys.Candidate(r["deletedAt"] == null, Instant.parse(r.text("updatedAt")!!), r.text("id") == id, r.text("id")!!)
+                val other = kept[id]
+                if (other == null || NaturalKeys.keptFirst.compare(candidate(row), candidate(other)) < 0) kept[id] = row
+            }
+            return JsonArray(unkeyed + kept.map { (id, row) -> JsonObject(row + ("id" to JsonPrimitive(id))) })
+        }
+        val result = json + mapOf(
+            "medicationLogs" to merged("medicationLogs") { r -> r.text("medicationID")?.let { NaturalKeys.medicationLogId(it, r.day(), r.text("slot")) } },
+            "activityLogs" to merged("activityLogs") { NaturalKeys.activityLogId(it.text("activityID")!!, it.day()) },
+            "cycleEntries" to merged("cycleEntries") { NaturalKeys.cycleEntryId(it.text("typeRaw")!!, it.day()) },
+        )
+        return JsonObject(result).toString().toByteArray()
     }
 
     /** The export with each built-in on its catalog id, and every link to it moved with it. */

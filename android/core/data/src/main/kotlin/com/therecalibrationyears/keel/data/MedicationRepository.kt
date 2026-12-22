@@ -6,6 +6,7 @@ import com.therecalibrationyears.keel.data.db.MedicationLogEntity
 import com.therecalibrationyears.keel.domain.DoseSchedule
 import com.therecalibrationyears.keel.domain.DoseUnit
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.MedicationMethod
 import com.therecalibrationyears.keel.domain.MedicationSchedules
 import com.therecalibrationyears.keel.domain.ScheduleColumns
@@ -196,6 +197,16 @@ class MedicationRepository(
         return logged
     }
 
+    /** Doses from earlier builds get their key's id, and two for one key become one ([NaturalKeyMerge], plan P1c). */
+    suspend fun giveRecordsTheirIds() = writes.withLock {
+        val zone = clock.zone()
+        val plan = NaturalKeyMerge.plan(
+            dao.allLogs(), id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { log, id -> log.copy(id = id) },
+            key = { log -> log.medicationID?.let { NaturalKeys.medicationLogId(it, log.date.atZone(zone).toLocalDate(), log.slot) } },
+        )
+        if (plan.changesAnything) dao.renumberLogs(plan.deleted, plan.renumbered)
+    }
+
     /** Whether a dose (or the whole day when [slot] is null) is logged taken. */
     suspend fun isTaken(medication: MedicationEntity, day: LocalDate, slot: String?): Boolean =
         logsOn(medication, day).firstOrNull { it.slot == slot }?.taken ?: false
@@ -212,14 +223,21 @@ class MedicationRepository(
                 dao.upsertLog(existing.copy(taken = true, updatedAt = now, syncStatusRaw = PENDING))
             existing != null ->
                 dao.upsertLog(existing.copy(deletedAt = now, updatedAt = now, syncStatusRaw = PENDING))
-            taken -> dao.upsertLog(
-                MedicationLogEntity(
-                    id = UUID.randomUUID().toString().uppercase(),
-                    date = day.atStartOfDay(clock.zone()).toInstant(),
-                    slot = slot, taken = true, medicationID = medication.id,
-                    ownerID = ownerId(), createdAt = now, updatedAt = now,
-                ),
-            )
+            taken -> {
+                // The dose's id comes from its key (plan P1c), so a second phone logging it makes the
+                // same record. One from before (unticked, or on another day boundary after a time
+                // zone change) comes back onto this day.
+                val id = NaturalKeys.medicationLogId(medication.id, day, slot)
+                val start = day.atStartOfDay(clock.zone()).toInstant()
+                val earlier = dao.logById(id)
+                dao.upsertLog(
+                    earlier?.copy(date = start, taken = true, medicationID = medication.id, deletedAt = null, updatedAt = now, syncStatusRaw = PENDING)
+                        ?: MedicationLogEntity(
+                            id = id, date = start, slot = slot, taken = true, medicationID = medication.id,
+                            ownerID = ownerId(), createdAt = now, updatedAt = now,
+                        ),
+                )
+            }
         }
     }
 

@@ -37,7 +37,7 @@ enum EatingLog {
                 existing.amount = amount
                 existing.touch()
             } else {
-                context.insert(ActivityLog(date: target, activityID: id, amount: amount, ownerID: ownerID))
+                ActivityLogs.write(id, on: target, amount: amount, source: .manual, ownerID: ownerID, in: context)
             }
         }
         try? context.save()

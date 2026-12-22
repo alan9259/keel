@@ -148,6 +148,11 @@ class KeelAppController(
         scope.launch { lock.load() }
         launchWork = scope.launch {
             symptoms.syncBuiltIns()
+            // Doses, activities and period days from earlier builds get their key's id, and two for
+            // one key become one (plan P1c). Before anything reads them.
+            medications.giveRecordsTheirIds()
+            activities.giveRecordsTheirIds()
+            cycle.giveRecordsTheirIds()
             health.purgeDiscontinued()
             insights.refreshDerived()
             medications.migrateLegacySchedules()

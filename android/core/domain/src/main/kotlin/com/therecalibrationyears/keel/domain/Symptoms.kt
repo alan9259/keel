@@ -1,7 +1,5 @@
 package com.therecalibrationyears.keel.domain
 
-import java.nio.ByteBuffer
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -161,15 +159,7 @@ object SymptomCatalog {
     val BUILT_IN_ID_NAMESPACE: UUID = UUID.fromString("EF53EA12-9EB3-4782-AC95-2C59DC948402")
 
     /** Upper case, as iOS writes a UUID. */
-    fun builtInId(name: String): String {
-        val namespace = ByteBuffer.allocate(16)
-            .putLong(BUILT_IN_ID_NAMESPACE.mostSignificantBits).putLong(BUILT_IN_ID_NAMESPACE.leastSignificantBits).array()
-        val bytes = MessageDigest.getInstance("SHA-1").run { update(namespace); digest(name.toByteArray(Charsets.UTF_8)) }
-        bytes[6] = (bytes[6].toInt() and 0x0F or 0x50).toByte() // version 5
-        bytes[8] = (bytes[8].toInt() and 0x3F or 0x80).toByte() // RFC 4122 variant
-        val buffer = ByteBuffer.wrap(bytes, 0, 16)
-        return UUID(buffer.long, buffer.long).toString().uppercase()
-    }
+    fun builtInId(name: String): String = NameBasedUuid.make(BUILT_IN_ID_NAMESPACE, name)
 
     private val rankByName = builtIn.withIndex().associate { (i, e) -> e.name.lowercase() to i }
 

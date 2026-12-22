@@ -507,6 +507,29 @@ enum DebugHarness {
             }
         }
 
+        if args.contains("-uitPrintRecords") {
+            // Every dose, activity and period day as the running app holds them after its launch
+            // work (plan P1c): one record per key, each on its key's id.
+            let doses = (try? env.context.fetch(FetchDescriptor<MedicationLog>())) ?? []
+            let activities = (try? env.context.fetch(FetchDescriptor<ActivityLog>())) ?? []
+            let cycle = (try? env.context.fetch(FetchDescriptor<CycleEntry>())) ?? []
+            let keys = doses.map { "d \($0.medication?.id.uuidString ?? "-") \(NaturalKeys.dayKey($0.date)) \($0.slot ?? "")" }
+                + activities.map { "a \($0.activityID) \(NaturalKeys.dayKey($0.date))" }
+                + cycle.map { "c \($0.typeRaw) \(NaturalKeys.dayKey($0.date))" }
+            let ids = doses.map(\.id) + activities.map(\.id) + cycle.map(\.id)
+            probe("KEEL_RECORDS doses=\(doses.count) activities=\(activities.count) cycle=\(cycle.count) sharedKeys=\(keys.count - Set(keys).count) nameBased=\(ids.filter(NameBasedUUID.isNameBased).count)/\(ids.count)")
+            func state(_ deleted: Date?) -> String { deleted == nil ? "live" : "removed" }
+            for d in doses.sorted(by: { ($0.date, $0.slot ?? "") < ($1.date, $1.slot ?? "") }) {
+                probe("KEEL_DOSE \(d.medication?.name ?? "-") \(NaturalKeys.dayKey(d.date)) \(d.slot ?? "whole day") \(state(d.deletedAt))")
+            }
+            for a in activities.sorted(by: { ($0.date, $0.activityID) < ($1.date, $1.activityID) }) {
+                probe("KEEL_ACTIVITY \(a.activityID) \(NaturalKeys.dayKey(a.date)) \(a.amount) \(state(a.deletedAt))")
+            }
+            for c in cycle.sorted(by: { $0.date < $1.date }) {
+                probe("KEEL_CYCLE \(c.typeRaw) \(NaturalKeys.dayKey(c.date)) \(c.flowLevelRaw ?? "-") \(state(c.deletedAt))")
+            }
+        }
+
         if args.contains("-uitPrintQuickChips") {
             // The real quick-chip order the check-in row would render, from the running app.
             let order = env.symptoms.defaultChips().map(\.name)

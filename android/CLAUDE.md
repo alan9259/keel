@@ -162,6 +162,11 @@ create_account, pathway, health, ready). For a truly fresh start:
   changes its id: add the old name to `SymptomCatalog.renamed` and run
   `python3 tools/symptom-ids/make_ids.py` (from the repo root). Her moves and removals of built-ins
   are `SymptomChoiceEntity` rows; the built-in's row only shows them.
+- **Per-day records** (a dose, an activity entry, a period day) have an id made from their key
+  (`NaturalKeys`, plan P1c): medicine, day and slot; activity and day; type and day, the day as the
+  phone reads it. Write them through their repository, which brings back a removed record with that
+  id rather than adding one (a second row with the same id would break sync). Records from earlier
+  builds get their id at launch and on restore (`NaturalKeyMerge`); a name-based id is never changed.
 - **Databases never get deleted to get past a failed open** (P1a, 20 Dec 2026). AndroidX deletes a
   file SQLite calls corrupt and Room starts empty (reproduced: a damaged header on keel-main.db
   opened Keel at onboarding with everything gone). Both databases go through
