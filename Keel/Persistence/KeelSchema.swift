@@ -9,8 +9,8 @@ import SwiftData
 /// (App Store Review Guideline 5.1.3(ii)). Any future cross-device sync must go through
 /// a first-party backend, not iCloud.
 enum KeelSchema {
-    /// User-entered models. These live in the main store and may sync to a first-party
-    /// backend later.
+    /// User-entered models, which may sync to a first-party backend later, and this phone's own
+    /// state (`DeviceState`, never synced). All live in the main store, so they go together.
     static let mainModels: [any PersistentModel.Type] = [
         UserProfile.self,
         CheckIn.self,
@@ -24,6 +24,7 @@ enum KeelSchema {
         ActivityLog.self,
         DailySummary.self,
         SymptomChoice.self,
+        DeviceState.self,
     ]
 
     /// Apple Health imports. These live in a separate, local-only store and are NOT
@@ -219,7 +220,10 @@ enum StoreOpening {
 }
 
 /// The schema 1.1.0 ships: builds 53 to 61's models (`KeelSchemaV1`) plus her chip choices
-/// (`SymptomChoice`, plan P1b). These are the live model classes.
+/// (`SymptomChoice`, plan P1b) and this phone's own state (`DeviceState`, P1d). The profile's
+/// Health connection and onboarding date are renamed to their legacy names (moved into
+/// `DeviceState` after the open), and the phone details it stored are gone. These are the live
+/// model classes.
 ///
 /// Never change a model inside a version that has reached a phone, not even by one optional
 /// field: with more than one version, SwiftData opens a store only if it matches one version's
@@ -234,7 +238,8 @@ enum KeelSchemaV2: VersionedSchema {
 }
 
 /// Every shape a phone can hold, oldest first, and the stages between them. Both stages are
-/// lightweight (fields and models only added); data work happens in app code after the open.
+/// lightweight (fields and models added, two fields renamed with `originalName`, the profile's
+/// phone details dropped); data work happens in app code after the open.
 /// `UpgradeFixtureTests` opens a store from every shipped build through them.
 enum KeelMigrationPlan: SchemaMigrationPlan {
     static var schemas: [any VersionedSchema.Type] { [KeelSchemaV0.self, KeelSchemaV1.self, KeelSchemaV2.self] }

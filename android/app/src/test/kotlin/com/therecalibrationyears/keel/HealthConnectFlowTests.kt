@@ -45,7 +45,7 @@ class HealthConnectFlowTests {
 
     @After fun tearDown() = bed.close()
 
-    private suspend fun connected() = bed.users.currentProfile()?.healthConnected == true
+    private suspend fun connected() = bed.users.healthConnected()
 
     /** Port of testConnectAppleHealthPersistsTheFlag: the shared connect path (onboarding and the screen) saves it. */
     @Test fun connectPersistsTheFlagAndImports() = runBlocking {

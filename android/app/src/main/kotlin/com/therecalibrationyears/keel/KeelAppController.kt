@@ -149,7 +149,9 @@ class KeelAppController(
         launchWork = scope.launch {
             symptoms.syncBuiltIns()
             // Doses, activities and period days from earlier builds get their key's id, and two for
-            // one key become one (plan P1c). Before anything reads them.
+            // one key become one (plan P1c); her profile goes on the id every phone gives it (P1d).
+            // Before anything reads them.
+            users.giveProfileItsId()
             medications.giveRecordsTheirIds()
             activities.giveRecordsTheirIds()
             cycle.giveRecordsTheirIds()
@@ -184,7 +186,7 @@ class KeelAppController(
 
     /** The launch offer (iOS `checkHealthAccessOnLaunch`): "Connect to Health Connect?" or "Update ...", once each. */
     suspend fun checkHealthAccessOnLaunch(): HealthOffer =
-        health.checkAccessOnLaunch(hasOnboarded = users.currentProfile()?.onboardingCompletedAt != null)
+        health.checkAccessOnLaunch(hasOnboarded = users.onboardingCompletedAt() != null)
 
     private var healthOfferChecked = false
 
@@ -200,7 +202,7 @@ class KeelAppController(
 
     /** The Health Connect screen's view of the app. */
     val healthConnectActions: HealthConnectActions = object : HealthConnectActions {
-        override val connected: Flow<Boolean> = users.observeCurrentProfile().map { it?.healthConnected == true }
+        override val connected: Flow<Boolean> = users.observeHealthConnected()
         override val hasImportedData: Flow<Boolean> = health.hasImportedData
         override val disabledItems: Flow<Set<String>> = settings.disabledHealthItemIds
         override suspend fun availability(): HealthAvailability = health.availability()
@@ -284,11 +286,10 @@ class KeelAppController(
         .stateIn(scope, SharingStarted.Eagerly, MoodPacks.pack(null))
 
     /**
-     * She has finished onboarding on this phone, read live from her profile in the database
-     * (`onboardingCompletedAt`), so "Delete all my data" sends her back. Null until read.
+     * She has finished onboarding on this phone, read live from this phone's record in the database
+     * (`device_state`, plan R5), so "Delete all my data" sends her back. Null until read.
      */
-    val hasCompletedOnboarding: StateFlow<Boolean?> = users.observeCurrentProfile()
-        .map { it?.onboardingCompletedAt != null }
+    val hasCompletedOnboarding: StateFlow<Boolean?> = users.observeOnboarded()
         .stateIn(scope, SharingStarted.Eagerly, null)
 
     val appearance: StateFlow<Appearance?> =
@@ -364,7 +365,7 @@ class KeelAppController(
         return ReviewPrompt.shouldAsk(
             ReviewPrompt.Context(
                 now = clock.now(),
-                onboardedAt = users.currentProfile()?.onboardingCompletedAt,
+                onboardedAt = users.onboardingCompletedAt(),
                 checkInDays = checkIns.all().map { it.date.atZone(zone).toLocalDate() }.toSet().size,
                 savedMood = mood,
                 isNewEntry = isNewEntry,
@@ -495,13 +496,13 @@ class KeelAppController(
                 Triple(manual, imported, readings)
             },
             checkIns.observeLive(), settings.disabledHealthItemIds,
-            users.observeCurrentProfile(), moodPack,
-        ) { (manual, imported, readings), entries, disabled, profile, pack ->
+            users.observeHealthConnected(), moodPack,
+        ) { (manual, imported, readings), entries, disabled, connected, pack ->
             val zone = clock.zone()
             ActivitiesData(
                 manual = manual, imported = imported, readings = readings,
                 feelings = entries.map { DayFeeling(it.date.atZone(zone).toLocalDate(), it.mood, it.energyLevel) },
-                disabledItems = disabled, healthConnected = profile?.healthConnected == true, moodPack = pack,
+                disabledItems = disabled, healthConnected = connected, moodPack = pack,
             )
         }
         override val zone: ZoneId get() = clock.zone()
@@ -680,7 +681,7 @@ class KeelAppController(
     /**
      * "Delete all my data" (iOS `eraseAllData`, in its order): every record, then the built-in
      * symptoms re-seeded for the next person, every reminder (armed or showing), Keel's Health
-     * Connect access and sync state, her preferences, and the local identity. Without her profile she is back at onboarding.
+     * Connect access and sync state, her preferences, and the local identity. Without this phone's record she is back at onboarding.
      * Android also clears the GP summary it last made for sharing, held in Keel's cache, and any
      * databases set aside by the recovery screen's Start fresh: they are her records too.
      */
@@ -715,7 +716,7 @@ class KeelAppController(
     /** Everything the first frame depends on has loaded (the launch screen waits for this). */
     val isReady: Boolean get() = hasCompletedOnboarding.value != null && appearance.value != null && lock.state.value != null
 
-    /** She finished onboarding: record it on her profile (a reinstall onboards again). */
+    /** She finished onboarding: record it for this phone (a reinstall onboards again). */
     suspend fun markOnboarded() = users.markOnboardingCompleted()
 
     /**

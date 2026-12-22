@@ -62,6 +62,24 @@ data class KeelBackup(
     val insights: List<InsightEntity>,
     val activityLogs: List<ActivityLogEntity>,
     val healthSamples: List<HealthSampleEntity>,
+    /** Written on every profile; read from the first. A restore never takes it. */
+    val phone: ExportingPhone = ExportingPhone(),
+)
+
+/**
+ * The phone a backup was made on, as the archive's profile carries it (iOS `ExportingPhone`): its
+ * Health Connect connection (`healthKitAuthorized` in the file) and its details. They're the
+ * phone's, not hers (plan R5, P1d), so a restore never takes them; the phone restoring keeps its
+ * own. The format keeps the fields so every build can read the file (iOS builds up to 61 require
+ * `healthKitAuthorized`).
+ */
+data class ExportingPhone(
+    val healthConnected: Boolean = false,
+    val localeID: String? = null,
+    val timeZoneID: String? = null,
+    val appVersion: String? = null,
+    val deviceModel: String? = null,
+    val osVersion: String? = null,
 )
 
 /**
@@ -98,7 +116,7 @@ object BackupCodec {
         int("version", b.version)
         date("exportedAt", b.exportedAt)
         str("appVersion", b.appVersion)
-        list("profiles", b.profiles) { profile(it) }
+        list("profiles", b.profiles) { profile(it, b.phone) }
         list("symptoms", b.symptoms) { symptom(it) }
         list("checkIns", b.checkIns) { checkIn(it) }
         list("checkInSymptoms", b.checkInSymptoms) { link(it) }
@@ -119,14 +137,14 @@ object BackupCodec {
         date("deletedAt", deletedAt); str("syncStatusRaw", syncStatusRaw)
     }
 
-    private fun profile(m: UserProfileEntity) = obj {
+    private fun profile(m: UserProfileEntity, phone: ExportingPhone) = obj {
         str("id", m.id); str("firstName", m.firstName); str("email", m.email); str("appleUserID", m.appleUserID)
-        str("pathwayRaw", m.pathwayRaw); bool("healthKitAuthorized", m.healthConnected); date("trackingStartDate", m.trackingStartDate)
+        str("pathwayRaw", m.pathwayRaw); bool("healthKitAuthorized", phone.healthConnected); date("trackingStartDate", m.trackingStartDate)
         str("lastName", m.lastName); int("birthYear", m.birthYear); str("mobile", m.mobile)
         str("periodsNotApplicableReason", m.periodsNotApplicableReason); str("hysterectomyRaw", m.hysterectomyRaw)
-        int("hysterectomyYear", m.hysterectomyYear); str("region", m.region); str("localeID", m.localeID)
-        str("timeZoneID", m.timeZoneID); str("appVersion", m.appVersion); str("deviceModel", m.deviceModel)
-        str("osVersion", m.osVersion)
+        int("hysterectomyYear", m.hysterectomyYear); str("region", m.region); str("localeID", phone.localeID)
+        str("timeZoneID", phone.timeZoneID); str("appVersion", phone.appVersion); str("deviceModel", phone.deviceModel)
+        str("osVersion", phone.osVersion)
         envelope(m.ownerID, m.createdAt, m.updatedAt, m.deletedAt, m.syncStatusRaw)
     }
 
@@ -202,6 +220,7 @@ object BackupCodec {
         exportedAt = r.date("exportedAt"),
         appVersion = r.strOrNull("appVersion").orEmpty(),
         profiles = r.list("profiles") { readProfile(it) },
+        phone = r.list("profiles") { readPhone(it) }.firstOrNull() ?: ExportingPhone(),
         symptoms = r.list("symptoms") { readSymptom(it) },
         checkIns = r.list("checkIns") { readCheckIn(it) },
         checkInSymptoms = r.list("checkInSymptoms") { readLink(it) },
@@ -217,14 +236,18 @@ object BackupCodec {
     private fun readProfile(r: R) = UserProfileEntity(
         id = r.id("id"), firstName = r.str("firstName"), email = r.strOrNull("email"), appleUserID = r.strOrNull("appleUserID"),
         pathwayRaw = r.strOrNull("pathwayRaw")?.takeIf { Pathway.fromRaw(it) != null },
-        healthConnected = r.bool("healthKitAuthorized"), trackingStartDate = r.date("trackingStartDate"),
+        trackingStartDate = r.date("trackingStartDate"),
         lastName = r.strOrNull("lastName"), birthYear = r.intOrNull("birthYear"), mobile = r.strOrNull("mobile"),
         periodsNotApplicableReason = r.strOrNull("periodsNotApplicableReason"), hysterectomyRaw = r.strOrNull("hysterectomyRaw"),
-        hysterectomyYear = r.intOrNull("hysterectomyYear"), region = r.strOrNull("region"), localeID = r.strOrNull("localeID"),
-        timeZoneID = r.strOrNull("timeZoneID"), appVersion = r.strOrNull("appVersion"), deviceModel = r.strOrNull("deviceModel"),
-        osVersion = r.strOrNull("osVersion"),
+        hysterectomyYear = r.intOrNull("hysterectomyYear"), region = r.strOrNull("region"),
         ownerID = r.str("ownerID"), createdAt = r.date("createdAt"), updatedAt = r.date("updatedAt"),
         deletedAt = r.dateOrNull("deletedAt"), syncStatusRaw = r.str("syncStatusRaw"),
+    )
+
+    /** The exporting phone, as the profile carries it (iOS requires `healthKitAuthorized`). */
+    private fun readPhone(r: R) = ExportingPhone(
+        healthConnected = r.bool("healthKitAuthorized"), localeID = r.strOrNull("localeID"), timeZoneID = r.strOrNull("timeZoneID"),
+        appVersion = r.strOrNull("appVersion"), deviceModel = r.strOrNull("deviceModel"), osVersion = r.strOrNull("osVersion"),
     )
 
     private fun readSymptom(r: R): SymptomEntity {

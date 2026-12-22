@@ -41,7 +41,7 @@ class HealthAccessOfferTests {
     @After fun tearDown() = bed.close()
 
     private suspend fun check() = health.checkAccessOnLaunch(hasOnboarded = true)
-    private suspend fun connected() = bed.users.currentProfile()?.healthConnected == true
+    private suspend fun connected() = bed.users.healthConnected()
 
     // Not connected
 

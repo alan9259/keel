@@ -242,23 +242,18 @@
   ],
   "profiles": [
     {
-      "appVersion": "1.0 (59)",
       "birthYear": 1977,
       "createdAt": "2026-10-01T09:00:00Z",
-      "deviceModel": "iPhone17,1",
       "firstName": "Mischa",
       "healthKitAuthorized": false,
       "hysterectomyRaw": "yesOvariesKept",
       "hysterectomyYear": 2019,
-      "id": "AAAAAAAA-0000-0000-0000-000000000050",
+      "id": "EBF2B264-E3CC-5287-889D-12958B9F09E8",
       "lastName": "R",
-      "localeID": "en_AU",
-      "osVersion": "iOS 26.5",
       "ownerID": "local-6F1C0E2A-4B9D-4C1E-9A7B-1D2E3F4A5B6C",
       "pathwayRaw": "both",
       "region": "AU",
       "syncStatusRaw": "pendingUpload",
-      "timeZoneID": "Australia/Sydney",
       "trackingStartDate": "2025-01-15T00:00:00Z",
       "updatedAt": "2026-10-01T09:00:00Z"
     }

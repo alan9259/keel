@@ -113,7 +113,9 @@ class BackupRoundTripTests {
         try {
             source.users.upsertProfile("Mischa", email = null, appleUserID = null)
             source.users.setHealthConnected(true)
-            return source.service.exportData()
+            val data = source.service.exportData()
+            assertTrue("it says so", source.service.decode(data).phone.healthConnected)
+            return data
         } finally {
             source.close()
         }
@@ -124,7 +126,7 @@ class BackupRoundTripTests {
         s.service.restore(s.service.decode(connectedBackupData()))
         val p = s.users.currentProfile()!!
         assertEquals("Mischa", p.firstName)
-        assertFalse(p.healthConnected)
+        assertFalse(s.users.healthConnected())
     }
 
     @Test fun restoreKeepsThisDevicesExistingConnection() = runBlocking {
@@ -138,7 +140,7 @@ class BackupRoundTripTests {
             source.close()
         }
         s.service.restore(s.service.decode(data))
-        assertTrue(s.users.currentProfile()!!.healthConnected)
+        assertTrue(s.users.healthConnected())
     }
 
     /** She restores from inside the app, so she has onboarded here: the restore keeps it. */
@@ -146,7 +148,7 @@ class BackupRoundTripTests {
         s.users.upsertProfile("Rose", email = null, appleUserID = null)
         s.users.markOnboardingCompleted(Instant.parse("2026-10-01T00:00:00Z"))
         s.service.restore(s.service.decode(connectedBackupData()))
-        assertEquals(Instant.parse("2026-10-01T00:00:00Z"), s.users.currentProfile()!!.onboardingCompletedAt)
+        assertEquals(Instant.parse("2026-10-01T00:00:00Z"), s.users.onboardingCompletedAt())
     }
 
     @Test fun aNewerFormatIsRefusedWithTheIosMessage() = runBlocking {
@@ -316,7 +318,7 @@ class IosBackupFixtureTests {
         assertEquals(summary.checkIns, r.checkIns.size)
         val p = r.profiles.single()
         assertEquals("Mischa", p.firstName)
-        assertFalse("a fresh phone stays disconnected", p.healthConnected)
+        assertFalse("a fresh phone stays disconnected", s.users.healthConnected())
         // Older shapes fall back to the iOS defaults.
         val legacyMed = r.medications.single { it.name == "Magnesium" }
         assertEquals("startDate becomes date", Instant.parse("2025-03-01T00:00:00Z"), legacyMed.date)

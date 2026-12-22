@@ -23,6 +23,8 @@ enum NameBasedUUID {
 /// logging the same dose give it the same id, and sync makes it one record instead of two.
 /// `fixtures/sync/natural-keys.json` lists sample keys and ids; both suites check them.
 ///
+/// Her profile gets a fixed id the same way (`profileID`, P1d, R12), so she has one per account.
+///
 /// Her account isn't in the key, so signing in never changes an id (the server keys rows by owner
 /// and id). The day is the calendar date as the phone reads it when the record is written.
 enum NaturalKeys {
@@ -46,6 +48,10 @@ enum NaturalKeys {
     static func cycleEntryID(typeRaw: String, day: String) -> UUID {
         NameBasedUUID.make(namespace: namespace, name: "cycle-entry|\(typeRaw)|\(day)")
     }
+
+    /// Her profile (plan R12, P1d): one per account, so its key has nothing in it. Every phone
+    /// gives it this id, and sync makes the profiles of all her phones one record.
+    static let profileID = NameBasedUUID.make(namespace: namespace, name: "user-profile")
 }
 
 extension NaturalKeys {
@@ -72,7 +78,41 @@ extension NaturalKeys {
         let cycle = merge(try context.fetch(FetchDescriptor<CycleEntry>()), in: context, key: {
             cycleEntryID(typeRaw: $0.typeRaw, day: dayKey($0.date, calendar: calendar))
         }, setID: { $0.id = $1 })
-        return doses || activities || cycle
+        let profile = giveProfileItsID(try context.fetch(FetchDescriptor<UserProfile>()), in: context)
+        return doses || activities || cycle || profile
+    }
+
+    /// Her profile goes on `profileID` (plan R12, P1d). Builds up to 1.0.1 gave it a random id,
+    /// and a backup can hold several. The one kept is the one the app shows
+    /// (`UserRepository.currentProfile`), so nothing she sees changes: `profileKeptFirst`. The
+    /// others go, with `updatedAt` and the sync status unchanged, as for the records above.
+    private nonisolated static func giveProfileItsID(_ profiles: [UserProfile], in context: ModelContext) -> Bool {
+        let ordered = profiles.sorted {
+            profileKeptFirst((live: $0.deletedAt == nil, createdAt: $0.createdAt, onID: $0.id == profileID, id: $0.id),
+                             (live: $1.deletedAt == nil, createdAt: $1.createdAt, onID: $1.id == profileID, id: $1.id))
+        }
+        guard let kept = ordered.first else { return false }
+        var changed = false
+        for other in ordered.dropFirst() {
+            context.delete(other)
+            changed = true
+        }
+        if kept.id != profileID {
+            kept.id = profileID
+            changed = true
+        }
+        return changed
+    }
+
+    typealias ProfileCandidate = (live: Bool, createdAt: Date, onID: Bool, id: UUID)
+
+    /// Which of two profiles is kept: a live one over a removed one, then the older (the app shows
+    /// the oldest live profile), then the one already on `profileID`, then a fixed order.
+    nonisolated static func profileKeptFirst(_ a: ProfileCandidate, _ b: ProfileCandidate) -> Bool {
+        if a.live != b.live { return a.live }
+        if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+        if a.onID != b.onID { return a.onID }
+        return a.id.uuidString < b.id.uuidString
     }
 
     private nonisolated static func merge<T: PersistentModel & Syncable>(

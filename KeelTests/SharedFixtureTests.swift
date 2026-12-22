@@ -68,6 +68,38 @@ final class SharedFixtureTests: XCTestCase {
         XCTAssertEqual(try BackupComparison.differences(golden, golden), [])
     }
 
+    /// The profile's phone fields are this phone's, now (plan R5, P1d): after restoring the golden
+    /// (made on an iPhone 17 with iOS 26.5), the export says what this phone is and that it isn't
+    /// connected to Apple Health, whatever the archive said. The round trip above leaves them out.
+    func testAnExportDescribesThisPhoneNotTheOneTheBackupCameFrom() throws {
+        let context = TestStore.makeContext()
+        try BackupService.restore(data: try fixture("fixtures/sync/golden.keelbackup"), into: context)
+        context.insert(DeviceState(healthKitAuthorized: true))
+        let profile = try XCTUnwrap(try BackupService.export(context: context).profiles.first)
+
+        XCTAssertEqual(profile.firstName, "Mischa")
+        XCTAssertEqual(profile.id, NaturalKeys.profileID)
+        XCTAssertTrue(profile.healthKitAuthorized)
+        XCTAssertEqual(profile.localeID, DeviceContext.localeID)
+        XCTAssertEqual(profile.timeZoneID, DeviceContext.timeZoneID)
+        XCTAssertEqual(profile.appVersion, DeviceContext.appVersion)
+        XCTAssertEqual(profile.deviceModel, DeviceContext.deviceModel)
+        XCTAssertEqual(profile.osVersion, DeviceContext.osVersion)
+        XCTAssertEqual(profile.region, "AU")   // hers: comes through as she had it
+
+        // The comparison doesn't count them as her data, and still sees her own fields.
+        let golden = try fixture("fixtures/sync/golden.keelbackup")
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: golden) as? [String: Any])
+        var profiles = try XCTUnwrap(json["profiles"] as? [[String: Any]])
+        profiles[0]["deviceModel"] = "Pixel 9"
+        profiles[0]["healthKitAuthorized"] = true
+        profiles[0]["mobile"] = "0499 999 999"
+        json["profiles"] = profiles
+        let differences = try BackupComparison.differences(golden, try JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(differences.count, 1, "\(differences)")
+        XCTAssertTrue(differences[0].hasSuffix(".mobile: 0400 000 000 became 0499 999 999"), "\(differences)")
+    }
+
     /// The counts the server's verify step will compare (plan §5, step 6), as the restore reports them.
     func testTheGoldenBackupRestoresEveryRecord() throws {
         let context = TestStore.makeContext()
@@ -136,8 +168,10 @@ final class SharedFixtureTests: XCTestCase {
 
 /// Compares two backups record by record: the same top-level fields, and in each table the same
 /// records (by id, in any order) with the same fields. The archive's own `exportedAt` and
-/// `appVersion` describe the export, not her data. Duplicate ids, rows without one and a change in
-/// row count are differences too. `allowingNewFields` (the upgrade tests) lets the second archive
+/// `appVersion` describe the export, not her data, and so do the profile's phone fields
+/// (`ExportingPhone`: the exporting phone's Health connection and details, plan R5), which every
+/// export writes afresh. Duplicate ids, rows without one and a change in row count are differences
+/// too. `allowingNewFields` (the upgrade tests) lets the second archive
 /// carry fields the first lacks, for fields an older build's format didn't have.
 enum BackupComparison {
     private struct Archive {
@@ -181,7 +215,9 @@ enum BackupComparison {
                 for row in rows {
                     guard let id = row["id"] as? String else { archive.problems.append("\(key): a row with no id"); continue }
                     if byID[id] != nil { archive.problems.append("\(key) \(id): two rows with this id") }
-                    byID[id] = row.compactMapValues { $0 as? AnyHashable }
+                    var fields = row.compactMapValues { $0 as? AnyHashable }
+                    if key == "profiles" { for phoneField in phoneFields { fields[phoneField] = nil } }
+                    byID[id] = fields
                 }
                 archive.tables[key] = byID
             } else if key != "exportedAt" && key != "appVersion" {
@@ -190,6 +226,9 @@ enum BackupComparison {
         }
         return archive
     }
+
+    /// The profile fields that describe the exporting phone (`ExportingPhone`).
+    static let phoneFields = ["healthKitAuthorized", "localeID", "timeZoneID", "appVersion", "deviceModel", "osVersion"]
 
     private static func describe(_ value: AnyHashable?) -> String {
         value.map { "\($0)" } ?? "(absent)"

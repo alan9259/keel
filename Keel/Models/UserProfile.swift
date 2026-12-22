@@ -7,6 +7,8 @@ final class UserProfile: Syncable {
     // requires every attribute to be optional or carry a default. `id` keeps its
     // app-level uniqueness by always being set in `init`; the default just
     // satisfies CloudKit. The same applies to every model.
+    /// `NaturalKeys.profileID` on every phone (plan R12, P1d), so her account has one profile
+    /// however many phones she uses; the server keys it by owner and id.
     var id: UUID = UUID()
     var firstName: String = ""
     /// Optional basic details she can add on the Profile screen. All optional and
@@ -30,22 +32,20 @@ final class UserProfile: Syncable {
     /// Stable Sign in with Apple user identifier — this is also the `ownerID`.
     var appleUserID: String?
     var pathwayRaw: String?
-    var healthKitAuthorized: Bool = false
-    /// When she finished onboarding on this phone. Kept in the database (not the
-    /// Keychain, which survives deleting the app) so a reinstall starts fresh with
-    /// onboarding, including its Apple Health and reminders steps. Device state: not
-    /// in backups or sync, like `healthKitAuthorized`.
-    var onboardingCompletedAt: Date? = nil
+    /// Builds up to 61 kept this phone's Apple Health connection and onboarding date here.
+    /// They're this phone's, not hers, so they now live in `DeviceState` (plan R5, P1d):
+    /// `UserRepository.adoptDeviceState` moves them there once and clears these. Nothing else
+    /// reads or writes them. Renamed so a stale read can't compile; `originalName` keeps the
+    /// stored values through the migration.
+    @Attribute(originalName: "healthKitAuthorized") var legacyHealthKitAuthorized: Bool = false
+    @Attribute(originalName: "onboardingCompletedAt") var legacyOnboardingCompletedAt: Date? = nil
     var trackingStartDate: Date = Date.now
 
-    // Non-identifying environment context (see `DeviceContext`). Recorded so we
-    // can tailor content and help support; never used to identify the person.
+    /// Her region, from the phone's settings when she saved her details. Recorded so we can
+    /// tailor content and help support; never used to identify the person. The phone's own
+    /// details (language, time zone, app and OS version, model) aren't stored: a backup writes
+    /// the current ones (`ExportingPhone`).
     var region: String? = nil
-    var localeID: String? = nil
-    var timeZoneID: String? = nil
-    var appVersion: String? = nil
-    var deviceModel: String? = nil
-    var osVersion: String? = nil
 
     // Syncable
     var ownerID: String = ""
@@ -63,7 +63,6 @@ final class UserProfile: Syncable {
         email: String? = nil,
         appleUserID: String? = nil,
         pathway: Pathway? = nil,
-        healthKitAuthorized: Bool = false,
         trackingStartDate: Date = Date.now,
         ownerID: String,
         createdAt: Date = Date.now,
@@ -79,7 +78,6 @@ final class UserProfile: Syncable {
         self.email = email
         self.appleUserID = appleUserID
         self.pathwayRaw = pathway?.rawValue
-        self.healthKitAuthorized = healthKitAuthorized
         self.trackingStartDate = trackingStartDate
         self.ownerID = ownerID
         self.createdAt = createdAt

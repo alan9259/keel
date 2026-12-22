@@ -1,22 +1,27 @@
 package com.therecalibrationyears.keel.data
 
+import com.therecalibrationyears.keel.data.db.DeviceStateDao
+import com.therecalibrationyears.keel.data.db.DeviceStateEntity
 import com.therecalibrationyears.keel.data.db.UserProfileDao
 import com.therecalibrationyears.keel.data.db.UserProfileEntity
 import com.therecalibrationyears.keel.domain.Hysterectomy
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.Pathway
 import java.time.Instant
-import java.util.UUID
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * Port of iOS `UserRepository` (Keel/Persistence/Repositories/UserRepository.swift).
- * Writes are serialised so two quick taps can never create two profiles.
+ * Port of iOS `UserRepository` (Keel/Persistence/Repositories/UserRepository.swift): her profile,
+ * and this phone's own state beside it ([DeviceStateEntity], plan R5). Writes are serialised so two
+ * quick taps can never create two profiles.
  */
 class UserRepository(
     private val dao: UserProfileDao,
+    private val deviceState: DeviceStateDao,
     private val ownerId: suspend () -> String,
     private val clock: KeelClock,
     private val device: DeviceContext.Source,
@@ -78,25 +83,36 @@ class UserRepository(
         )
     }
 
-    /**
-     * Creates a profile if somehow none exists yet, so the connected flag is never silently
-     * dropped. Every onboarding path makes one, so this is defensive.
-     */
-    suspend fun setHealthConnected(connected: Boolean) = writes.withLock {
-        val now = clock.now()
-        val profile = dao.current() ?: newProfile(DEFAULT_FIRST_NAME, now)
-        dao.upsert(profile.copy(healthConnected = connected).touched(now))
+    /** Profiles from earlier builds go on the id every phone gives hers, one per account ([NaturalKeyMerge.profiles], plan P1d). */
+    suspend fun giveProfileItsId() = writes.withLock {
+        val plan = NaturalKeyMerge.profiles(dao.all())
+        if (plan.changesAnything) dao.renumber(plan.deleted, plan.renumbered)
     }
 
-    /** Record that she finished onboarding; keeps the first date, and creates a profile if needed. */
+    // This phone ([DeviceStateEntity])
+
+    suspend fun healthConnected(): Boolean = deviceState.get()?.healthConnected == true
+
+    fun observeHealthConnected(): Flow<Boolean> = deviceState.observe().map { it?.healthConnected == true }
+
+    suspend fun onboardingCompletedAt(): Instant? = deviceState.get()?.onboardingCompletedAt
+
+    fun observeOnboarded(): Flow<Boolean> = deviceState.observe().map { it?.onboardingCompletedAt != null }
+
+    /** Her Connect (or Disconnect) for Health Connect on this phone. Not her profile's, so it doesn't mark it for upload. */
+    suspend fun setHealthConnected(connected: Boolean) = writes.withLock {
+        deviceState.upsert((deviceState.get() ?: DeviceStateEntity()).copy(healthConnected = connected))
+    }
+
+    /** Record that she finished onboarding on this phone; keeps the first date. */
     suspend fun markOnboardingCompleted(at: Instant = clock.now()) = writes.withLock {
-        val profile = dao.current() ?: newProfile(DEFAULT_FIRST_NAME, clock.now())
-        if (profile.onboardingCompletedAt != null) return@withLock
-        dao.upsert(profile.copy(onboardingCompletedAt = at).touched(clock.now()))
+        val state = deviceState.get() ?: DeviceStateEntity()
+        if (state.onboardingCompletedAt != null) return@withLock
+        deviceState.upsert(state.copy(onboardingCompletedAt = at))
     }
 
     private suspend fun newProfile(firstName: String, now: Instant) = UserProfileEntity(
-        id = UUID.randomUUID().toString().uppercase(),
+        id = NaturalKeys.PROFILE_ID,
         firstName = firstName,
         trackingStartDate = now,
         ownerID = ownerId(),
@@ -104,14 +120,11 @@ class UserRepository(
         updatedAt = now,
     )
 
-    /** Record the current non-identifying environment context (refreshed on every upsert). */
-    private fun stamped(profile: UserProfileEntity): UserProfileEntity {
-        val d = device.current()
-        return profile.copy(
-            region = d.region, localeID = d.localeID, timeZoneID = d.timeZoneID,
-            appVersion = d.appVersion, deviceModel = d.deviceModel, osVersion = d.osVersion,
-        )
-    }
+    /**
+     * Record her region from the phone's settings, refreshed whenever she saves her details. The
+     * phone's other details aren't stored on her profile (plan R5): a backup writes the current ones.
+     */
+    private fun stamped(profile: UserProfileEntity): UserProfileEntity = profile.copy(region = device.current().region)
 
     companion object {
         /** What Keel calls her when she leaves the first name blank (iOS uses the same word). */

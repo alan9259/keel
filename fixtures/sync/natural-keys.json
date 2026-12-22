@@ -64,5 +64,9 @@
       "key": "cycle-entry|flow|2026-10-03",
       "id": "B764B42A-DE3E-527F-A3EB-ED83BA1E7C3B"
     }
-  ]
+  ],
+  "profile": {
+    "key": "user-profile",
+    "id": "EBF2B264-E3CC-5287-889D-12958B9F09E8"
+  }
 }

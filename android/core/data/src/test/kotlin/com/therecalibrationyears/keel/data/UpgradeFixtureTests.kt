@@ -1,6 +1,8 @@
 package com.therecalibrationyears.keel.data
 
+import android.database.sqlite.SQLiteDatabase
 import com.therecalibrationyears.keel.data.backup.BackupService
+import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.domain.KeelClock
 import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.StoreOpening.Outcome
@@ -8,6 +10,7 @@ import com.therecalibrationyears.keel.domain.SymptomCatalog
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -41,7 +44,11 @@ import org.robolectric.annotation.Config
  * built-in has its catalog id, and every check-in's links follow it. So does its per-day step (P1c):
  * doses, activities and period days get their key's id, and the golden's two duplicates (a dose
  * twice, water twice on a day) become one record each, the one [NaturalKeys.keptFirst] keeps.
+ * Her profile goes on the id every phone gives it (P1d). Its phone fields (the exporting phone's
+ * Health Connect connection and details) aren't compared: an export writes this phone's own.
  * Everything else is as that build left it. Run in Sydney time, the golden's, so the days are its.
+ *
+ * And every build's install opens onboarded, with its Health Connect connection as it was (P1d).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -51,15 +58,23 @@ class UpgradeFixtureTests {
     private val root = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "fixtures").isDirectory }
     private val fixtures = File(root, "fixtures/upgrade/android")
 
-    @Test fun everyShippedBuildsDatabasesOpenWithNothingLost() = runBlocking {
+    private fun shippedBuilds(): List<Int> {
         val builds = fixtures.list().orEmpty().mapNotNull { it.toIntOrNull() }.sorted()
         assertEquals("a shipped build's fixture is missing", listOf(2, 3, 4, 5, 6), builds)
+        return builds
+    }
 
-        for (build in builds) {
+    /** A copy of a fixture's databases, so opening them (which can fold in the write-ahead log) never changes the fixture. */
+    private fun copyOf(saved: File, name: String): File {
+        val folder = temp.newFolder(name)
+        saved.listFiles()!!.filter { it.name.contains(".db") }.forEach { it.copyTo(File(folder, it.name)) }
+        return folder
+    }
+
+    @Test fun everyShippedBuildsDatabasesOpenWithNothingLost() = runBlocking {
+        for (build in shippedBuilds()) {
             val saved = File(fixtures, "$build")
-            // A copy, so opening them (which can fold in the write-ahead log) never changes the fixture.
-            val folder = temp.newFolder("v$build")
-            saved.listFiles()!!.filter { it.name.contains(".db") }.forEach { it.copyTo(File(folder, it.name)) }
+            val folder = copyOf(saved, "v$build")
 
             val opened = StoreOpener(RuntimeEnvironment.getApplication(), folder).open()
             if (opened !is Outcome.Opened) { fail("versionCode $build didn't open: $opened"); continue }
@@ -70,14 +85,56 @@ class UpgradeFixtureTests {
             MedicationRepository(opened.main.medications(), { "" }, sydney).giveRecordsTheirIds()
             ActivityRepository(opened.main.activityLogs(), sydney) { "" }.giveRecordsTheirIds()
             CycleRepository(opened.main.cycle(), { "" }, sydney).giveRecordsTheirIds()
+            users(opened.main).giveProfileItsId()
             val now = BackupService(opened.main, opened.health, sydney) { "today" }.exportData()
             opened.main.close()
             opened.health.close()
 
-            val then = withPerDayRecordsMerged(withBuiltInsOnTheirIds(File(saved, "export.keelbackup").readBytes()))
+            val then = withProfileOnItsId(withPerDayRecordsMerged(withBuiltInsOnTheirIds(File(saved, "export.keelbackup").readBytes())))
             val differences = BackupComparison.differences(then, now, allowingNewFields = true)
             assertEquals("versionCode $build lost or changed:\n" + differences.joinToString("\n"), emptyList<String>(), differences)
         }
+    }
+
+    /**
+     * P1d's gate (R5): an onboarded install from every shipped build opens to Home, not the welcome
+     * screen, with its Health Connect connection as it was, both now in `device_state`, and still so
+     * when it opens again. Every fixture was made disconnected, so each opens a second time with the
+     * profile's connection switched on in the file first.
+     */
+    @Test fun everyShippedBuildOpensOnboardedWithItsHealthConnection() = runBlocking {
+        for (build in shippedBuilds()) {
+            for (connected in listOf(false, true)) {
+                val label = "versionCode $build, ${if (connected) "connected" else "not connected"}"
+                val folder = copyOf(File(fixtures, "$build"), "v$build-$connected")
+                val stored = SQLiteDatabase.openDatabase(File(folder, "keel-main.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+                    if (connected) db.execSQL("UPDATE user_profile SET healthConnected = 1")
+                    db.rawQuery("SELECT onboardingCompletedAt FROM user_profile", null).use { c -> c.moveToFirst(); Instant.ofEpochMilli(c.getLong(0)) }
+                }
+                repeat(2) { launch ->
+                    val opened = StoreOpener(RuntimeEnvironment.getApplication(), folder).open()
+                    if (opened !is Outcome.Opened) { fail("$label didn't open: $opened"); return@repeat }
+                    val users = users(opened.main)
+                    assertEquals("$label would open to the welcome screen (launch ${launch + 1})", true, users.observeOnboarded().first())
+                    assertEquals(label, stored, users.onboardingCompletedAt())
+                    assertEquals(label, connected, users.healthConnected())
+                    assertEquals(label, "Mischa", users.currentProfile()?.firstName)
+                    opened.main.close()
+                    opened.health.close()
+                }
+            }
+        }
+    }
+
+    private fun users(main: MainDatabase) =
+        UserRepository(main.userProfiles(), main.deviceState(), { "" }, sydney) { testDevice }
+
+    /** The export with her profile on the id every phone gives it. */
+    private fun withProfileOnItsId(data: ByteArray): ByteArray {
+        val json = Json.parseToJsonElement(data.toString(Charsets.UTF_8)).jsonObject
+        val profiles = json.getValue("profiles").jsonArray.map { JsonObject(it.jsonObject + ("id" to JsonPrimitive(NaturalKeys.PROFILE_ID))) }
+        assertEquals(1, profiles.size)
+        return JsonObject(json + ("profiles" to JsonArray(profiles))).toString().toByteArray()
     }
 
     private val sydney = object : KeelClock {

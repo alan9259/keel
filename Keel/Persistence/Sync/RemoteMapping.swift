@@ -48,21 +48,17 @@ func makeRemoteRecord<T: RemoteMappable>(_ model: T) -> RemoteRecord {
 
 extension UserProfile: RemoteMappable {
     static var recordType: String { RecordType.profile }
+    /// Her profile only. This phone's Health connection, onboarding and details are
+    /// `DeviceState` or not stored, and never sync (plan R5).
     func remoteFields() -> [String: RemoteValue] {
         var f: [String: RemoteValue] = [
             "firstName": .string(firstName),
-            "healthKitAuthorized": .bool(healthKitAuthorized),
             "trackingStartDate": .date(trackingStartDate),
         ]
         if let email { f["email"] = .string(email) }
         if let appleUserID { f["appleUserID"] = .string(appleUserID) }
         if let pathwayRaw { f["pathwayRaw"] = .string(pathwayRaw) }
         if let region { f["region"] = .string(region) }
-        if let localeID { f["localeID"] = .string(localeID) }
-        if let timeZoneID { f["timeZoneID"] = .string(timeZoneID) }
-        if let appVersion { f["appVersion"] = .string(appVersion) }
-        if let deviceModel { f["deviceModel"] = .string(deviceModel) }
-        if let osVersion { f["osVersion"] = .string(osVersion) }
         if let lastName { f["lastName"] = .string(lastName) }
         if let birthYear { f["birthYear"] = .int(birthYear) }
         if let mobile { f["mobile"] = .string(mobile) }
@@ -248,7 +244,6 @@ struct RemoteApplier {
             existing.email = r.fields["email"]?.asString
             existing.appleUserID = r.fields["appleUserID"]?.asString
             existing.pathwayRaw = r.fields["pathwayRaw"]?.asString
-            existing.healthKitAuthorized = r.fields["healthKitAuthorized"]?.asBool ?? existing.healthKitAuthorized
             if let d = r.fields["trackingStartDate"]?.asDate { existing.trackingStartDate = d }
             applyProfileContext(r, to: existing)
             applyEnvelope(r, to: existing)
@@ -258,7 +253,6 @@ struct RemoteApplier {
                 firstName: r.fields["firstName"]?.asString ?? "",
                 email: r.fields["email"]?.asString,
                 appleUserID: r.fields["appleUserID"]?.asString,
-                healthKitAuthorized: r.fields["healthKitAuthorized"]?.asBool ?? false,
                 trackingStartDate: r.fields["trackingStartDate"]?.asDate ?? .now,
                 ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
                 deletedAt: r.deletedAt, syncStatus: .synced
@@ -269,8 +263,7 @@ struct RemoteApplier {
         }
     }
 
-    /// Copy the non-identifying environment context (and her details/background) from a
-    /// remote record.
+    /// Copy her details, background and region from a remote record.
     private func applyProfileContext(_ r: RemoteRecord, to profile: UserProfile) {
         profile.lastName = r.fields["lastName"]?.asString
         profile.birthYear = r.fields["birthYear"]?.asInt
@@ -279,11 +272,6 @@ struct RemoteApplier {
         profile.hysterectomyRaw = r.fields["hysterectomyRaw"]?.asString
         profile.hysterectomyYear = r.fields["hysterectomyYear"]?.asInt
         profile.region = r.fields["region"]?.asString
-        profile.localeID = r.fields["localeID"]?.asString
-        profile.timeZoneID = r.fields["timeZoneID"]?.asString
-        profile.appVersion = r.fields["appVersion"]?.asString
-        profile.deviceModel = r.fields["deviceModel"]?.asString
-        profile.osVersion = r.fields["osVersion"]?.asString
     }
 
     private func applyCheckIn(_ r: RemoteRecord) {

@@ -65,9 +65,9 @@ class AppContainer(
 
     internal val identity = LocalIdentity(preferences)
     /** Internal so debug probes (src/debug) can write a profile; features go through the controller. */
+    private val device = DeviceContext.Android(context)
     internal val users = UserRepository(
-        database.userProfiles(), ownerId = identity::ownerId, clock = clock,
-        device = DeviceContext.Android(context),
+        database.userProfiles(), database.deviceState(), ownerId = identity::ownerId, clock = clock, device = device,
     )
     private val checkIns = CheckInRepository(database.checkIns(), identity::ownerId, clock)
     private val symptoms = SymptomRepository(database.symptoms(), database.checkIns(), settings, identity::ownerId, clock)
@@ -129,7 +129,7 @@ class AppContainer(
     val controller = KeelAppController(
         users, identity, settings, checkIns, symptoms, medications, activities, cycle, insights, gpSummary, speech, treatments, reminders, clock, appScope,
         records = RecordEraser(database, healthDatabase),
-        backup = BackupService(database, healthDatabase, clock) { appInfo.shortVersion },
+        backup = BackupService(database, healthDatabase, clock, device) { appInfo.shortVersion },
         lock = lock,
         appInfo = appInfo,
         clearSharedFiles = { GPSummaryFiles.clearShared(context) },

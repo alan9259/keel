@@ -84,7 +84,7 @@ struct ActivitiesView: View {
         }
     }
 
-    private var healthConnected: Bool { env.users.currentProfile()?.healthKitAuthorized == true }
+    private var healthConnected: Bool { env.users.healthKitAuthorized }
 
     var body: some View {
         ScrollView {

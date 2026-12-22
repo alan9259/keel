@@ -63,7 +63,7 @@ struct AppleHealthSettingsView: View {
         .background(theme.background.ignoresSafeArea())
         .keelFeatureScreen()
         .onAppear {
-            connected = env.users.currentProfile()?.healthKitAuthorized ?? false
+            connected = env.users.healthKitAuthorized
             // Refresh on opening this screen, so a first import that came back empty
             // right after connecting fills in without her toggling items by hand.
             if connected { env.syncHealthData(force: true) }

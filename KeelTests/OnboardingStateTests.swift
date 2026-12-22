@@ -44,13 +44,13 @@ final class OnboardingStateTests: XCTestCase {
         let container = KeelSchema.makeInMemoryContainer()
         let before = makeEnv(container)                       // build 52: profile, no date
         let profile = before.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
-        XCTAssertNil(profile.onboardingCompletedAt)
+        XCTAssertNil(before.users.onboardingCompletedAt)
         UserDefaults.standard.set(true, forKey: legacyKey)    // build 52's flag
 
         let after = makeEnv(container)                        // first launch of build 53
 
         XCTAssertTrue(after.hasCompletedOnboarding)
-        XCTAssertEqual(after.users.currentProfile()?.onboardingCompletedAt, profile.createdAt)
+        XCTAssertEqual(after.users.onboardingCompletedAt, profile.createdAt)
         XCTAssertNil(UserDefaults.standard.object(forKey: legacyKey))
         XCTAssertTrue(makeEnv(container).hasCompletedOnboarding)   // and on the launch after
         _ = before
@@ -65,7 +65,7 @@ final class OnboardingStateTests: XCTestCase {
         _ = before
     }
 
-    /// Finishing onboarding is recorded on the profile and read back on the next launch.
+    /// Finishing onboarding is recorded for this phone and read back on the next launch.
     func testFinishingOnboardingPersistsAcrossLaunches() {
         let container = KeelSchema.makeInMemoryContainer()
         let env = makeEnv(container)
@@ -74,7 +74,7 @@ final class OnboardingStateTests: XCTestCase {
         env.markOnboarded()
 
         XCTAssertTrue(env.hasCompletedOnboarding)
-        XCTAssertNotNil(env.users.currentProfile()?.onboardingCompletedAt)
+        XCTAssertNotNil(env.users.onboardingCompletedAt)
         XCTAssertTrue(makeEnv(container).hasCompletedOnboarding)       // next launch
     }
 
@@ -91,14 +91,18 @@ final class OnboardingStateTests: XCTestCase {
         let first = Date(timeIntervalSince1970: 1_700_000_000)
         env.users.markOnboardingCompleted(at: first)
         env.users.markOnboardingCompleted(at: first.addingTimeInterval(86_400))
-        XCTAssertEqual(env.users.currentProfile()?.onboardingCompletedAt, first)
+        XCTAssertEqual(env.users.onboardingCompletedAt, first)
     }
 
-    /// Without any profile yet, marking creates one rather than dropping the record.
-    func testMarkingWithNoProfileCreatesOne() {
-        let env = makeEnv(KeelSchema.makeInMemoryContainer())
+    /// Without any profile yet, marking still records it: it's this phone's (`DeviceState`,
+    /// plan R5), so it needs no profile.
+    func testMarkingWithNoProfileStillRecordsIt() {
+        let container = KeelSchema.makeInMemoryContainer()
+        let env = makeEnv(container)
         env.markOnboarded()
-        XCTAssertNotNil(env.users.currentProfile()?.onboardingCompletedAt)
+        XCTAssertNotNil(env.users.onboardingCompletedAt)
+        XCTAssertNil(env.users.currentProfile())
+        XCTAssertTrue(makeEnv(container).hasCompletedOnboarding)
     }
 
     /// Delete all my data: back to onboarding, now and on the next launch.
@@ -128,7 +132,7 @@ final class OnboardingStateTests: XCTestCase {
         try BackupService.restore(data: data, into: device.context)
 
         XCTAssertEqual(device.users.currentProfile()?.firstName, "Mischa")
-        XCTAssertEqual(device.users.currentProfile()?.onboardingCompletedAt, onboardedAt)
+        XCTAssertEqual(device.users.onboardingCompletedAt, onboardedAt)
         XCTAssertTrue(makeEnv(container).hasCompletedOnboarding)
     }
 

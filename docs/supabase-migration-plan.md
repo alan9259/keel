@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b and P1c are done (22 Dec 2026, §8); P1d is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f, P1b, P1c and P1d are done (22 Dec 2026, §8); P1e is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -88,7 +88,7 @@ customers move across **without losing or re-entering anything**.
 
 | Record (iOS model / Android table → server table) | Syncs | Notes |
 |---|---|---|
-| `UserProfile` / `user_profile` → `profiles` | Yes, split | One row per account: name, birth year, mobile, contact email, pathway, region, hysterectomy, periods-not-applicable. **Device fields move out** (`healthKitAuthorized`, `onboardingCompletedAt`, `appVersion`, `deviceModel`, `osVersion`): onboarding and health connection are per device. |
+| `UserProfile` / `user_profile` → `profiles` | Yes, split | One row per account, on the id every phone gives it (P1d, R12): name, birth year, mobile, contact email, pathway, region, hysterectomy, periods-not-applicable. **Device fields moved out** (P1d): onboarding and the health connection are per phone (`DeviceState` / `device_state`, never synced), and the phone's details (language, time zone, app and OS version, model) aren't stored. |
 | `CheckIn` / `check_in` → `check_ins` | Yes | Many per day is normal; no natural key. |
 | `Symptom`, custom only / `symptom` → `symptoms` | Yes | Her own symptoms. |
 | `Symptom`, built-in | No rows | Built-ins come from `SymptomCatalog` on each device. Needs stable IDs first (§4, R2). Her choices (a chip she moved or removed) sync as her own small records, one per built-in she changed (`SymptomChoice`, P1b; owner, D6). |
@@ -129,7 +129,7 @@ Found on 13 Dec 2026, reading both apps for §10:
 | R9 | Re-stamping ownership sets every row's `updatedAt` to now. On a second phone, or after the same backup was restored on two phones, her older copies would then win every last-write-wins conflict. | `OwnershipMigration.swift:44` (`row.touch()`) | Mark the row pending without changing `updatedAt`. Same in the Android port. |
 | R10 | Some iOS writes skip the sync bookkeeping. Changing an amount on Activities doesn't call `touch()`, so the edit never uploads. Activities and the check-in sleep row insert `ActivityLog` directly, bypassing the natural-key handling R4 needs. Clearing an eating answer hard-deletes the row, so other devices never hear about it. Android's repositories mark every write pending and soft-delete (checked 13 Dec 2026). | `ActivitiesView.swift:642` to `:647`, `CheckInModal.swift:535`, `EatingLog.swift:33` | Route these writes through a repository, and tombstone instead of deleting. Add a guard test on both platforms that fails if a synced model is inserted or deleted outside the persistence layer (like the theme-colour guard), plus a behaviour test per write. |
 | R11 | Restore and "Delete all my data" hard-delete every row. That's right locally, but with sync on, a restore wouldn't tell the server which rows went, and an erase would leave the server copy. | `BackupService.swift:140` and `:221`, `AppEnvironment.eraseAllData`; Android `BackupDao`, `RecordEraser` | While syncing, restore merges (D11) and Delete all my data isn't offered (D12; Delete account goes through the server function). Local-only behaviour stays as it is. |
-| R12 | Each device creates its own `UserProfile` with a random id, but the server keeps one profile per account, so a second phone would upload a second profile. | `UserProfile.swift:10`; Android `UserProfileEntity` | Key the server profile by account (`profiles.id = owner_id`) and map the local profile onto that row. Do it in P1d with R5. |
+| R12 | Each device creates its own `UserProfile` with a random id, but the server keeps one profile per account, so a second phone would upload a second profile. | `UserProfile.swift:10`; Android `UserProfileEntity` | Every phone gives her profile the same name-based id (`user-profile`), so the server keeps one row per account under `(owner_id, id)` like every table, with `unique (owner_id)`. Done in P1d with R5 (this replaced `profiles.id = owner_id`, which needed special mapping in both sync engines). |
 | R13 | The push sends every pending row in one request, with no order, batching or checkpoint. The cursor is kept in UserDefaults, apart from the data it describes. `Insight` is still pushed although §3 says it doesn't sync (`SyncEngine.swift:61`). `CloudKitSyncProvider` and `CloudKitDebugProbe` are dead code for a backend that 5.1.3(ii) rules out. | `Keel/Persistence/Sync/` | Engine rework in P3a (§13). |
 
 Found on 21 Dec 2026, making the P1h upgrade fixtures:
@@ -560,6 +560,76 @@ today's behaviour is written down where later slices change it.
 - Tests: iOS 465 and Android 856 pass, Android Lint passes. The committed Android export changed
   only in the iPhone sample's 5 per-day ids.
 
+**P1d outcome (22 Dec 2026, done).**
+- **This phone's own record (R5).** Whether she finished onboarding here, and whether she connected
+  Apple Health or Health Connect here, now live in a local-only record: `DeviceState` on iOS,
+  `device_state` on Android. It has no owner, never syncs and isn't in a backup's records. It sits
+  in her main store, so deleting the app or "Delete all my data" removes it and she onboards again.
+  A restore leaves it as it is. The sync mode and cursors go here in P3 (§10).
+  - iOS: a lightweight stage can't move a field from one model to another. So V2 keeps the
+    profile's two fields under legacy names (`@Attribute(originalName:)`, which carries the stored
+    values through), and the first launch moves them into `DeviceState` and clears them
+    (`UserRepository.adoptDeviceState`). The legacy names mean a stale read doesn't compile. A
+    custom migration stage could have moved them during the migration, but it couldn't be tested
+    on iOS 17, which the app supports.
+  - Android: version 2's migration step moves them in SQL and rebuilds `user_profile` without them.
+  - Connected if any live profile said so, onboarded at the earliest date one held: what restore
+    already decided.
+  - Builds 50 to 52 kept the onboarded flag in the Keychain. That carry-over still runs, after the
+    move.
+- **The phone's details aren't stored any more.** Language, time zone, app and OS version and model
+  were stamped onto the profile whenever she saved her details, so a synced profile would have
+  swapped between her phones' values. Her region stays (§3).
+  - A backup still writes these fields in the profile, so every build can read it. They now
+    describe the phone making the export, at that moment (`ExportingPhone`), and a restore never
+    takes them.
+  - That's the one change to restore: before, the archive's phone details landed on her profile
+    until she next saved her details. They're never shown, so nothing she sees changes.
+  - Both suites' backup comparisons leave these fields out, as they do the archive's own
+    `exportedAt` and `appVersion`. A test on each platform checks an export carries this phone's.
+- **One profile per account (R12).** Every phone gives her profile the same id, a name-based UUID of
+  `user-profile` (in `natural-keys.json`), so a second phone's profile is the same record. The
+  server keys it by `(owner_id, id)` like every table, with `unique (owner_id)` (§7). This replaces
+  R12's `profiles.id = owner_id`, which would have needed special mapping in both sync engines.
+  - Profiles from earlier builds move to it at launch and on restore. If there are several (an
+    archive can bring more than one), the one the app shows is kept: a live one over a removed one,
+    then the oldest. `updatedAt` and the sync status stay as they were.
+  - Connecting Health and finishing onboarding no longer create a profile when there isn't one;
+    they don't need it now.
+- **What the new tests pin down.** Each of these was true of the code before (read from it; the
+  tests call the new API, so they weren't run against it):
+  - connecting Health or finishing onboarding marked her profile for upload, so the next sync would
+    have sent this phone's state to her other phones;
+  - each phone gave her profile its own random id;
+  - the profile's sync record carried the Health connection and the phone's details.
+
+  A test also plays the R5 case through: her profile arrives on a new phone, which still onboards
+  and asks about Apple Health, and its onboarding updates that profile instead of adding one.
+- **Shipped builds:** every iOS fixture (11 builds) and Android fixture (5) opens onboarded, with
+  its connection as it was, and still so on the next launch. The fixtures were all made
+  disconnected, so each also opens with the connection switched on in the file first. Builds 50 to
+  52 take the Keychain path (its UserDefaults copy in the test: the simulator has no Keychain).
+- **Real app:**
+  - iOS build 61 and Android versionCode 6, each restored from the golden (onboarded) with Apple
+    Health or Health Connect switched on, then today's build installed over them.
+  - Before and after: Home opens, not the welcome screen. More > Profile shows the same details
+    (Mischa R, 49, mobile, email). Apple Health and Health Connect still say Connected.
+  - After: one profile, moved from its random id to the fixed one, with every field, `updatedAt`
+    and the sync status unchanged. The device record holds the build's onboarding date and
+    connection. The profile's phone-detail columns are gone (iOS probe `-uitPrintProfile` and
+    `sqlite3`, Android `sqlite3`). An iOS Release build gave the same, and a fresh install still
+    starts at the welcome screen.
+  - On the emulator, versionCode 6's "Update Health Connect access?" offer, answered without
+    granting anything, recorded the install as disconnected. The connection had been set in the
+    file with no real grant behind it, so that's the shipped build behaving correctly; it was set
+    again before the update.
+- Tests: iOS 481 and Android 869 pass; Android `check` (both variants' tests, and Lint) passes.
+  Room's version 2 gains `device_state` and loses 7 profile columns, and iOS V2's recorded shape
+  (`2.0.0.txt`) changes likewise; neither has shipped. The golden changed only in the profile's id,
+  and the committed Android export in the profile's id and phone fields.
+- **Not verified:** real phones, and the builds 50 to 52 Keychain path on a simulator (the unsigned
+  simulator has no Keychain; the unit test uses the UserDefaults copy).
+
 ---
 
 ## 9. Decisions for the owner
@@ -631,7 +701,7 @@ every feature would need testing twice.
 | Engine | Rework `SyncEngine` (R8, R13) | Port into `:core:sync`; WorkManager for background retry |
 | Transport | `SyncProvider`, reshaped: paged pull by server cursor, push returns per-row results. `NoopSyncProvider`; `FakeSyncProvider` for tests. Delete `CloudKitSyncProvider` and `CloudKitDebugProbe` | Same interface in `:core:sync`; the fake in test fixtures |
 | Accounts | New `AccountProvider` protocol. `AuthService` keeps owning the owner id and gains the account id | Same, alongside `LocalIdentity` |
-| Mode, cursors, checkpoints | In the local-only device record from R5 (P1d), not UserDefaults, so they reset with the data | Same, in Room |
+| Mode, cursors, checkpoints | In the local-only device record from R5 (`DeviceState`, P1d), not UserDefaults, so they reset with the data | Same, in Room (`device_state`) |
 | Supabase | Only in `Keel/Persistence/Sync/Supabase/`. A guard test fails if any other file imports Supabase | Only in `:core:supabase`; Gradle stops feature modules from seeing it. Its manifest brings `INTERNET` |
 | After a pull | Reschedule medicine reminders and refresh insights (`refreshMedicationReminders`, `insights.refreshDerived`) | Same (`KeelReminders`, `InsightRepository`) |
 
@@ -660,7 +730,8 @@ every feature would need testing twice.
   - Since 30 Oct 2026, new tables aren't exposed to the Data API automatically, so each
     migration grants `select, insert, update` to `authenticated` only, never `anon`.
 - **Special tables:**
-  - `profiles` is keyed by account (R12). Chip choices (D6) are one row per built-in she changed
+  - `profiles` has one row per account (R12): every phone gives it the same id (P1d), and
+    `unique (owner_id)` holds it to one. Chip choices (D6) are one row per built-in she changed
     (`symptom_choices`, keyed by owner and the built-in's id), so moving one chip on one phone
     and removing another on a second keeps both; one row per account would lose one (P1b).
   - Health tables accept inserts and updates from the client and are never pulled. Turning the
@@ -995,7 +1066,8 @@ first change lands.
     - Simulator and emulator: seed duplicates through the debug harness and update. Home shows
       the dose once, and Reports and the GP summary counts match the export.
 
-- **P1d, device state out of the profile, one profile per account (R5, R12)**
+- **P1d, device state out of the profile, one profile per account (R5, R12): done 22 Dec 2026**
+  (outcome in §8)
   - **Gate:**
     - An onboarded install from each fixture opens to Home, not the welcome screen, with Health
       connection and reminders as they were.

@@ -19,6 +19,8 @@
 | Android, with P1b | 844 | all pass | the same |
 | iOS, with P1c | 465 | all pass | the same |
 | Android, with P1c | 856 | all pass | the same |
+| iOS, with P1d | 481 | all pass | the same |
+| Android, with P1d | 869 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had
@@ -69,18 +71,24 @@ checked):
   the schedule columns both apps fill (the days, the dose list, the first dose time); tracked
   and untracked, auto-logged, off-label, compounded, stopped, and one deleted with its doses
   left live;
-- doses by slot, one unticked (a tombstone, as both apps write it), and the same dose twice, as
-  two phones write it (R4);
-- activities, including an eating yes and an explicit no, the check-in's sleep, and two rows for
-  one activity on one day (R10);
+- doses by slot, and one unticked (a tombstone, as both apps write it);
+- activities, including an eating yes and an explicit no, and the check-in's sleep;
 - Health readings;
 - the profile with every field.
 
+Doses, activities and period days are on their key's ids, one record per key, and the profile is
+on the id every phone gives it, as 1.1.0 writes them (P1c, P1d). The duplicates earlier builds
+could write (the same dose twice, two rows for one activity on one day) are in the upgrade
+fixtures, which were made from the golden before P1c.
+
 Both suites restore it and export it unchanged (iOS `SharedFixtureTests`, Android
 `GoldenBackupTests`, both in Sydney time), and check the counts the server's verify step will use.
-It doesn't carry what the backup format leaves out on purpose: device state (onboarding, the
-Health connection), settings, the app lock, imported activity and flow (re-imported from Apple
-Health or Health Connect), and reminders (scheduled from medicines).
+The profile's phone fields (its `healthKitAuthorized` and the phone's language, time zone, app and
+OS version and model) describe the phone that made the export, so the comparison leaves them out
+and a separate test checks an export carries this phone's (P1d). The backup doesn't carry what it
+leaves out on purpose: device state (onboarding, the Health connection), settings, the app lock,
+imported activity and flow (re-imported from Apple Health or Health Connect), and reminders
+(scheduled from medicines).
 
 ## Upgrade fixtures
 
@@ -97,7 +105,7 @@ as it's built (P3).
 
 | ID | Feature | iOS (`KeelTests`) | Android | Thin spots |
 |---|---|---|---|---|
-| F01 | Onboarding | OnboardingStateTests, RootRoutingTests, PrePermissionScreenTests | feature/onboarding OnboardingFlowTests; core/domain RootRoutingTests, PathwayTests; core/data UserRepositoryTests | |
+| F01 | Onboarding | OnboardingStateTests, RootRoutingTests, PrePermissionScreenTests, DeviceStateTests, UpgradeFixtureTests (every build opens onboarded) | feature/onboarding OnboardingFlowTests; core/domain RootRoutingTests, PathwayTests; core/data UserRepositoryTests, DeviceStateTests, UpgradeFixtureTests | |
 | F02 | Home | MedicationHomeLogTests, StatsDayCountsTests, ActivityAggregationTests | feature/home HomeModelTests, HomeScreenTests; core/data HomeDataTests; core/domain GreetingTests, EnergySummaryTests | iOS: Home's rules live in its views, so the last-7-days strips have no test |
 | F03 | Check-in | CheckInRepositoryTests, AlcoholTests, EatingLogTests, SpeechOnDeviceTests | feature/checkin CheckInModelTests, CheckInScreenTests; core/data CheckInDataTests, AlcoholSummaryTests; core/domain CheckInRulesTests, MoodTests, EnergyLevelTests; core/platform SpeechOnDeviceTests | |
 | F04 | Symptoms | SymptomRepositoryTests, QuickChipRankingTests, SymptomTallyTests, BuiltInSymptomIDTests, SymptomChoiceTests | core/domain SymptomCatalogTests, QuickChipRankingTests, SymptomTallyTests; core/data CheckInDataTests, BuiltInSymptomIdTests, SymptomChoiceTests | Built-in ids shared by every phone and her chip choices as their own record: done in P1b |
@@ -109,7 +117,7 @@ as it's built (P3).
 | F10 | Patterns, insights, stats, Looking back, Reports | PatternEngineTests, LookingBackTests, StatsDayCountsTests, VitalTrendTests, VitalLineChartTests | core/domain PatternEngineTests, LookingBackTests, VitalTrendTests, StatsDayCountsTests; core/data InsightRepositoryTests; feature/insights StatsModelTests, StatsScreenTests, LookingBackScreenTests; core/designsystem VitalLineChartTests | iOS: Reports has no test |
 | F11 | GP Visit Summary | GPSummaryTests, GPSummaryServiceTests, GPSummaryPDFRendererTests | core/domain GPSummaryTests, GPPeriodTests, GPAlcoholLineTests; core/data GPSummaryServiceTests; feature/gpsummary GPSummaryDraftTests, GPSummaryMetadataTests, GPSummaryScreenTests (+ the PDF renderer on an emulator, `connectedDebugAndroidTest`) | |
 | F12 | Apple Health / Health Connect | HealthAccessOfferTests, HealthImportPurgeTests, HealthKitImportIntegrationTests, HealthSleepMergeTests, HealthSleepSourceTests, HealthSyncBehaviourTests, HealthSyncCatalogTests, HealthSyncGatingTests | app HealthAccessOfferTests, HealthConnectFlowTests, HealthSyncBehaviourTests; core/data HealthImportTests, HealthImportPurgeTests; core/domain HealthSleepMergeTests, HealthSleepSessionTests, HealthSyncCatalogTests, HealthSyncRulesTests; core/platform HealthConnectManifestTests, HealthConnectMappingTests, HealthConnectPermissionsTests, HealthConnectSourceTests | Real sources: real devices only |
-| F13 | Profile and My background | ProfileTests, HysterectomyTests | core/data UserRepositoryTests, HysterectomyTests, HysterectomyBackupTests; core/domain ProfileFormTests, HysterectomyTests | One profile per account: P1d |
+| F13 | Profile and My background | ProfileTests, HysterectomyTests, DeviceStateTests (one profile per account) | core/data UserRepositoryTests, HysterectomyTests, HysterectomyBackupTests, DeviceStateTests; core/domain ProfileFormTests, HysterectomyTests | |
 | F14 | Appearance | ThemeColourTests | core/designsystem ThemeColourTests, ThemeContrastTests, TwemojiVectorsTest; core/domain MoodTests; feature/settings SettingsScreensTests | iOS: mood icons and colour mode have no test |
 | F15 | App lock | AppLockServiceTests, PINHasherTests, KeychainCleanupTests | core/data AppLockServiceTests; core/domain AppLockRulesTests, PINHasherTests; feature/settings AppLockScreensTests (+ the Keystore PIN store on an emulator) | Biometrics: real devices only |
 | F16 | Backup and restore | BackupRoundTripTests, BackupSafetyTests, SharedFixtureTests, UpgradeFixtureTests | core/data BackupRoundTripTests, BackupFormatTests, IosBackupFixtureTests, GoldenBackupTests, UpgradeFixtureTests; feature/settings BackupRestoreScreenTests, RestoreWordingTests | |
@@ -142,7 +150,7 @@ person checks on a phone, in local-only mode, in the order she'd meet them.
 | F10 | `-uitRoutePatterns`, `-uitInsights`, `-uitRouteReports`, `-uitSeedVitals`, `-uitSeedEnergyMix` | `uitSeedEnergyMix`, `uitRoute stats` / `notes` | Patterns, Looking back, stats and Reports read her real entries |
 | F11 | `-uitGPSummary`, `-uitGPReview`, `-uitGPDetails`, `-uitGPPreview` | `uitGPSummary`, `uitGPStep`, `uitRoute gp_summary` | Period, review, details, preview, share the PDF |
 | F12 | `-uitHealthConnected`, `-uitHealthImport`, `-uitHealthIngest`, `-uitHealthOffer`, `-uitRouteHealth` | `uitHealthSeed`, `uitHealthProbe`, `uitHealthOffer`, `uitRoute health` | Connect, the 365-day import, the item switches, disconnect keeps what was imported |
-| F13 | `-uitRouteProfile`, `-uitSeedProfile`, `-uitRouteBackground`, `-uitSeedBackground` | `uitRoute profile` | Edit name, age, mobile, email and background |
+| F13 | `-uitRouteProfile`, `-uitSeedProfile`, `-uitRouteBackground`, `-uitSeedBackground`, `-uitPrintProfile` | `uitRoute profile` | Edit name, age, mobile, email and background |
 | F14 | `-uitRouteThemes`, `-uitRouteColour`, `-uitRouteMoodIcons`, `-uitThemeSlate`, `-uitDark` | `uitTheme`, `uitDark`, `uitRoute themes` / `colour_mode` / `mood_icons` | Each theme, light and dark, each mood icon set |
 | F15 | `-uitRouteAppLock`, `-uitAppLockDemo`, `-uitLocked` | `uitRoute app_lock` | Set a PIN, lock, unlock with PIN and biometrics, turn off |
 | F16 | `-uitRouteBackup`, `-uitBackupRoundtrip`, `-uitBackupConfirm`, `-uitBackupDone` | `uitRoute backup` | Export, restore the file on the same phone and on the other platform |

@@ -117,9 +117,10 @@ func reading(_ n: Int, _ type: String, _ day: Date, _ value: Double, _ unit: Str
 let backup = KeelBackup(
     version: 1, exportedAt: d("2026-12-21T10:00:00Z"), appVersion: "1.0.1",
     profiles: [ProfileDTO(
-        // healthKitAuthorized stays false: a restore takes this phone's connection instead, so a
-        // true here would never come back out.
-        id: u(0x01), firstName: "Mischa", email: "mischa@example.com", appleUserID: "001234.0a1b2c3d4e5f.0123",
+        // On the id every phone gives her profile (plan P1d, R12). healthKitAuthorized and the
+        // phone details describe the phone that made the export: a restore never takes them, and
+        // the next export writes that phone's own (the round-trip tests leave them out).
+        id: key("user-profile"), firstName: "Mischa", email: "mischa@example.com", appleUserID: "001234.0a1b2c3d4e5f.0123",
         pathwayRaw: "both", healthKitAuthorized: false, trackingStartDate: d("2025-01-14T13:00:00Z"),
         lastName: "R", birthYear: 1977, mobile: "0400 000 000", periodsNotApplicableReason: "Hysterectomy in 2019",
         hysterectomyRaw: "yesOvariesKept", hysterectomyYear: 2019, region: "AU", localeID: "en_AU",

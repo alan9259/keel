@@ -100,7 +100,7 @@ internal class HealthTestbed(dir: File, retryDelays: List<Duration> = emptyList(
     private val prefs = PreferenceDataStoreFactory.create(scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)) { File(dir, "keel.preferences_pb") }
     val settings = SettingsStore(prefs)
     private val identity = LocalIdentity(prefs)
-    val users = UserRepository(main.userProfiles(), identity::ownerId, clock) {
+    val users = UserRepository(main.userProfiles(), main.deviceState(), identity::ownerId, clock) {
         DeviceContext("AU", "en_AU", "Australia/Sydney", "1.0.0 (1)", "Google Pixel 8", "Android 16 (API 36)")
     }
     val source = FakeHealthSource()

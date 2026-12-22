@@ -17,6 +17,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -81,6 +82,31 @@ class GoldenBackupTests {
         assertTrue("$differences", differences.any { it.startsWith("cycleEntries ") && it.endsWith(": missing") })
         assertTrue("$differences", "version: 1 became 2" in differences)
         assertEquals(emptyList<String>(), BackupComparison.differences(golden, golden))
+    }
+
+    /**
+     * The profile's phone fields describe the phone that made the export (plan R5, P1d), so the
+     * comparison leaves them out; her own fields it still sees. After restoring the golden (made on
+     * an iPhone), an export from this phone says what this phone is.
+     */
+    @Test fun anExportDescribesThisPhoneNotTheOneTheBackupCameFrom() = runBlocking {
+        val service = BackupService(main, health, Phone(ZoneId.of("Australia/Sydney")), { testDevice }) { "1.0.0" }
+        service.restore(service.decode(golden))
+        val exported = service.export()
+        assertEquals(NaturalKeys.PROFILE_ID, exported.profiles.single().id)
+        assertEquals("Google Pixel 8", exported.phone.deviceModel)
+        assertFalse(exported.phone.healthConnected) // this phone isn't connected, whatever the archive said
+
+        val json = Json.parseToJsonElement(golden.decodeToString()).jsonObject
+        val profile = (json.getValue("profiles") as JsonArray).single().jsonObject
+        val changed = JsonObject(
+            json + ("profiles" to JsonArray(listOf(JsonObject(profile + mapOf(
+                "deviceModel" to JsonPrimitive("Pixel 9"), "healthKitAuthorized" to JsonPrimitive(true), "mobile" to JsonPrimitive("0499 999 999"),
+            ))))),
+        ).toString().toByteArray()
+        val differences = BackupComparison.differences(golden, changed)
+        assertEquals("$differences", 1, differences.size)
+        assertTrue("$differences", differences.single().endsWith(".mobile: \"0400 000 000\" became \"0499 999 999\""))
     }
 
     /** The counts the server's verify step will compare (plan §5, step 6), as the restore reports them. */

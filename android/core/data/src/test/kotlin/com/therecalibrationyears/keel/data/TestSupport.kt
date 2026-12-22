@@ -33,4 +33,4 @@ fun tempDataStore(dir: File): DataStore<Preferences> = PreferenceDataStoreFactor
 ) { File(dir, "keel-${System.nanoTime()}.preferences_pb") }
 
 fun userRepository(db: MainDatabase, clock: KeelClock = TestClock(), ownerId: String = "local-TEST") =
-    UserRepository(db.userProfiles(), ownerId = { ownerId }, clock = clock, device = { testDevice })
+    UserRepository(db.userProfiles(), db.deviceState(), ownerId = { ownerId }, clock = clock, device = { testDevice })

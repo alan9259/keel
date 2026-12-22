@@ -2,11 +2,11 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "aff010fb3e854f5e88563f1b3675bde9",
+    "identityHash": "829117c130d0e8b6dec5d71a6beeaafb",
     "entities": [
       {
         "tableName": "user_profile",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `firstName` TEXT NOT NULL, `lastName` TEXT, `birthYear` INTEGER, `mobile` TEXT, `email` TEXT, `periodsNotApplicableReason` TEXT, `hysterectomyRaw` TEXT, `hysterectomyYear` INTEGER, `appleUserID` TEXT, `pathwayRaw` TEXT, `healthConnected` INTEGER NOT NULL, `onboardingCompletedAt` INTEGER, `trackingStartDate` INTEGER NOT NULL, `region` TEXT, `localeID` TEXT, `timeZoneID` TEXT, `appVersion` TEXT, `deviceModel` TEXT, `osVersion` TEXT, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `firstName` TEXT NOT NULL, `lastName` TEXT, `birthYear` INTEGER, `mobile` TEXT, `email` TEXT, `periodsNotApplicableReason` TEXT, `hysterectomyRaw` TEXT, `hysterectomyYear` INTEGER, `appleUserID` TEXT, `pathwayRaw` TEXT, `trackingStartDate` INTEGER NOT NULL, `region` TEXT, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -66,17 +66,6 @@
             "affinity": "TEXT"
           },
           {
-            "fieldPath": "healthConnected",
-            "columnName": "healthConnected",
-            "affinity": "INTEGER",
-            "notNull": true
-          },
-          {
-            "fieldPath": "onboardingCompletedAt",
-            "columnName": "onboardingCompletedAt",
-            "affinity": "INTEGER"
-          },
-          {
             "fieldPath": "trackingStartDate",
             "columnName": "trackingStartDate",
             "affinity": "INTEGER",
@@ -85,31 +74,6 @@
           {
             "fieldPath": "region",
             "columnName": "region",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "localeID",
-            "columnName": "localeID",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "timeZoneID",
-            "columnName": "timeZoneID",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "appVersion",
-            "columnName": "appVersion",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "deviceModel",
-            "columnName": "deviceModel",
-            "affinity": "TEXT"
-          },
-          {
-            "fieldPath": "osVersion",
-            "columnName": "osVersion",
             "affinity": "TEXT"
           },
           {
@@ -1032,11 +996,40 @@
             "id"
           ]
         }
+      },
+      {
+        "tableName": "device_state",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `onboardingCompletedAt` INTEGER, `healthConnected` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "onboardingCompletedAt",
+            "columnName": "onboardingCompletedAt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "healthConnected",
+            "columnName": "healthConnected",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        }
       }
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'aff010fb3e854f5e88563f1b3675bde9')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '829117c130d0e8b6dec5d71a6beeaafb')"
     ]
   }
 }

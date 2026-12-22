@@ -74,6 +74,9 @@ class NaturalKeyTests {
         }
         each("activityLogs") { assertEquals(it.getString("id"), NaturalKeys.activityLogId(it.getString("activityID"), LocalDate.parse(it.getString("day")))) }
         each("cycleEntries") { assertEquals(it.getString("id"), NaturalKeys.cycleEntryId(it.getString("type"), LocalDate.parse(it.getString("day")))) }
+        val profile = f.getJSONObject("profile") // her profile (P1d, R12)
+        assertEquals("user-profile", profile.getString("key"))
+        assertEquals(profile.getString("id"), NaturalKeys.PROFILE_ID)
     }
 
     @Test fun onlyIdsMadeFromAKeyAreNameBased() {

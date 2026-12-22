@@ -1,4 +1,5 @@
 import XCTest
+import SQLite3
 import SwiftData
 @testable import Keel
 
@@ -15,7 +16,11 @@ import SwiftData
 /// each built-in has its catalog id, and every check-in's links follow it. So does its per-day step
 /// (P1c): doses, activities and period days get their key's id, and the golden's two duplicates (a
 /// dose twice, water twice on a day) become one record each, the one `NaturalKeys.keptFirst` keeps.
-/// Everything else is as that build left it. Run in Sydney time, the golden's, so the days are its.
+/// Her profile goes on the id every phone gives it (P1d). Its phone fields (the exporting phone's
+/// Health connection and details) aren't compared: an export writes this phone's own. Everything
+/// else is as that build left it. Run in Sydney time, the golden's, so the days are its.
+///
+/// And every build's install opens onboarded, with its Apple Health connection as it was (P1d).
 @MainActor
 final class UpgradeFixtureTests: XCTestCase {
 
@@ -24,7 +29,9 @@ final class UpgradeFixtureTests: XCTestCase {
         .appendingPathComponent("fixtures/upgrade/ios", isDirectory: true)
 
     private var folders: [URL] = []
+    private var environments: [AppEnvironment] = []   // each owns its container; kept to the end
     private var zoneBefore: TimeZone!
+    private let legacyOnboardedKey = "keel.hasOnboarded"
 
     override func setUp() {
         super.setUp()
@@ -34,16 +41,20 @@ final class UpgradeFixtureTests: XCTestCase {
 
     override func tearDownWithError() throws {
         NSTimeZone.default = zoneBefore
+        environments.removeAll()
         for folder in folders { try? FileManager.default.removeItem(at: folder) }
         UserDefaults.standard.removeObject(forKey: "keel.symptomCatalogVersion")
+        UserDefaults.standard.removeObject(forKey: legacyOnboardedKey)
+    }
+
+    private func shippedBuilds() throws -> [Int] {
+        let builds = try FileManager.default.contentsOfDirectory(atPath: fixtures.path).compactMap(Int.init).sorted()
+        XCTAssertEqual(builds, [50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61], "a shipped build's fixture is missing")
+        return builds
     }
 
     func testEveryShippedBuildsStoreOpensWithNothingLost() throws {
-        let builds = try FileManager.default.contentsOfDirectory(atPath: fixtures.path)
-            .compactMap(Int.init).sorted()
-        XCTAssertEqual(builds, [50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61], "a shipped build's fixture is missing")
-
-        for build in builds {
+        for build in try shippedBuilds() {
             let saved = fixtures.appendingPathComponent("\(build)", isDirectory: true)
             let folder = try copyOfStores(in: saved)
             guard case .opened(let container, let rebuilt) = KeelSchema.openStores(in: folder) else {
@@ -57,11 +68,81 @@ final class UpgradeFixtureTests: XCTestCase {
             try container.mainContext.save()
             let now = try BackupService.exportData(context: container.mainContext)
             let saidThen = try Data(contentsOf: saved.appendingPathComponent("export.keelbackup"))
-            let then = try withPerDayRecordsMerged(try withBuiltInsOnTheirIDs(try withoutGeneratedText(saidThen)))
+            let then = try withProfileOnItsID(try withPerDayRecordsMerged(try withBuiltInsOnTheirIDs(try withoutGeneratedText(saidThen))))
 
             let differences = try BackupComparison.differences(then, now, allowingNewFields: true)
             XCTAssertEqual(differences, [], "build \(build) lost or changed:\n" + differences.joined(separator: "\n"))
         }
+    }
+
+    /// P1d's gate (R5): an onboarded install from every shipped build opens to Home, not the
+    /// welcome screen, with its Apple Health connection as it was, both now in `DeviceState` and
+    /// gone from the profile, and still so on the launch after. Builds 53 to 61 kept the onboarding
+    /// date on the profile; 50 to 52 kept a flag in the Keychain (stood in for by its UserDefaults
+    /// copy: the unsigned simulator has no Keychain), which carries over dated when she joined.
+    /// Every fixture was made disconnected, so each opens a second time with the profile's
+    /// connection switched on in the file first.
+    func testEveryShippedBuildOpensOnboardedWithItsHealthConnection() throws {
+        for build in try shippedBuilds() {
+            let saved = fixtures.appendingPathComponent("\(build)", isDirectory: true)
+            for connected in [false, true] {
+                let folder = try copyOfStores(in: saved)
+                let stored = build >= 53 ? try sqlite(folder, "SELECT ZONBOARDINGCOMPLETEDAT FROM ZUSERPROFILE") : nil
+                if build >= 53 { XCTAssertNotNil(stored, "build \(build)'s fixture isn't onboarded") }
+                if connected { _ = try sqlite(folder, "UPDATE ZUSERPROFILE SET ZHEALTHKITAUTHORIZED = 1") }
+                if build < 53 { UserDefaults.standard.set(true, forKey: legacyOnboardedKey) }
+                guard case .opened(let container, _) = KeelSchema.openStores(in: folder) else {
+                    XCTFail("build \(build)'s store didn't open"); continue
+                }
+                let env = AppEnvironment(container: container, provider: NoopSyncProvider())
+                environments.append(env)
+                let label = "build \(build), \(connected ? "connected" : "not connected")"
+
+                XCTAssertTrue(env.hasCompletedOnboarding, "\(label) would open to the welcome screen")
+                XCTAssertEqual(env.users.healthKitAuthorized, connected, label)
+                let profile = try XCTUnwrap(env.users.currentProfile(), label)
+                XCTAssertEqual(env.users.onboardingCompletedAt,
+                               stored.map(Date.init(timeIntervalSinceReferenceDate:)) ?? profile.createdAt, label)
+                XCTAssertEqual(profile.firstName, "Mischa", label)
+                XCTAssertFalse(profile.legacyHealthKitAuthorized, label)
+                XCTAssertNil(profile.legacyOnboardingCompletedAt, label)
+
+                let next = AppEnvironment(container: container, provider: NoopSyncProvider())   // the launch after
+                environments.append(next)
+                XCTAssertTrue(next.hasCompletedOnboarding, label)
+                XCTAssertEqual(next.users.healthKitAuthorized, connected, label)
+                UserDefaults.standard.removeObject(forKey: legacyOnboardedKey)
+            }
+        }
+    }
+
+    /// Runs one SQL statement on the copied main store before the app opens it, and returns the
+    /// first column of the first row, if any.
+    private func sqlite(_ folder: URL, _ sql: String) throws -> Double? {
+        var db: OpaquePointer?
+        guard sqlite3_open(folder.appendingPathComponent("default.store").path, &db) == SQLITE_OK else {
+            throw NSError(domain: "sqlite", code: 1, userInfo: [NSLocalizedDescriptionKey: "can't open the store"])
+        }
+        defer { sqlite3_close(db) }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw NSError(domain: "sqlite", code: 2, userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
+        }
+        defer { sqlite3_finalize(statement) }
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW: return sqlite3_column_type(statement, 0) == SQLITE_NULL ? nil : sqlite3_column_double(statement, 0)
+        case SQLITE_DONE: return nil
+        default: throw NSError(domain: "sqlite", code: 3, userInfo: [NSLocalizedDescriptionKey: String(cString: sqlite3_errmsg(db))])
+        }
+    }
+
+    /// The export with her profile on the id every phone gives it.
+    private func withProfileOnItsID(_ data: Data) throws -> Data {
+        var json = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let profiles = try XCTUnwrap(json["profiles"] as? [[String: Any]])
+        XCTAssertEqual(profiles.count, 1)
+        json["profiles"] = profiles.map { $0.merging(["id": NaturalKeys.profileID.uuidString]) { $1 } }
+        return try JSONSerialization.data(withJSONObject: json)
     }
 
     /// The export with its daily reflections and companion chat left out: generated text that

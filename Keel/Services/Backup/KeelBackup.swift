@@ -76,12 +76,26 @@ struct DailySummaryDTO: Codable {
 
 // MARK: - DTOs
 
+/// The phone a backup was made on, as the archive's profile carries it: its Apple Health
+/// connection and its details. They're the phone's, not hers (plan R5, P1d), so a restore never
+/// takes them; the phone restoring keeps its own. The format keeps the fields so every build can
+/// read the file (`healthKitAuthorized` is required in builds up to 61).
+struct ExportingPhone {
+    var healthKitAuthorized = false
+    var localeID: String?
+    var timeZoneID: String?
+    var appVersion: String?
+    var deviceModel: String?
+    var osVersion: String?
+}
+
 struct ProfileDTO: Codable {
     var id: UUID
     var firstName: String
     var email: String?
     var appleUserID: String?
     var pathwayRaw: String?
+    /// The exporting phone's (`ExportingPhone`), like the phone details below.
     var healthKitAuthorized: Bool
     var trackingStartDate: Date
     // Her details and background. Optional so older backups (which didn't carry them)
@@ -104,31 +118,30 @@ struct ProfileDTO: Codable {
     var deletedAt: Date?
     var syncStatusRaw: String
 
-    init(_ m: UserProfile) {
+    init(_ m: UserProfile, phone: ExportingPhone) {
         id = m.id; firstName = m.firstName; email = m.email; appleUserID = m.appleUserID
-        pathwayRaw = m.pathwayRaw; healthKitAuthorized = m.healthKitAuthorized
+        pathwayRaw = m.pathwayRaw; healthKitAuthorized = phone.healthKitAuthorized
         trackingStartDate = m.trackingStartDate
         lastName = m.lastName; birthYear = m.birthYear; mobile = m.mobile
         periodsNotApplicableReason = m.periodsNotApplicableReason
         hysterectomyRaw = m.hysterectomyRaw; hysterectomyYear = m.hysterectomyYear
-        region = m.region; localeID = m.localeID; timeZoneID = m.timeZoneID
-        appVersion = m.appVersion; deviceModel = m.deviceModel; osVersion = m.osVersion
+        region = m.region; localeID = phone.localeID; timeZoneID = phone.timeZoneID
+        appVersion = phone.appVersion; deviceModel = phone.deviceModel; osVersion = phone.osVersion
         ownerID = m.ownerID; createdAt = m.createdAt; updatedAt = m.updatedAt
         deletedAt = m.deletedAt; syncStatusRaw = m.syncStatusRaw
     }
 
+    /// Her profile. The phone's Health connection and details stay out (`ExportingPhone`).
     func model() -> UserProfile {
         let m = UserProfile(
             id: id, firstName: firstName, email: email, appleUserID: appleUserID,
-            pathway: pathwayRaw.flatMap(Pathway.init(rawValue:)),
-            healthKitAuthorized: healthKitAuthorized, trackingStartDate: trackingStartDate,
+            pathway: pathwayRaw.flatMap(Pathway.init(rawValue:)), trackingStartDate: trackingStartDate,
             ownerID: ownerID, createdAt: createdAt, updatedAt: updatedAt, deletedAt: deletedAt
         )
         m.lastName = lastName; m.birthYear = birthYear; m.mobile = mobile
         m.periodsNotApplicableReason = periodsNotApplicableReason
         m.hysterectomyRaw = hysterectomyRaw; m.hysterectomyYear = hysterectomyYear
-        m.region = region; m.localeID = localeID; m.timeZoneID = timeZoneID
-        m.appVersion = appVersion; m.deviceModel = deviceModel; m.osVersion = osVersion
+        m.region = region
         m.syncStatusRaw = syncStatusRaw
         return m
     }

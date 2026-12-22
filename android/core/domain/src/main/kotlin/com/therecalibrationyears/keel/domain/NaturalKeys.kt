@@ -30,7 +30,8 @@ object NameBasedUuid {
  * Ids for per-day records (iOS `NaturalKeys`; plan P1c, finding R4): a dose, an activity and a period
  * day each have one record per day, so their id comes from that key. Two phones logging the same
  * dose give it the same id, and sync makes it one record instead of two.
- * `fixtures/sync/natural-keys.json` lists sample keys and ids; both suites check them.
+ * `fixtures/sync/natural-keys.json` lists sample keys and ids; both suites check them. Her profile
+ * gets a fixed id the same way ([PROFILE_ID], P1d, R12), so she has one per account.
  *
  * Her account isn't in the key, so signing in never changes an id (the server keys rows by owner and
  * id). The day is the calendar date as the phone reads it when the record is written.
@@ -45,6 +46,25 @@ object NaturalKeys {
     fun activityLogId(activityId: String, day: LocalDate): String = NameBasedUuid.make(NAMESPACE, "activity-log|$activityId|$day")
 
     fun cycleEntryId(typeRaw: String, day: LocalDate): String = NameBasedUuid.make(NAMESPACE, "cycle-entry|$typeRaw|$day")
+
+    /**
+     * Her profile (plan R12, P1d): one per account, so its key has nothing in it. Every phone gives
+     * it this id, and sync makes the profiles of all her phones one record.
+     */
+    val PROFILE_ID: String = NameBasedUuid.make(NAMESPACE, "user-profile")
+
+    /** A profile as [profileKeptFirst] weighs it. */
+    data class ProfileCandidate(val live: Boolean, val createdAt: Instant, val onId: Boolean, val id: String)
+
+    /**
+     * Which of two profiles is kept (iOS `NaturalKeys.profileKeptFirst`): a live one over a removed
+     * one, then the older (the app shows the oldest live profile, so what she sees doesn't change),
+     * then the one already on [PROFILE_ID], then a fixed order.
+     */
+    val profileKeptFirst: Comparator<ProfileCandidate> = compareByDescending<ProfileCandidate> { it.live }
+        .thenBy { it.createdAt }
+        .thenByDescending { it.onId }
+        .thenBy { it.id }
 
     /** A record that shares a key with another, as [keptFirst] weighs it. */
     data class Candidate(val live: Boolean, val updatedAt: Instant, val onId: Boolean, val id: String)

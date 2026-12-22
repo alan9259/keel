@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel.data
 
+import com.therecalibrationyears.keel.data.db.UserProfileEntity
 import com.therecalibrationyears.keel.domain.NameBasedUuid
 import com.therecalibrationyears.keel.domain.NaturalKeys
 import java.time.Instant
@@ -51,4 +52,23 @@ object NaturalKeyMerge {
         }
         return Plan(result, deleted, renumbered)
     }
+
+    /**
+     * Her profile goes on [NaturalKeys.PROFILE_ID] (iOS `giveProfileItsID`; plan R12, P1d). Builds up
+     * to versionCode 6 gave it a random id, and a backup can hold several. The one kept is the one
+     * the app shows (`UserProfileDao.current`): [NaturalKeys.profileKeptFirst]. The others go, with
+     * `updatedAt` and the sync status unchanged, as for the records above.
+     */
+    fun profiles(rows: List<UserProfileEntity>): Plan<UserProfileEntity> {
+        val kept = rows.minWithOrNull { a, b ->
+            NaturalKeys.profileKeptFirst.compare(candidate(a), candidate(b))
+        } ?: return Plan(emptyList(), emptyList(), emptyList())
+        val deleted = rows.filter { it !== kept }.map { it.id }.toMutableList()
+        val renumbered = if (kept.id == NaturalKeys.PROFILE_ID) emptyList() else listOf(kept.copy(id = NaturalKeys.PROFILE_ID))
+        if (renumbered.isNotEmpty()) deleted += kept.id
+        return Plan(listOf(renumbered.firstOrNull() ?: kept), deleted, renumbered)
+    }
+
+    private fun candidate(p: UserProfileEntity) =
+        NaturalKeys.ProfileCandidate(p.deletedAt == null, p.createdAt, p.id == NaturalKeys.PROFILE_ID, p.id)
 }

@@ -127,7 +127,7 @@ class KeelAppControllerTests {
 
     private fun launch(): KeelAppController {
         val identity = LocalIdentity(prefs)
-        val users = UserRepository(db.userProfiles(), identity::ownerId, clock) { device }
+        val users = UserRepository(db.userProfiles(), db.deviceState(), identity::ownerId, clock) { device }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         val settings = SettingsStore(prefs)
         val medications = MedicationRepository(db.medications(), identity::ownerId, clock)
@@ -750,7 +750,7 @@ class KeelAppControllerTests {
         app.saveFirstName("Mischa")
         val owner = LocalIdentity(prefs)::ownerId
         onboardedDaysAgo?.let {
-            UserRepository(db.userProfiles(), owner, clock) { device }.markOnboardingCompleted(at = clock.now().minus(java.time.Duration.ofDays(it)))
+            UserRepository(db.userProfiles(), db.deviceState(), owner, clock) { device }.markOnboardingCompleted(at = clock.now().minus(java.time.Duration.ofDays(it)))
         }
         val checkIns = CheckInRepository(db.checkIns(), owner, clock)
         for (offset in 0 until checkInDays) for (hour in listOf(9, 20)) {

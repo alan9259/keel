@@ -10,11 +10,16 @@ import kotlinx.serialization.json.jsonObject
 
 /** Port of `BackupComparison` in KeelTests/SharedFixtureTests.swift: two backups, record by record. */
 object BackupComparison {
+    /** The profile fields that describe the exporting phone ([com.therecalibrationyears.keel.data.backup.ExportingPhone]). */
+    val PHONE_FIELDS = setOf("healthKitAuthorized", "localeID", "timeZoneID", "appVersion", "deviceModel", "osVersion")
+
     /**
      * One line per difference, empty when both hold the same records: the same top-level fields, and
      * in each table the same records (by id, in any order) with the same fields. The archive's own
-     * `exportedAt` and `appVersion` describe the export, not her data. Duplicate ids, rows without
-     * one and a change in row count are differences too. Numbers compare by value.
+     * `exportedAt` and `appVersion` describe the export, not her data, and so do the profile's phone
+     * fields ([PHONE_FIELDS]: the exporting phone's Health Connect connection and details, plan R5),
+     * which every export writes afresh. Duplicate ids, rows without one and a change in row count are
+     * differences too. Numbers compare by value.
      * [allowingNewFields] (the upgrade tests) lets [actual] carry fields [expected] lacks, for
      * fields an older build's format didn't have.
      */
@@ -65,7 +70,7 @@ object BackupComparison {
                         val id = (row.jsonObject["id"] as? JsonPrimitive)?.content
                         if (id == null) { problems += "$key: a row with no id"; continue }
                         if (id in byId) problems += "$key $id: two rows with this id"
-                        byId[id] = row.jsonObject
+                        byId[id] = if (key == "profiles") JsonObject(row.jsonObject - PHONE_FIELDS) else row.jsonObject
                     }
                     tables[key] = byId
                 } else if (key != "exportedAt" && key != "appVersion") {

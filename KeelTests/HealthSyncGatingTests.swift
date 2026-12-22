@@ -70,23 +70,24 @@ final class HealthSyncGatingTests: XCTestCase {
         repo.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
 
         repo.setHealthKitAuthorized(true)
-        XCTAssertEqual(repo.currentProfile()?.healthKitAuthorized, true)
+        XCTAssertEqual(repo.healthKitAuthorized, true)
 
         repo.setHealthKitAuthorized(false)
-        XCTAssertEqual(repo.currentProfile()?.healthKitAuthorized, false)
+        XCTAssertEqual(repo.healthKitAuthorized, false)
     }
 
     /// Regression: connecting when no profile exists yet must still persist the flag
-    /// (previously it silently no-op'd, sending her back to "Connect" on return).
-    func testSetHealthKitAuthorizedCreatesProfileWhenMissing() {
+    /// (previously it silently no-op'd, sending her back to "Connect" on return). It's
+    /// this phone's (`DeviceState`, plan R5), so it needs no profile.
+    func testSetHealthKitAuthorizedPersistsWithNoProfile() {
         let ctx = TestStore.makeContext()
         let repo = UserRepository(context: ctx, ownerID: TestStore.ownerID)
         XCTAssertNil(repo.currentProfile())
 
         repo.setHealthKitAuthorized(true)
 
-        XCTAssertNotNil(repo.currentProfile())
-        XCTAssertEqual(repo.currentProfile()?.healthKitAuthorized, true)
+        XCTAssertEqual(UserRepository(context: ctx, ownerID: TestStore.ownerID).healthKitAuthorized, true)
+        XCTAssertNil(repo.currentProfile())
     }
 
     /// Regression: the shared connect path (used by both onboarding and Settings)
@@ -100,6 +101,6 @@ final class HealthSyncGatingTests: XCTestCase {
         let connected = await env.connectAppleHealth()
 
         XCTAssertTrue(connected)
-        XCTAssertEqual(env.users.currentProfile()?.healthKitAuthorized, true)
+        XCTAssertEqual(env.users.healthKitAuthorized, true)
     }
 }

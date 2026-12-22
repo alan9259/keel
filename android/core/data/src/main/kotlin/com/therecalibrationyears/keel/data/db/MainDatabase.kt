@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
     entities = [
         UserProfileEntity::class, CheckInEntity::class, SymptomEntity::class, CheckInSymptomEntity::class,
         MedicationEntity::class, MedicationLogEntity::class, ActivityLogEntity::class, CycleEntryEntity::class,
-        InsightEntity::class, SymptomChoiceEntity::class,
+        InsightEntity::class, SymptomChoiceEntity::class, DeviceStateEntity::class,
     ],
     version = 2,
     exportSchema = true,
@@ -32,14 +32,20 @@ abstract class MainDatabase : RoomDatabase() {
     abstract fun insights(): InsightDao
     abstract fun backup(): BackupDao
     abstract fun legacyImports(): LegacyImportDao
+    abstract fun deviceState(): DeviceStateDao
 
     companion object {
         const val FILE_NAME = "keel-main.db"
 
         /**
-         * Version 2 (1.1.0, plan P1b, D6): her chip choices get their own table, as Room's
-         * `schemas/.../2.json` defines it. Its rows come from the symptoms' own rows at the next
-         * launch (`SymptomRepository.syncBuiltIns`), so the step only makes the table.
+         * Version 2 (1.1.0), with each table as Room's `schemas/.../2.json` defines it:
+         * - Her chip choices get their own table (plan P1b, D6). Its rows come from the symptoms' own
+         *   rows at the next launch (`SymptomRepository.syncBuiltIns`), so the step only makes it.
+         * - This phone's onboarding date and Health Connect connection move off her profile into
+         *   `device_state` (plan R5, P1d): connected if a live profile says so, onboarded at the
+         *   earliest date one holds, as restore used to decide. The profile loses them and the phone
+         *   details it stored (SQLite can't drop a column on every Android version Keel runs on, so
+         *   the table is copied).
          */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -48,6 +54,28 @@ abstract class MainDatabase : RoomDatabase() {
                         "`ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, " + // not-copy: SQL
                         "`syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))", // not-copy: SQL
                 )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `device_state` (`id` INTEGER NOT NULL, `onboardingCompletedAt` INTEGER, " + // not-copy: SQL
+                        "`healthConnected` INTEGER NOT NULL, PRIMARY KEY(`id`))", // not-copy: SQL
+                )
+                db.execSQL(
+                    "INSERT INTO `device_state` (`id`, `onboardingCompletedAt`, `healthConnected`) " + // not-copy: SQL
+                        "SELECT ${DeviceStateEntity.ID}, MIN(`onboardingCompletedAt`), COALESCE(MAX(`healthConnected`), 0) " + // not-copy: SQL
+                        "FROM `user_profile` WHERE `deletedAt` IS NULL", // not-copy: SQL
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `user_profile_v2` (`id` TEXT NOT NULL, `firstName` TEXT NOT NULL, `lastName` TEXT, " + // not-copy: SQL
+                        "`birthYear` INTEGER, `mobile` TEXT, `email` TEXT, `periodsNotApplicableReason` TEXT, `hysterectomyRaw` TEXT, " + // not-copy: SQL
+                        "`hysterectomyYear` INTEGER, `appleUserID` TEXT, `pathwayRaw` TEXT, `trackingStartDate` INTEGER NOT NULL, " + // not-copy: SQL
+                        "`region` TEXT, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, " + // not-copy: SQL
+                        "`deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))", // not-copy: SQL
+                )
+                val kept = "`id`, `firstName`, `lastName`, `birthYear`, `mobile`, `email`, `periodsNotApplicableReason`, " + // not-copy: SQL
+                    "`hysterectomyRaw`, `hysterectomyYear`, `appleUserID`, `pathwayRaw`, `trackingStartDate`, `region`, " + // not-copy: SQL
+                    "`ownerID`, `createdAt`, `updatedAt`, `deletedAt`, `syncStatusRaw`" // not-copy: SQL
+                db.execSQL("INSERT INTO `user_profile_v2` ($kept) SELECT $kept FROM `user_profile`") // not-copy: SQL
+                db.execSQL("DROP TABLE `user_profile`") // not-copy: SQL
+                db.execSQL("ALTER TABLE `user_profile_v2` RENAME TO `user_profile`") // not-copy: SQL
             }
         }
 

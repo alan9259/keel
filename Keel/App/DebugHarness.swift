@@ -530,6 +530,20 @@ enum DebugHarness {
             }
         }
 
+        if args.contains("-uitPrintProfile") {
+            // Her profile and this phone's own state as the running app holds them after its
+            // launch work (plan P1d): one profile on the fixed id, onboarding and the Health
+            // connection in DeviceState, nothing left in the profile's legacy fields.
+            let profiles = (try? env.context.fetch(FetchDescriptor<UserProfile>())) ?? []
+            let states = (try? env.context.fetch(FetchDescriptor<DeviceState>())) ?? []
+            let legacyLeft = profiles.filter { $0.legacyHealthKitAuthorized || $0.legacyOnboardingCompletedAt != nil }.count
+            probe("KEEL_PROFILE count=\(profiles.count) live=\(profiles.filter { $0.deletedAt == nil }.count) fixedID=\(profiles.allSatisfy { $0.id == NaturalKeys.profileID }) legacyLeft=\(legacyLeft)")
+            if let p = env.users.currentProfile() {
+                probe("KEEL_PROFILE_FIELDS first=\(p.firstName) last=\(p.lastName ?? "nil") born=\(p.birthYear.map(String.init) ?? "nil") mobile=\(p.mobile ?? "nil") email=\(p.email ?? "nil") pathway=\(p.pathwayRaw ?? "nil") hysterectomy=\(p.hysterectomyRaw ?? "nil") \(p.hysterectomyYear.map(String.init) ?? "nil") periods=\(p.periodsNotApplicableReason ?? "nil") region=\(p.region ?? "nil") status=\(p.syncStatusRaw)")
+            }
+            probe("KEEL_DEVICE states=\(states.count) onboarded=\(env.users.onboardingCompletedAt.map { $0.formatted(.iso8601) } ?? "nil") health=\(env.users.healthKitAuthorized) mirror=\(env.hasCompletedOnboarding)")
+        }
+
         if args.contains("-uitPrintQuickChips") {
             // The real quick-chip order the check-in row would render, from the running app.
             let order = env.symptoms.defaultChips().map(\.name)
@@ -781,11 +795,10 @@ enum DebugHarness {
 
         let profile = UserProfile(firstName: "Schema seed", lastName: "Seed", birthYear: 1977,
                                   mobile: "0400 000 000", email: "seed@example.com",
-                                  appleUserID: "seed-apple-id", pathway: .both, healthKitAuthorized: true,
+                                  appleUserID: "seed-apple-id", pathway: .both,
                                   trackingStartDate: now, ownerID: owner, createdAt: now, updatedAt: now,
                                   deletedAt: now, syncStatus: .synced)
-        profile.region = "AU"; profile.localeID = "en_AU"; profile.timeZoneID = "Australia/Sydney"
-        profile.appVersion = "1.0.1"; profile.deviceModel = "Simulator"; profile.osVersion = "26.5"
+        profile.region = "AU"
         profile.periodsNotApplicableReason = "seed"
         ctx.insert(profile)
 
@@ -1151,7 +1164,7 @@ enum DebugHarness {
         env.auth.continueLocally()
         env.markOnboarded()
         let fresh = AuthService()
-        let inDatabase = env.users.currentProfile()?.onboardingCompletedAt != nil
+        let inDatabase = env.users.onboardingCompletedAt != nil
         let legacy = Keychain.string(for: "keel.hasOnboarded") != nil
             || UserDefaults.standard.object(forKey: "keel.hasOnboarded") != nil
         print("KEEL_RETURNING ownerRestored=\(!fresh.ownerID.isEmpty) onboardedInDatabase=\(inDatabase) mirror=\(env.hasCompletedOnboarding) legacyFlag=\(legacy)")
@@ -1159,14 +1172,14 @@ enum DebugHarness {
     }
 
     /// Simulates "continue without an account": confirms no personal data is
-    /// stored, a stable Keychain-backed owner id exists, and the non-identifying
-    /// context is captured on the profile.
+    /// stored, a stable Keychain-backed owner id exists, and her region is captured on
+    /// the profile (the phone's other details go into a backup as they are then).
     @MainActor
     private static func runSkipSignupProbe(env: AppEnvironment) {
         let profile = env.users.upsertProfile(firstName: "there", email: nil, appleUserID: nil)
         let owner = env.auth.ownerID
         let inKeychain = Keychain.string(for: "keel.ownerID") == owner && !owner.isEmpty
-        print("KEEL_SKIP email=\(profile.email ?? "nil") appleID=\(profile.appleUserID ?? "nil") ownerPrefix=\(owner.prefix(6)) ownerInKeychain=\(inKeychain) keychain[\(Keychain.diagnose())] region=\(profile.region ?? "nil") locale=\(profile.localeID ?? "nil") tz=\(profile.timeZoneID ?? "nil") appVer=\(profile.appVersion ?? "nil") model=\(profile.deviceModel ?? "nil") os=\(profile.osVersion ?? "nil")")
+        print("KEEL_SKIP email=\(profile.email ?? "nil") appleID=\(profile.appleUserID ?? "nil") ownerPrefix=\(owner.prefix(6)) ownerInKeychain=\(inKeychain) keychain[\(Keychain.diagnose())] region=\(profile.region ?? "nil") profileID=\(profile.id == NaturalKeys.profileID ? "fixed" : "other")")
         fflush(stdout)
     }
 

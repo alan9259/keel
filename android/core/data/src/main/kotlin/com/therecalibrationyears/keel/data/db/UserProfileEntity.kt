@@ -10,12 +10,13 @@ import java.time.LocalDate
 
 /**
  * Her profile (port of iOS `UserProfile`, Keel/Models/UserProfile.swift). Same fields and
- * meanings; `healthConnected` is the Android name for `healthKitAuthorized`. The sync
- * envelope (`ownerID`, timestamps, tombstone, status) matches iOS `Syncable`.
+ * meanings. The sync envelope (`ownerID`, timestamps, tombstone, status) matches iOS `Syncable`.
+ * This phone's Health Connect connection and onboarding date are [DeviceStateEntity], not hers
+ * (plan R5, P1d); version 2 moved them there.
  */
 @Entity(tableName = "user_profile")
 data class UserProfileEntity(
-    /** Upper-case UUID, as iOS writes it. */
+    /** [com.therecalibrationyears.keel.domain.NaturalKeys.PROFILE_ID] on every phone (plan R12, P1d), so her account has one profile. */
     @PrimaryKey val id: String,
     val firstName: String,
     val lastName: String? = null,
@@ -30,20 +31,12 @@ data class UserProfileEntity(
     /** Only ever carried through from an iOS backup (plan D21); Android has no Apple sign-in. */
     val appleUserID: String? = null,
     val pathwayRaw: String? = null,
-    val healthConnected: Boolean = false,
-    /**
-     * When she finished onboarding on this phone. Device state: not in backups. Uninstalling
-     * deletes the database, so a reinstall onboards afresh.
-     */
-    val onboardingCompletedAt: Instant? = null,
     val trackingStartDate: Instant,
-    // Non-identifying environment context (DeviceContext), refreshed on every upsert.
+    /**
+     * Her region, from the phone's settings when she saved her details ([com.therecalibrationyears.keel.data.DeviceContext]).
+     * The phone's other details aren't stored: a backup writes the current ones.
+     */
     val region: String? = null,
-    val localeID: String? = null,
-    val timeZoneID: String? = null,
-    val appVersion: String? = null,
-    val deviceModel: String? = null,
-    val osVersion: String? = null,
     // Sync envelope
     val ownerID: String,
     val createdAt: Instant,

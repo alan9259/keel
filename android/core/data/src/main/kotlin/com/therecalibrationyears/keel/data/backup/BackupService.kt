@@ -1,6 +1,7 @@
 package com.therecalibrationyears.keel.data.backup
 
 import com.therecalibrationyears.keel.data.BuiltInSymptomIds
+import com.therecalibrationyears.keel.data.DeviceContext
 import com.therecalibrationyears.keel.data.NaturalKeyMerge
 import com.therecalibrationyears.keel.data.SymptomChoices
 import com.therecalibrationyears.keel.data.db.HealthDatabase
@@ -28,6 +29,8 @@ class BackupService(
     private val main: MainDatabase,
     private val health: HealthDatabase,
     private val clock: KeelClock,
+    /** This phone's details, which the archive's profile carries ([ExportingPhone]); none in tests that don't care. */
+    private val device: DeviceContext.Source? = null,
     /** The app's version (iOS writes `CFBundleShortVersionString`). */
     private val appVersion: () -> String,
 ) {
@@ -39,11 +42,17 @@ class BackupService(
     /** Snapshot everything into an archive. */
     suspend fun export(): KeelBackup = withContext(Dispatchers.IO) {
         val r = main.backup().snapshot()
+        // What the profile carries about the phone is this phone's, now (plan R5).
+        val d = device?.current()
+        val phone = ExportingPhone(
+            healthConnected = main.deviceState().get()?.healthConnected == true,
+            localeID = d?.localeID, timeZoneID = d?.timeZoneID, appVersion = d?.appVersion, deviceModel = d?.deviceModel, osVersion = d?.osVersion,
+        )
         KeelBackup(
             version = CURRENT_VERSION, exportedAt = clock.now().truncatedTo(ChronoUnit.SECONDS), appVersion = appVersion(),
             profiles = r.profiles, symptoms = r.symptoms, checkIns = r.checkIns, checkInSymptoms = r.checkInSymptoms,
             cycleEntries = r.cycleEntries, medications = r.medications, medicationLogs = r.medicationLogs,
-            insights = r.insights, activityLogs = r.activityLogs, healthSamples = health.samples().all(),
+            insights = r.insights, activityLogs = r.activityLogs, healthSamples = health.samples().all(), phone = phone,
         )
     }
 
@@ -54,16 +63,13 @@ class BackupService(
     fun decode(data: ByteArray): KeelBackup = BackupCodec.decode(data.toString(Charsets.UTF_8), clock.zone(), clock.now())
 
     /**
-     * Replace everything with the archive's contents. Refuses a newer format. Health Connect
-     * access and onboarding belong to this phone, not the archive: a backup made while connected
-     * must not switch reading on here, and she is restoring from inside the app, so she stays
-     * onboarded.
+     * Replace everything with the archive's contents. Refuses a newer format. This phone's own
+     * state (`device_state`) isn't replaced or taken from the archive ([ExportingPhone]): a backup
+     * made while connected must not switch reading on here, and she is restoring from inside the
+     * app, so she stays onboarded.
      */
     suspend fun restore(backup: KeelBackup): Summary = withContext(Dispatchers.IO) {
         if (backup.version > CURRENT_VERSION) throw UnsupportedBackupVersionException(backup.version)
-        val here = main.backup().profiles().filter { it.deletedAt == null }
-        val connectedHere = here.any { it.healthConnected }
-        val onboardedHere = here.mapNotNull { it.onboardingCompletedAt }.minOrNull()
 
         // A backup from an earlier build, or from an iPhone, holds random built-in ids: give them
         // the ids every phone uses, with the check-ins still linked. Her chip choices come from the
@@ -93,7 +99,8 @@ class BackupService(
         ).rows
         main.backup().replaceAll(
             RecordSnapshot(
-                profiles = backup.profiles.map { it.copy(healthConnected = connectedHere, onboardingCompletedAt = onboardedHere) },
+                // Her profile on the id every phone gives it, one per account (P1d).
+                profiles = NaturalKeyMerge.profiles(backup.profiles).rows,
                 symptoms = ids.symptoms,
                 checkIns = backup.checkIns,
                 // A link whose check-in or symptom isn't in the archive is skipped.

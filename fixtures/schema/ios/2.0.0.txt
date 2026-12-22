@@ -65,6 +65,9 @@ entity DailySummary
   attribute syncStatusRaw: String
   attribute text: String
   attribute updatedAt: Date
+entity DeviceState
+  attribute healthKitAuthorized: Bool
+  attribute onboardingCompletedAt: Optional<Date> optional
 entity HealthActivitySample
   attribute activityID: String
   attribute amount: Double
@@ -177,28 +180,23 @@ entity SymptomChoice
   attribute syncStatusRaw: String
   attribute updatedAt: Date
 entity UserProfile
-  attribute appVersion: Optional<String> optional
   attribute appleUserID: Optional<String> optional
   attribute birthYear: Optional<Int> optional
   attribute createdAt: Date
   attribute deletedAt: Optional<Date> optional
-  attribute deviceModel: Optional<String> optional
   attribute email: Optional<String> optional
   attribute firstName: String
-  attribute healthKitAuthorized: Bool
   attribute hysterectomyRaw: Optional<String> optional
   attribute hysterectomyYear: Optional<Int> optional
   attribute id: UUID
   attribute lastName: Optional<String> optional
-  attribute localeID: Optional<String> optional
+  attribute legacyHealthKitAuthorized: Bool was healthKitAuthorized
+  attribute legacyOnboardingCompletedAt: Optional<Date> optional was onboardingCompletedAt
   attribute mobile: Optional<String> optional
-  attribute onboardingCompletedAt: Optional<Date> optional
-  attribute osVersion: Optional<String> optional
   attribute ownerID: String
   attribute pathwayRaw: Optional<String> optional
   attribute periodsNotApplicableReason: Optional<String> optional
   attribute region: Optional<String> optional
   attribute syncStatusRaw: String
-  attribute timeZoneID: Optional<String> optional
   attribute trackingStartDate: Date
   attribute updatedAt: Date

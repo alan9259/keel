@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes fixtures/sync/natural-keys.json (docs/supabase-migration-plan.md, P1c).
+"""Writes fixtures/sync/natural-keys.json (docs/supabase-migration-plan.md, P1c and P1d).
 
 A per-day record's id is a name-based UUID (version 5, RFC 4122) of its natural key, so two phones
 logging the same dose, activity or period day give it the same id and sync makes it one record:
@@ -10,6 +10,10 @@ logging the same dose, activity or period day give it the same id and sync makes
 
 <day> is the calendar date as the phone reads it, yyyy-MM-dd. Her account isn't in the key, so
 signing in never changes an id; the server keys rows by owner and id.
+
+Her profile is one per account, so its key has no fields (P1d, R12):
+
+    user-profile
 
 Python's own uuid5 makes the fixture, so neither app's code checks itself: both suites derive every
 id from these fields and must match it exactly. Run it after changing the keys:
@@ -53,8 +57,10 @@ fixture = {
     "medicationLogs": [entry(d, f"medication-log|{d['medicationID'].upper()}|{d['day']}|{d['slot'] or ''}") for d in doses],
     "activityLogs": [entry(a, f"activity-log|{a['activityID']}|{a['day']}") for a in activities],
     "cycleEntries": [entry(c, f"cycle-entry|{c['type']}|{c['day']}") for c in cycle],
+    "profile": entry({}, "user-profile"),
 }
 repo = pathlib.Path(__file__).resolve().parents[2]
 out = repo / "fixtures/sync/natural-keys.json"
 out.write_text(json.dumps(fixture, indent=2) + "\n")
-print(f"{out.relative_to(repo)}: {sum(len(v) for v in fixture.values() if isinstance(v, list))} keys")
+keys = sum(len(v) for v in fixture.values() if isinstance(v, list)) + 1
+print(f"{out.relative_to(repo)}: {keys} keys")

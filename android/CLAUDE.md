@@ -167,6 +167,12 @@ create_account, pathway, health, ready). For a truly fresh start:
   phone reads it. Write them through their repository, which brings back a removed record with that
   id rather than adding one (a second row with the same id would break sync). Records from earlier
   builds get their id at launch and on restore (`NaturalKeyMerge`); a name-based id is never changed.
+- **Her profile vs this phone** (plan P1d). The profile is hers and syncs, always on
+  `NaturalKeys.PROFILE_ID` (one per account). Whether she finished onboarding here and whether she
+  connected Health Connect here are this phone's: `DeviceStateEntity` (`device_state`, one row, no
+  owner, never synced, kept by a restore, cleared by "Delete all my data"). Read and write both
+  through `UserRepository` (`onboardingCompletedAt()`, `healthConnected()`), never on the profile.
+  The phone's details (model, OS, app version) aren't stored: a backup writes the current ones.
 - **Databases never get deleted to get past a failed open** (P1a, 20 Dec 2026). AndroidX deletes a
   file SQLite calls corrupt and Room starts empty (reproduced: a damaged header on keel-main.db
   opened Keel at onboarding with everything gone). Both databases go through

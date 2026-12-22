@@ -42,12 +42,15 @@ final class BackupRoundTripTests: XCTestCase {
 
     // MARK: Apple Health connection is per-device, not restored from the archive
 
-    /// Builds a backup payload from a store whose profile was connected to Apple Health.
+    /// Builds a backup payload from a phone connected to Apple Health.
     private func connectedBackupData() throws -> Data {
         let source = TestStore.makeContext()
-        source.insert(UserProfile(firstName: "Mischa", healthKitAuthorized: true, ownerID: TestStore.ownerID()))
+        source.insert(UserProfile(firstName: "Mischa", ownerID: TestStore.ownerID()))
+        source.insert(DeviceState(healthKitAuthorized: true))
         try source.save()
-        return try BackupService.exportData(context: source)
+        let data = try BackupService.exportData(context: source)
+        XCTAssertEqual(try BackupService.decode(data).profiles.first?.healthKitAuthorized, true)   // it says so
+        return data
     }
 
     /// Regression: restoring a backup made while connected onto a fresh install used to
@@ -59,21 +62,22 @@ final class BackupRoundTripTests: XCTestCase {
 
         let profile = try fresh.fetch(FetchDescriptor<UserProfile>()).first
         XCTAssertEqual(profile?.firstName, "Mischa")          // her profile still restores
-        XCTAssertEqual(profile?.healthKitAuthorized, false)   // but not the device's Health grant
+        XCTAssertFalse(UserRepository(context: fresh, ownerID: TestStore.ownerID).healthKitAuthorized)   // but not the device's Health grant
     }
 
     /// Restoring on a device that is already connected keeps it connected.
     func testRestoreKeepsThisDevicesExistingConnection() throws {
         let device = TestStore.makeContext()
-        device.insert(UserProfile(firstName: "Mischa", healthKitAuthorized: true, ownerID: TestStore.ownerID()))
+        device.insert(UserProfile(firstName: "Mischa", ownerID: TestStore.ownerID()))
+        device.insert(DeviceState(healthKitAuthorized: true))
         try device.save()
 
         let source = TestStore.makeContext()
-        source.insert(UserProfile(firstName: "Mischa", healthKitAuthorized: false, ownerID: TestStore.ownerID()))
+        source.insert(UserProfile(firstName: "Mischa", ownerID: TestStore.ownerID()))
         try source.save()
         try BackupService.restore(data: try BackupService.exportData(context: source), into: device)
 
-        XCTAssertEqual(try device.fetch(FetchDescriptor<UserProfile>()).first?.healthKitAuthorized, true)
+        XCTAssertTrue(UserRepository(context: device, ownerID: TestStore.ownerID).healthKitAuthorized)
     }
 
     // MARK: Medicine settings

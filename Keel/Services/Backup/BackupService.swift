@@ -41,11 +41,13 @@ enum BackupService {
             try context.fetch(FetchDescriptor<T>())
         }
 
+        // What the profile carries about the phone is this phone's, now (plan R5).
+        let phone = ExportingPhone.current(in: context)
         return KeelBackup(
             version: currentVersion,
             exportedAt: .now,
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0",
-            profiles: try all(UserProfile.self).map(ProfileDTO.init),
+            profiles: try all(UserProfile.self).map { ProfileDTO($0, phone: phone) },
             symptoms: try all(Symptom.self).map(SymptomDTO.init),
             checkIns: try all(CheckIn.self).map(CheckInDTO.init),
             checkInSymptoms: try all(CheckInSymptom.self).map(CheckInSymptomDTO.init),
@@ -138,26 +140,16 @@ enum BackupService {
     }
 
     private static func replaceAll(with backup: KeelBackup, in context: ModelContext) throws -> Summary {
-        // Apple Health access belongs to this device (its HealthKit grant), not to the
-        // archive. Keep whatever this device has now: restoring a "connected" backup onto
-        // a fresh install must not switch syncing on, or the next foreground sync would
-        // raise the HealthKit prompt without her tapping Connect.
-        let profilesHere = try context.fetch(FetchDescriptor<UserProfile>()).filter { $0.deletedAt == nil }
-        let healthConnectedHere = profilesHere.contains { $0.healthKitAuthorized }
-        // Likewise onboarding: she's restoring from inside the app, so she has onboarded
-        // here. Keep this phone's record so the restore doesn't send her back to it.
-        let onboardedHere = profilesHere.compactMap(\.onboardingCompletedAt).min()
-
+        // This phone's own state (`DeviceState`) isn't wiped or taken from the archive: Apple
+        // Health access belongs to this phone's HealthKit grant, so restoring a "connected"
+        // backup onto a fresh install must not switch syncing on (the next foreground sync
+        // would raise the HealthKit prompt without her tapping Connect), and she's restoring
+        // from inside the app, so she stays onboarded here. Nor are the archive's phone details.
         try wipeAll(context)
 
         // Insert parents first so relationships can be resolved by id.
         for dto in backup.symptoms { context.insert(dto.model()) }
-        for dto in backup.profiles {
-            let profile = dto.model()
-            profile.healthKitAuthorized = healthConnectedHere
-            profile.onboardingCompletedAt = onboardedHere
-            context.insert(profile)
-        }
+        for dto in backup.profiles { context.insert(dto.model()) }
         for dto in backup.cycleEntries { context.insert(dto.model()) }
         for dto in backup.insights { context.insert(dto.model()) }
         for dto in backup.activityLogs { context.insert(dto.model()) }
@@ -228,6 +220,7 @@ enum BackupService {
     /// (not batch `delete(model:)`) in child→parent order, because a batch delete
     /// trips SwiftData's mandatory nullify-inverse constraint between
     /// `CheckInSymptom` and `CheckIn`. Individual deletes honour the cascade rules.
+    /// Every record of hers. Not this phone's own state (`DeviceState`), which a restore keeps.
     static func wipeAll(_ context: ModelContext) throws {
         func purge<T: PersistentModel>(_ type: T.Type) throws {
             for object in try context.fetch(FetchDescriptor<T>()) { context.delete(object) }
@@ -251,5 +244,18 @@ enum BackupService {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd-HHmm"
         return f.string(from: .now)
+    }
+}
+
+extension ExportingPhone {
+    /// This phone, now: its Apple Health connection (`DeviceState`) and its current details.
+    @MainActor
+    static func current(in context: ModelContext) -> ExportingPhone {
+        ExportingPhone(
+            healthKitAuthorized: (try? context.fetch(FetchDescriptor<DeviceState>()).first)?.healthKitAuthorized ?? false,
+            localeID: DeviceContext.localeID, timeZoneID: DeviceContext.timeZoneID,
+            appVersion: DeviceContext.appVersion, deviceModel: DeviceContext.deviceModel,
+            osVersion: DeviceContext.osVersion
+        )
     }
 }

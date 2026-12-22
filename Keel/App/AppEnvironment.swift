@@ -36,7 +36,7 @@ final class AppEnvironment {
     /// Biometric app lock (Face ID / Touch ID, device passcode fallback).
     let lock: AppLockService
     let treatments: TreatmentCatalogService
-    /// She has finished onboarding on this phone. Mirrors `UserProfile.onboardingCompletedAt`
+    /// She has finished onboarding on this phone. Mirrors `DeviceState.onboardingCompletedAt`
     /// (the source of truth, in the database) so routing can observe it.
     private(set) var hasCompletedOnboarding = false
     /// She tapped the daily check-in reminder: `MainView` opens a new check-in for today
@@ -95,18 +95,21 @@ final class AppEnvironment {
         notifications.registerCategories()
         notificationCoordinator.env = self
         notifications.setDelegate(notificationCoordinator)
-        // Upgrading from a build that kept the flag in the Keychain: her profile is here,
-        // so she has onboarded; carry it over rather than send her through it again. An
+        // Builds up to 61 kept this phone's onboarding date and Health connection on her
+        // profile: move them to this phone's own record before anything reads them (plan R5).
+        if (try? UserRepository.adoptDeviceState(in: context)) == true { try? context.save() }
+        // Upgrading from a build that kept the flag in the Keychain (up to 52): her profile is
+        // here, so she has onboarded; carry it over rather than send her through it again. An
         // empty database with the old flag is a reinstall, which onboards afresh.
         if auth.hadLegacyOnboardedFlag, let profile = users.currentProfile(),
-           profile.onboardingCompletedAt == nil {
+           users.onboardingCompletedAt == nil {
             users.markOnboardingCompleted(at: profile.createdAt)
         }
-        hasCompletedOnboarding = users.currentProfile()?.onboardingCompletedAt != nil
+        hasCompletedOnboarding = users.onboardingCompletedAt != nil
     }
 
-    /// She finished onboarding: record it on her profile (so a reinstall, which deletes
-    /// the database, onboards again) and update the mirror.
+    /// She finished onboarding: record it for this phone in the database (so a reinstall,
+    /// which deletes the database, onboards again) and update the mirror.
     func markOnboarded() {
         users.markOnboardingCompleted(at: .now)
         hasCompletedOnboarding = true
@@ -227,7 +230,7 @@ final class AppEnvironment {
     /// Whether she has connected Apple Health (the app's own record of the Connect tap;
     /// HealthKit never reveals read grants). Re-read at each step of a sync so a
     /// Disconnect mid-sync takes effect.
-    private var isHealthConnected: Bool { users.currentProfile()?.healthKitAuthorized == true }
+    private var isHealthConnected: Bool { users.healthKitAuthorized }
 
     /// A forced sync ("Sync now", switching an item back on, a connect retry) that
     /// arrived while another sync was running. It runs once that one finishes, so the
@@ -253,6 +256,7 @@ final class AppEnvironment {
         deleteAll(Symptom.self)
         deleteAll(SymptomChoice.self)
         deleteAll(UserProfile.self)
+        deleteAll(DeviceState.self)        // onboarding and the Health connection, so she onboards again
         deleteAll(CycleEntry.self)
         deleteAll(Insight.self)
         deleteAll(ChatMessage.self)
@@ -272,7 +276,7 @@ final class AppEnvironment {
         // Everything else Keel kept in the Keychain too, including keys from earlier
         // builds (the old Sign in with Apple ID, the old onboarded flag).
         Keychain.removeAll()
-        hasCompletedOnboarding = false     // her profile (which held it) is gone
+        hasCompletedOnboarding = false     // this phone's record (which held it) is gone
     }
 
     /// Marks that this install has run, in UserDefaults (which, unlike the Keychain,
@@ -344,7 +348,7 @@ final class AppEnvironment {
             settings.healthReconnectOfferAnswered = false
         }
         return Self.healthOffer(status: status, hasOnboarded: true,
-                                connected: users.currentProfile()?.healthKitAuthorized == true,
+                                connected: users.healthKitAuthorized,
                                 connectAnswered: settings.healthConnectOfferDeclined,
                                 reconnectAnswered: settings.healthReconnectOfferAnswered)
     }
@@ -622,7 +626,7 @@ final class AppEnvironment {
     func shouldAskForReview(afterSaving mood: Mood, isNewEntry: Bool, now: Date = .now) -> Bool {
         ReviewPrompt.shouldAsk(.init(
             now: now,
-            onboardedAt: users.currentProfile()?.onboardingCompletedAt,
+            onboardedAt: users.onboardingCompletedAt,
             checkInDays: checkIns.trackingDayCount(startDate: now),
             savedMood: mood,
             isNewEntry: isNewEntry,

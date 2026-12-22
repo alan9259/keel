@@ -55,8 +55,8 @@ class KeelHealth(
     /** True while a sync is reading or importing. For tests, which wait for it. */
     val isSyncInFlight: Boolean get() = syncing
 
-    /** Whether she has connected (her profile's flag), re-read at each step so a Disconnect mid-sync counts. */
-    suspend fun isConnected(): Boolean = users.currentProfile()?.healthConnected == true
+    /** Whether she has connected (this phone's flag, plan R5), re-read at each step so a Disconnect mid-sync counts. */
+    suspend fun isConnected(): Boolean = users.healthConnected()
 
     val hasImportedData: Flow<Boolean> = imported.observeHasImportedData()
     suspend fun hasImportedData(): Boolean = imported.hasImportedData()

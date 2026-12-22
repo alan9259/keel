@@ -19,10 +19,12 @@ final class NaturalKeyTests: XCTestCase {
         struct Dose: Decodable { let medicationID: UUID; let day: String; let slot: String?; let id: UUID }
         struct Activity: Decodable { let activityID: String; let day: String; let id: UUID }
         struct Cycle: Decodable { let type: String; let day: String; let id: UUID }
+        struct Profile: Decodable { let key: String; let id: UUID }
         let namespace: UUID
         let medicationLogs: [Dose]
         let activityLogs: [Activity]
         let cycleEntries: [Cycle]
+        let profile: Profile
     }
 
     func testEveryIDMatchesTheSharedFixture() throws {
@@ -34,6 +36,8 @@ final class NaturalKeyTests: XCTestCase {
         }
         for a in f.activityLogs { XCTAssertEqual(NaturalKeys.activityLogID(activityID: a.activityID, day: a.day), a.id) }
         for c in f.cycleEntries { XCTAssertEqual(NaturalKeys.cycleEntryID(typeRaw: c.type, day: c.day), c.id) }
+        XCTAssertEqual(f.profile.key, "user-profile")   // her profile (P1d, R12)
+        XCTAssertEqual(NaturalKeys.profileID, f.profile.id)
     }
 
     /// The day as the phone reads it: a Sydney midnight is that day in Sydney, the day before in Perth.

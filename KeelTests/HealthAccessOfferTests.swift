@@ -133,12 +133,12 @@ final class HealthAccessOfferTests: XCTestCase {
         let offer6 = await env.checkHealthAccessOnLaunch()
 
         XCTAssertEqual(offer6, .reconnect)
-        XCTAssertEqual(env.users.currentProfile()?.healthKitAuthorized, true)
+        XCTAssertEqual(env.users.healthKitAuthorized, true)
 
         env.answerHealthOffer(.reconnect)                     // she continued (or not)
         let offer7 = await env.checkHealthAccessOnLaunch()
         XCTAssertEqual(offer7, .none)
-        XCTAssertEqual(env.users.currentProfile()?.healthKitAuthorized, true)
+        XCTAssertEqual(env.users.healthKitAuthorized, true)
     }
 
     /// Regression (review): on launch the background sync ran first and cleared the
@@ -163,7 +163,7 @@ final class HealthAccessOfferTests: XCTestCase {
         await waitForSync()
         XCTAssertEqual(source.authorizationRequests, 0)
         XCTAssertEqual(source.snapshotReads, 1)
-        XCTAssertEqual(env.users.currentProfile()?.healthKitAuthorized, true)
+        XCTAssertEqual(env.users.healthKitAuthorized, true)
         XCTAssertTrue(env.hasImportedHealthData)
     }
 

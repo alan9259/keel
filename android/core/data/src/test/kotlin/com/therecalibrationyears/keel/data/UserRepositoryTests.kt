@@ -1,6 +1,7 @@
 package com.therecalibrationyears.keel.data
 
 import com.therecalibrationyears.keel.data.db.MainDatabase
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.Pathway
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -42,8 +43,8 @@ class UserRepositoryTests {
         assertEquals("local-TEST", created.ownerID)
         assertEquals(created.id.uppercase(), created.id)
         assertEquals(clock.instant, created.trackingStartDate)
-        assertEquals("en_AU", created.localeID) // device context stamped
-        assertEquals("Android 16 (API 36)", created.osVersion)
+        assertEquals("AU", created.region) // her region stamped; the phone's other details aren't stored (plan R5)
+        assertEquals(NaturalKeys.PROFILE_ID, created.id) // every phone gives her profile this id (plan R12)
 
         clock.advanceSeconds(60)
         val updated = repo.upsertProfile("Mischa", email = null, appleUserID = null)
@@ -106,16 +107,19 @@ class UserRepositoryTests {
     @Test fun setHealthConnectedPersists() = runBlocking {
         repo.upsertProfile(firstName = "Mischa", email = null, appleUserID = null)
         repo.setHealthConnected(true)
-        assertEquals(true, repo.currentProfile()?.healthConnected)
+        assertEquals(true, repo.healthConnected())
         repo.setHealthConnected(false)
-        assertEquals(false, repo.currentProfile()?.healthConnected)
+        assertEquals(false, repo.healthConnected())
     }
 
-    /** Port of HealthSyncGatingTests.testSetHealthKitAuthorizedCreatesProfileWhenMissing. */
-    @Test fun setHealthConnectedCreatesAProfileRatherThanDropIt() = runBlocking {
+    /**
+     * Port of HealthSyncGatingTests.testSetHealthKitAuthorizedPersistsWithNoProfile: it's this
+     * phone's (`device_state`, plan R5), so it needs no profile.
+     */
+    @Test fun setHealthConnectedPersistsWithNoProfile() = runBlocking {
         repo.setHealthConnected(true)
-        assertEquals(true, repo.currentProfile()?.healthConnected)
-        assertEquals(UserRepository.DEFAULT_FIRST_NAME, repo.currentProfile()?.firstName)
+        assertEquals(true, userRepository(db, clock).healthConnected())
+        assertNull(repo.currentProfile())
     }
 
     /** Port of OnboardingStateTests.testMarkingAgainKeepsTheFirstDate. */
@@ -123,19 +127,20 @@ class UserRepositoryTests {
         val first = clock.instant
         repo.markOnboardingCompleted(first)
         repo.markOnboardingCompleted(first.plusSeconds(86_400))
-        assertEquals(first, repo.currentProfile()?.onboardingCompletedAt)
+        assertEquals(first, repo.onboardingCompletedAt())
     }
 
-    /** Port of OnboardingStateTests.testMarkingWithNoProfileCreatesOne. */
-    @Test fun markingWithNoProfileCreatesOne() = runBlocking {
+    /** Port of OnboardingStateTests.testMarkingWithNoProfileStillRecordsIt. */
+    @Test fun markingWithNoProfileStillRecordsIt() = runBlocking {
         repo.markOnboardingCompleted()
-        assertNotNull(repo.currentProfile()?.onboardingCompletedAt)
+        assertNotNull(repo.onboardingCompletedAt())
+        assertNull(repo.currentProfile())
     }
 
     /** Port of OnboardingStateTests.testAProfileAloneIsNotOnboarded (quit midway). */
     @Test fun aProfileAloneIsNotOnboarded() = runBlocking {
         repo.upsertProfile("Mischa", null, null)
-        assertNull(repo.currentProfile()?.onboardingCompletedAt)
+        assertNull(repo.onboardingCompletedAt())
     }
 
     /** Two quick taps on Continue must not create two profiles. */
