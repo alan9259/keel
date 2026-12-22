@@ -6,6 +6,7 @@ import com.therecalibrationyears.keel.domain.CycleDay
 import com.therecalibrationyears.keel.domain.CycleEntryType
 import com.therecalibrationyears.keel.domain.CyclePhase
 import com.therecalibrationyears.keel.domain.CycleStats
+import com.therecalibrationyears.keel.domain.EntryDays
 import com.therecalibrationyears.keel.domain.FlowLevel
 import com.therecalibrationyears.keel.domain.KeelClock
 import com.therecalibrationyears.keel.domain.NaturalKeys
@@ -32,7 +33,7 @@ class CycleRepository(
     private fun dayOf(entry: CycleEntryEntity): LocalDate = entry.date.atZone(clock.zone()).toLocalDate()
 
     /** Every live entry as (her day, type and level), oldest first, kept up to date. */
-    fun observeDays(): Flow<List<Pair<LocalDate, CycleDay>>> = dao.observeLive().map { list -> list.map { dayOf(it) to it.day } }
+    fun observeDays(): Flow<List<Pair<LocalDate, CycleDay>>> = dao.observeLive().map { list -> list.map { dayOf(it) to it.cycleDay } }
 
     /** Entries from [from] to [to], both days included. */
     suspend fun entries(from: LocalDate, to: LocalDate): List<CycleEntryEntity> = dao.liveBetween(start(from), start(to.plusDays(1)))
@@ -43,7 +44,7 @@ class CycleRepository(
     suspend fun giveRecordsTheirIds() = writes.withLock {
         val plan = NaturalKeyMerge.plan(
             dao.all(), id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { e, id -> e.copy(id = id) },
-            key = { NaturalKeys.cycleEntryId(it.typeRaw, dayOf(it)) },
+            key = { NaturalKeys.cycleEntryId(it.typeRaw, EntryDays.dayOf(it.day, it.date, clock.zone())) },
         )
         if (plan.changesAnything) dao.renumber(plan.deleted, plan.renumbered)
     }
@@ -81,7 +82,7 @@ class CycleRepository(
      * a stray spotting day never starts a "cycle" (spotting still shows on the timeline).
      */
     suspend fun stats(lookbackDays: Int = 400, today: LocalDate = today()): CycleStats =
-        CycleStats.fromEntries(entries(today.minusDays(lookbackDays.toLong()), today).map { dayOf(it) to it.day })
+        CycleStats.fromEntries(entries(today.minusDays(lookbackDays.toLong()), today).map { dayOf(it) to it.cycleDay })
 
     /** The start of the current cycle: the anchor for "Day N", the estimate and the phase. */
     suspend fun cycleStart(before: LocalDate): LocalDate? = stats(today = before).currentCycleStart(before)
@@ -93,16 +94,15 @@ class CycleRepository(
 
     /**
      * A new period day, on its key's id (plan P1c), so a second phone marking it makes the same
-     * record. One from before (unmarked, or on another day boundary after a time zone change) comes
-     * back onto this day.
+     * record. One from before (unmarked) comes back.
      */
     private suspend fun newEntry(day: LocalDate, level: FlowLevel, now: Instant): CycleEntryEntity {
         val id = NaturalKeys.cycleEntryId(CycleEntryType.PERIOD_START.raw, day)
         return dao.byId(id)?.copy(
-            date = start(day), typeRaw = CycleEntryType.PERIOD_START.raw, flowLevelRaw = level.raw, sourceRaw = MANUAL,
+            date = start(day), day = day.toString(), typeRaw = CycleEntryType.PERIOD_START.raw, flowLevelRaw = level.raw, sourceRaw = MANUAL,
             deletedAt = null, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw,
         ) ?: CycleEntryEntity(
-            id = id, date = start(day), typeRaw = CycleEntryType.PERIOD_START.raw,
+            id = id, date = start(day), day = day.toString(), typeRaw = CycleEntryType.PERIOD_START.raw,
             flowLevelRaw = level.raw, sourceRaw = MANUAL, ownerID = ownerId(), createdAt = now, updatedAt = now,
         )
     }

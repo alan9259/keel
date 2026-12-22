@@ -109,7 +109,7 @@ extension CheckInSymptom: RemoteMappable {
 extension CycleEntry: RemoteMappable {
     static var recordType: String { RecordType.cycleEntry }
     func remoteFields() -> [String: RemoteValue] {
-        var f: [String: RemoteValue] = ["date": .date(date), "typeRaw": .string(typeRaw),
+        var f: [String: RemoteValue] = ["date": .date(date), "day": .string(day), "typeRaw": .string(typeRaw),
                                         "sourceRaw": .string(sourceRaw)]
         if let flowLevelRaw { f["flowLevelRaw"] = .string(flowLevelRaw) }
         return f
@@ -155,6 +155,7 @@ extension MedicationLog: RemoteMappable {
     func remoteFields() -> [String: RemoteValue] {
         var f: [String: RemoteValue] = [
             "date": .date(date),
+            "day": .string(day),
             "taken": .bool(taken),
         ]
         if let medicationID { f["medicationID"] = .uuid(medicationID) }
@@ -182,6 +183,7 @@ extension ActivityLog: RemoteMappable {
     func remoteFields() -> [String: RemoteValue] {
         [
             "date": .date(date),
+            "day": .string(day),
             "activityID": .string(activityID),
             "amount": .double(amount),
             "sourceRaw": .string(sourceRaw),
@@ -351,21 +353,33 @@ struct RemoteApplier {
         }
     }
 
+    /// A dose's, activity's or period day's day and date from the server (plan P1e): its day,
+    /// starting where that day starts on this phone. Without one, the day worked out from its date
+    /// as for a record an earlier build wrote.
+    private func dayAndDate(_ r: RemoteRecord) -> (day: String?, date: Date?) {
+        if let day = r.fields["day"]?.asString, let start = EntryDays.start(of: day) { return (day, start) }
+        guard let date = r.fields["date"]?.asDate else { return (nil, nil) }
+        let day = EntryDays.dayOfEarlierRecord(date)
+        return (day, EntryDays.start(of: day) ?? date)
+    }
+
     private func applyCycleEntry(_ r: RemoteRecord) {
         let id = r.id
         let type = CycleEntryType(rawValue: r.fields["typeRaw"]?.asString ?? "") ?? .flow
         let source = DataSource(rawValue: r.fields["sourceRaw"]?.asString ?? "") ?? .manual
         let flowLevel = r.fields["flowLevelRaw"]?.asString.flatMap(FlowLevel.init(rawValue:))
+        let (day, date) = dayAndDate(r)
         if let existing = fetchByID(FetchDescriptor<CycleEntry>(predicate: #Predicate { $0.id == id })) {
             guard !isStale(existing, r) else { return }
-            if let d = r.fields["date"]?.asDate { existing.date = d }
+            if let date { existing.date = date }
+            if let day { existing.day = day }
             existing.typeRaw = type.rawValue
             existing.flowLevelRaw = flowLevel?.rawValue
             existing.source = source
             applyEnvelope(r, to: existing)
         } else {
             let e = CycleEntry(
-                id: id, date: r.fields["date"]?.asDate ?? r.createdAt, type: type,
+                id: id, date: date ?? r.createdAt, day: day, type: type,
                 flowLevel: flowLevel, source: source,
                 ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
                 deletedAt: r.deletedAt, syncStatus: .synced
@@ -439,16 +453,18 @@ struct RemoteApplier {
         let med = r.fields["medicationID"]?.asUUID.flatMap { mid in
             fetchByID(FetchDescriptor<Medication>(predicate: #Predicate { $0.id == mid }))
         }
+        let (day, date) = dayAndDate(r)
         if let existing = fetchByID(FetchDescriptor<MedicationLog>(predicate: #Predicate { $0.id == id })) {
             guard !isStale(existing, r) else { return }
-            if let d = r.fields["date"]?.asDate { existing.date = d }
+            if let date { existing.date = date }
+            if let day { existing.day = day }
             existing.taken = r.fields["taken"]?.asBool ?? existing.taken
             existing.slot = r.fields["slot"]?.asString
             existing.medication = med
             applyEnvelope(r, to: existing)
         } else {
             let log = MedicationLog(
-                id: id, date: r.fields["date"]?.asDate ?? r.createdAt,
+                id: id, date: date ?? r.createdAt, day: day,
                 slot: r.fields["slot"]?.asString,
                 taken: r.fields["taken"]?.asBool ?? false, medication: med,
                 ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
@@ -486,20 +502,22 @@ struct RemoteApplier {
 
     private func applyActivityLog(_ r: RemoteRecord) {
         let id = r.id
-        let date = r.fields["date"]?.asDate ?? r.createdAt
+        let (day, pulledDate) = dayAndDate(r)
+        let date = pulledDate ?? r.createdAt
         let activityID = r.fields["activityID"]?.asString ?? ""
         let amount = r.fields["amount"]?.asDouble ?? 0
         let source = r.fields["sourceRaw"]?.asString.flatMap(DataSource.init(rawValue:)) ?? .manual
         if let existing = fetchByID(FetchDescriptor<ActivityLog>(predicate: #Predicate { $0.id == id })) {
             guard !isStale(existing, r) else { return }
             existing.date = date
+            if let day { existing.day = day }
             existing.activityID = activityID
             existing.amount = amount
             existing.source = source
             applyEnvelope(r, to: existing)
         } else {
             let m = ActivityLog(
-                id: id, date: date, activityID: activityID, amount: amount, source: source,
+                id: id, date: date, day: day, activityID: activityID, amount: amount, source: source,
                 ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
                 deletedAt: r.deletedAt, syncStatus: .synced
             )

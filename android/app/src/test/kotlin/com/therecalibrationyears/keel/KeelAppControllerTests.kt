@@ -95,10 +95,13 @@ class KeelAppControllerTests {
     }
 
     /** A launch of the app over the same stored data. */
-    /** A fixed Sydney clock, so "today" doesn't depend on when the test runs. */
+    /** Where the phone is: Sydney, unless a test flies her somewhere. */
+    private var phoneZone: ZoneId = ZoneId.of("Australia/Sydney")
+
+    /** A fixed clock, so "today" doesn't depend on when the test runs. */
     private val clock = object : KeelClock {
-        override fun now(): Instant = Instant.parse("2026-10-21T01:00:00Z") // 12:00 in Sydney
-        override fun zone(): ZoneId = ZoneId.of("Australia/Sydney")
+        override fun now(): Instant = Instant.parse("2026-10-21T01:00:00Z") // 12:00 in Sydney, 9:00 in Perth
+        override fun zone(): ZoneId = phoneZone
     }
 
     /** Reminders armed by the app under test (no alarm service needed). */
@@ -157,6 +160,7 @@ class KeelAppControllerTests {
                 com.therecalibrationyears.keel.data.HealthRepository(health, clock),
                 users, settings, clock, scope, retryDelays = emptyList(),
             ),
+            entryDays = db.entryDays(),
         )
     }
 
@@ -312,6 +316,33 @@ class KeelAppControllerTests {
         app.onForeground()
         withTimeout(5_000) { while (db.medications().observeLiveLogs().first().isEmpty()) delay(20) }
         assertEquals(med.id, db.medications().observeLiveLogs().first().single().medicationID)
+    }
+
+    /**
+     * Plan P1e (R6): Keel launching in another time zone, or her coming back to it in one, keeps
+     * her entries on their days. Regression: Wednesday's auto-logged dose (logged at Sydney's
+     * midnight) read as Tuesday's in Perth, so auto-log logged Wednesday's again.
+     */
+    @Test fun herEntriesStayOnTheirDaysWhenKeelOpensInAnotherTimeZone() = runBlocking {
+        val app = launch()
+        app.medicationsActions.add(
+            TreatmentDraft(name = "Magnesium", kind = TreatmentKind.SUPPLEMENT, autoLogDoses = true, schedule = DoseSchedule(slots = listOf(DoseSlot(hour = 8)))),
+        )
+        val wednesday = LocalDate.of(2026, 10, 21)
+        val sydney = phoneZone
+        val perth = ZoneId.of("Australia/Perth")
+
+        phoneZone = perth
+        val later = launch()
+        later.bootstrap()
+        later.awaitLaunchWork()
+        val log = db.medications().observeLiveLogs().first().single()
+        assertEquals(wednesday.toString() to wednesday.atStartOfDay(perth).toInstant(), log.day to log.date)
+        assertTrue("Wednesday's dose is already logged", later.autoLogTodaysDoses().isEmpty())
+
+        phoneZone = sydney
+        later.keepEntriesOnTheirDays() // coming back to Keel (onForeground)
+        assertEquals(wednesday.atStartOfDay(sydney).toInstant(), db.medications().observeLiveLogs().first().single().date)
     }
 
     /** A reboot, a clock change or the daily top-up re-arms reminders and logs nothing (D22). */

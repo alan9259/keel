@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel
 
+import com.therecalibrationyears.keel.data.db.EntryDaysDao
 import com.therecalibrationyears.keel.data.ActivityRepository
 import com.therecalibrationyears.keel.data.CheckInRepository
 import com.therecalibrationyears.keel.data.CycleRepository
@@ -130,6 +131,8 @@ class KeelAppController(
     val health: KeelHealth,
     /** Opens Health Connect's page for what Keel may read. */
     private val manageHealthAccess: () -> Unit = {},
+    /** Keeps her doses, activities and period days on their days where the phone is (plan P1e). */
+    private val entryDays: EntryDaysDao,
 ) : OnboardingActions {
 
     private var launchWork: Job? = null
@@ -148,9 +151,10 @@ class KeelAppController(
         scope.launch { lock.load() }
         launchWork = scope.launch {
             symptoms.syncBuiltIns()
-            // Doses, activities and period days from earlier builds get their key's id, and two for
-            // one key become one (plan P1c); her profile goes on the id every phone gives it (P1d).
-            // Before anything reads them.
+            // Doses, activities and period days from earlier builds get their day (P1e), then their
+            // key's id, and two for one key become one (P1c); her profile goes on the id every phone
+            // gives it (P1d). Before anything reads them.
+            keepEntriesOnTheirDays()
             users.giveProfileItsId()
             medications.giveRecordsTheirIds()
             activities.giveRecordsTheirIds()
@@ -166,15 +170,35 @@ class KeelAppController(
     /** Waits for [bootstrap]'s work (tests). */
     internal suspend fun awaitLaunchWork() = launchWork?.join()
 
+    /** The time zone her entries' dates were last put in ([keepEntriesOnTheirDays]). */
+    @Volatile private var entriesPlacedIn: ZoneId? = null
+
     /**
-     * Keel came to the foreground, the first time too: after the launch work, log today's
-     * arrived auto-log doses, top up the medication reminders (laid out a few weeks ahead, so
+     * Keeps every dose, activity and period day on the day she logged it for, where the phone is
+     * now (iOS `keepEntriesOnTheirDays`; plan P1e, R6): their dates move to the start of their days
+     * in this time zone, so after a flight Monday's dose is still Monday's and auto-log doesn't log
+     * it again. At launch, when she comes back to Keel, and when the time zone changes, Keel open
+     * or not ([RescheduleReceiver]); nothing to do unless the zone changed since last time.
+     */
+    suspend fun keepEntriesOnTheirDays() {
+        val zone = clock.zone()
+        if (zone == entriesPlacedIn) return
+        entryDays.keepOnTheirDays(zone)
+        entriesPlacedIn = zone
+    }
+
+    /**
+     * Keel came to the foreground, the first time too: after the launch work, keep her entries on
+     * their days if the time zone changed, log today's arrived auto-log doses, top up the medication reminders (laid out a few weeks ahead, so
      * opening the app extends them), and bring in new Health Connect data (only once she has
      * connected, at most every 30 minutes, so it never asks).
      */
     fun onForeground() {
         scope.launch {
             launchWork?.join()
+            // If she changed time zone while away, her entries stay on their days (P1e), before
+            // auto-log looks for today's doses.
+            keepEntriesOnTheirDays()
             autoLogTodaysDoses()
             reminders.refreshMedicationReminders()
             syncHealthData()

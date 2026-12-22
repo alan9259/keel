@@ -76,7 +76,7 @@ func link(_ n: Int, _ checkIn: Int, _ symptom: Int, _ severity: Int, source: Str
 }
 
 // Doses, activities and period days have their key's id (plan P1c): uuid5 of the key, with the day
-// as a Sydney calendar date. Written here independently of either app; both suites restore and export
+// as a Sydney calendar date. Each carries that day too (P1e), as 1.1.0 writes it. Written here independently of either app; both suites restore and export
 // the golden unchanged, so both derive the same ids. fixtures/sync/natural-keys.json has the format.
 let naturalKeys = UUID(uuidString: "D61EF20F-ABEB-4418-B95E-5ED08F056462")!
 func uuid5(_ namespace: UUID, _ name: String) -> UUID {
@@ -94,18 +94,18 @@ let sydneyDays: DateFormatter = {
 func key(_ parts: String...) -> UUID { uuid5(naturalKeys, parts.joined(separator: "|")) }
 
 func cycle(_ n: Int, _ date: Date, _ type: String, _ flow: String?, deleted: Date? = nil) -> CycleEntryDTO {
-    CycleEntryDTO(id: key("cycle-entry", type, sydneyDays.string(from: date)), date: date, typeRaw: type, flowLevelRaw: flow, sourceRaw: "manual",
+    CycleEntryDTO(id: key("cycle-entry", type, sydneyDays.string(from: date)), date: date, day: sydneyDays.string(from: date), typeRaw: type, flowLevelRaw: flow, sourceRaw: "manual",
                   ownerID: owner, createdAt: date, updatedAt: deleted ?? date, deletedAt: deleted, syncStatusRaw: "pendingUpload")
 }
 
 func dose(_ n: Int, _ date: Date, _ medicine: Int, slot: String?, deleted: Date? = nil) -> MedicationLogDTO {
     MedicationLogDTO(id: key("medication-log", u(medicine).uuidString, sydneyDays.string(from: date), slot ?? ""),
-                     date: date, slot: slot, taken: true, medicationID: u(medicine),
+                     date: date, day: sydneyDays.string(from: date), slot: slot, taken: true, medicationID: u(medicine),
                      ownerID: owner, createdAt: date, updatedAt: deleted ?? date, deletedAt: deleted, syncStatusRaw: "pendingUpload")
 }
 
 func activity(_ n: Int, _ date: Date, _ id: String, _ amount: Double, source: String = "manual", deleted: Date? = nil) -> ActivityLogDTO {
-    ActivityLogDTO(id: key("activity-log", id, sydneyDays.string(from: date)), date: date, activityID: id, amount: amount, sourceRaw: source,
+    ActivityLogDTO(id: key("activity-log", id, sydneyDays.string(from: date)), date: date, day: sydneyDays.string(from: date), activityID: id, amount: amount, sourceRaw: source,
                    ownerID: owner, createdAt: date, updatedAt: deleted ?? date, deletedAt: deleted, syncStatusRaw: "pendingUpload")
 }
 

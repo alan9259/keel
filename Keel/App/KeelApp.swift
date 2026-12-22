@@ -82,6 +82,9 @@ private struct ThemedRoot: View {
                     // Re-lock only if she was away past the grace window (checked first,
                     // so the gate is up before anything behind it does work).
                     env.lock.applyForeground()
+                    // If she changed time zone while away, her entries stay on their days (P1e),
+                    // before auto-log looks for today's doses.
+                    env.keepEntriesOnTheirDays()
                     // Fill in today's due doses for auto-log medicines on return.
                     env.autoLogTodaysDoses()
                     // Pull the latest from Apple Health each time she opens the app.

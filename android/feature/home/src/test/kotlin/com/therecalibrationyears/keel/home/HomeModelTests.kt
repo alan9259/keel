@@ -34,7 +34,7 @@ class HomeModelTests {
     )
 
     private fun taken(medId: String, day: LocalDate, slot: String? = null) = MedicationLogEntity(
-        id = "$medId-$day-$slot", date = day.atStartOfDay(zone).toInstant(), slot = slot, taken = true,
+        id = "$medId-$day-$slot", date = day.atStartOfDay(zone).toInstant(), day = day.toString(), slot = slot, taken = true,
         medicationID = medId, ownerID = "o", createdAt = Instant.EPOCH, updatedAt = Instant.EPOCH,
     )
 

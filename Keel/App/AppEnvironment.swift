@@ -106,6 +106,27 @@ final class AppEnvironment {
             users.markOnboardingCompleted(at: profile.createdAt)
         }
         hasCompletedOnboarding = users.onboardingCompletedAt != nil
+        // Her phone's time zone changed while Keel is open: keep every entry on its day (P1e).
+        NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.keepEntriesOnTheirDays() }
+        }
+    }
+
+    /// The time zone her entries' dates were last put in (`keepEntriesOnTheirDays`).
+    private var entriesPlacedIn: TimeZone?
+
+    /// Keeps every dose, activity and period day on the day she logged it for, where the phone is
+    /// now (plan P1e, R6): their dates move to the start of their days in this time zone, so after
+    /// a flight Monday's dose is still Monday's and auto-log doesn't log it again. At launch, when
+    /// she comes back to the app, and when the time zone changes while it's open; nothing to do
+    /// unless the zone changed since last time.
+    func keepEntriesOnTheirDays() {
+        NSTimeZone.resetSystemTimeZone()
+        // The calendar's zone, which every screen reads days in (it follows the default zone).
+        let zone = Calendar.current.timeZone
+        guard zone.identifier != entriesPlacedIn?.identifier else { return }
+        if (try? EntryDays.keepOnTheirDays(in: context)) == true { try? context.save() }
+        entriesPlacedIn = zone
     }
 
     /// She finished onboarding: record it for this phone in the database (so a reinstall,
@@ -123,8 +144,9 @@ final class AppEnvironment {
         CloudKitDebugProbe.start()
         #endif
         symptoms.syncBuiltIns()
-        // Doses, activities and period days from earlier builds get their key's id, and two for
-        // one key become one (plan P1c). Before anything reads them.
+        // Doses, activities and period days from earlier builds get their day (P1e), then their
+        // key's id, and two for one key become one (P1c). Before anything reads them.
+        keepEntriesOnTheirDays()
         if (try? NaturalKeys.giveRecordsTheirIDs(in: context)) == true { try? context.save() }
         // Backup exports and GP summary PDFs are copies of her data in the temp folder;
         // none is being shared at launch, so clear any left from last time.

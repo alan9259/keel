@@ -16,7 +16,8 @@ import SwiftData
 /// each built-in has its catalog id, and every check-in's links follow it. So does its per-day step
 /// (P1c): doses, activities and period days get their key's id, and the golden's two duplicates (a
 /// dose twice, water twice on a day) become one record each, the one `NaturalKeys.keptFirst` keeps.
-/// Her profile goes on the id every phone gives it (P1d). Its phone fields (the exporting phone's
+/// Each of them gets its day, the Sydney day it shows on (P1e). Her profile goes on the id every
+/// phone gives it (P1d). Its phone fields (the exporting phone's
 /// Health connection and details) aren't compared: an export writes this phone's own. Everything
 /// else is as that build left it. Run in Sydney time, the golden's, so the days are its.
 ///
@@ -64,6 +65,7 @@ final class UpgradeFixtureTests: XCTestCase {
             // Every shipped build recorded catalog version 2, so only the id step runs.
             UserDefaults.standard.set(SymptomCatalog.version, forKey: "keel.symptomCatalogVersion")
             SymptomRepository(context: container.mainContext, ownerID: { "" }).syncBuiltIns()
+            try EntryDays.keepOnTheirDays(in: container.mainContext)
             try NaturalKeys.giveRecordsTheirIDs(in: container.mainContext)
             try container.mainContext.save()
             let now = try BackupService.exportData(context: container.mainContext)
@@ -72,6 +74,36 @@ final class UpgradeFixtureTests: XCTestCase {
 
             let differences = try BackupComparison.differences(then, now, allowingNewFields: true)
             XCTAssertEqual(differences, [], "build \(build) lost or changed:\n" + differences.joined(separator: "\n"))
+        }
+    }
+
+    /// P1e: a shipped build's store first opened by today's build in another zone (she updated in
+    /// Perth) keeps each dose, activity and period day on the day she logged it in Sydney, worked
+    /// out from its date (`EntryDays.dayOfEarlierRecord`), with its date at the start of that day
+    /// in Perth.
+    func testEveryShippedBuildsEntriesKeepTheirDaysWhenFirstOpenedInAnotherZone() throws {
+        var sydney = Calendar(identifier: .gregorian)
+        sydney.timeZone = TimeZone(identifier: "Australia/Sydney")!
+        NSTimeZone.default = TimeZone(identifier: "Australia/Perth")!
+        for build in try shippedBuilds() {
+            let folder = try copyOfStores(in: fixtures.appendingPathComponent("\(build)", isDirectory: true))
+            guard case .opened(let container, _) = KeelSchema.openStores(in: folder) else {
+                XCTFail("build \(build)'s store didn't open"); continue
+            }
+            let context = container.mainContext
+            let before = try context.fetch(FetchDescriptor<MedicationLog>()).map { ($0.id, NaturalKeys.dayKey($0.date, calendar: sydney)) }
+                + context.fetch(FetchDescriptor<ActivityLog>()).map { ($0.id, NaturalKeys.dayKey($0.date, calendar: sydney)) }
+                + context.fetch(FetchDescriptor<CycleEntry>()).map { ($0.id, NaturalKeys.dayKey($0.date, calendar: sydney)) }
+            XCTAssertEqual(before.count, 24, "build \(build)")
+            XCTAssertTrue(try EntryDays.keepOnTheirDays(in: context), "build \(build)")
+            let after = Dictionary(uniqueKeysWithValues:
+                try context.fetch(FetchDescriptor<MedicationLog>()).map { ($0.id, ($0.day, $0.date)) }
+                + context.fetch(FetchDescriptor<ActivityLog>()).map { ($0.id, ($0.day, $0.date)) }
+                + context.fetch(FetchDescriptor<CycleEntry>()).map { ($0.id, ($0.day, $0.date)) })
+            for (id, day) in before {
+                XCTAssertEqual(after[id]?.0, day, "build \(build)")
+                XCTAssertEqual(after[id]?.1, EntryDays.start(of: day), "build \(build)")
+            }
         }
     }
 
@@ -194,7 +226,8 @@ final class UpgradeFixtureTests: XCTestCase {
                 if let other = kept[id], !NaturalKeys.keptFirst(candidate(row), candidate(other)) { continue }
                 kept[id] = row
             }
-            return unkeyed + kept.map { id, row in row.merging(["id": id.uuidString]) { $1 } }
+            // Each with its day (P1e): the Sydney day it shows on.
+            return (unkeyed + kept.map { id, row in row.merging(["id": id.uuidString]) { $1 } }).map { $0.merging(["day": day($0)]) { $1 } }
         }
         json["medicationLogs"] = try merged("medicationLogs") { row in
             (row["medicationID"] as? String).flatMap(UUID.init(uuidString:)).map {

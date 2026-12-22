@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
@@ -22,8 +23,16 @@ import kotlinx.coroutines.flow.Flow
 @Entity(tableName = "cycle_entry", indices = [Index("date")])
 data class CycleEntryEntity(
     @PrimaryKey val id: String,
-    /** Start of the local day. */
+    /** Start of the local day, on this phone. */
     val date: Instant,
+    /**
+     * The day it's for, yyyy-MM-dd: the date she logged it for, which it keeps on every phone and
+     * in every time zone (iOS `day`; plan P1e, R6). [date] is where that day starts on this phone,
+     * moved when the phone's time zone changes ([EntryDaysDao]). Empty only until the launch step
+     * fills it in for a row an earlier build wrote.
+     */
+    @ColumnInfo(defaultValue = "")
+    val day: String,
     val typeRaw: String,
     /** How heavy; null (a legacy period day) reads as a plain period (`unspecified`). */
     val flowLevelRaw: String? = null,
@@ -37,7 +46,7 @@ data class CycleEntryEntity(
 ) {
     val type: CycleEntryType get() = CycleEntryType.fromRaw(typeRaw)
     val flowLevel: FlowLevel get() = FlowLevel.fromRaw(flowLevelRaw)
-    val day: CycleDay get() = CycleDay(type, flowLevel)
+    val cycleDay: CycleDay get() = CycleDay(type, flowLevel)
 }
 
 @Dao

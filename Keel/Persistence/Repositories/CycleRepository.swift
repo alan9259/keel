@@ -78,19 +78,20 @@ struct CycleRepository: CycleRepositoring {
     }
 
     /// A new period day, on its key's id (plan P1c), so a second phone marking it makes the same
-    /// record. One from before (unmarked, or on another day boundary after a time zone change)
-    /// comes back onto this day. The caller saves.
+    /// record. One from before (unmarked) comes back. The caller saves.
     private func markPeriodDay(_ date: Date, level: FlowLevel) {
-        let id = NaturalKeys.cycleEntryID(typeRaw: CycleEntryType.periodStart.rawValue, day: NaturalKeys.dayKey(date))
+        let day = NaturalKeys.dayKey(date)
+        let id = NaturalKeys.cycleEntryID(typeRaw: CycleEntryType.periodStart.rawValue, day: day)
         if let earlier = NaturalKeys.cycleEntry(id, in: context) {
             earlier.date = date.startOfDay
+            earlier.day = day
             earlier.type = .periodStart
             earlier.flowLevel = level
             earlier.source = .manual
             earlier.deletedAt = nil
             earlier.touch()
         } else {
-            context.insert(CycleEntry(id: id, date: date.startOfDay, type: .periodStart,
+            context.insert(CycleEntry(id: id, date: date.startOfDay, day: day, type: .periodStart,
                                       flowLevel: level, source: .manual, ownerID: ownerID()))
         }
     }

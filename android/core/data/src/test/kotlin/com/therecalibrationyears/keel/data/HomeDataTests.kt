@@ -107,8 +107,8 @@ class HomeDataTests {
 
     @Test fun activityAmountsAreHerLocalDays() = runBlocking {
         val sydneyMidnight = Instant.parse("2026-10-20T13:00:00Z")
-        db.activityLogs().upsert(ActivityLogEntity("A1", sydneyMidnight, "sleep", 7.5, ownerID = "o", createdAt = sydneyMidnight, updatedAt = sydneyMidnight))
-        db.activityLogs().upsert(ActivityLogEntity("A2", sydneyMidnight, "water", 4.0, ownerID = "o", createdAt = sydneyMidnight, updatedAt = sydneyMidnight))
+        db.activityLogs().upsert(ActivityLogEntity("A1", sydneyMidnight, "2026-10-21", "sleep", 7.5, ownerID = "o", createdAt = sydneyMidnight, updatedAt = sydneyMidnight))
+        db.activityLogs().upsert(ActivityLogEntity("A2", sydneyMidnight, "2026-10-21", "water", 4.0, ownerID = "o", createdAt = sydneyMidnight, updatedAt = sydneyMidnight))
         val sleep = ActivityRepository(db.activityLogs(), clock).observeAmounts("sleep").first()
         assertEquals(listOf(today), sleep.map { it.day })
         assertEquals(7.5, sleep.single().amount, 0.0)

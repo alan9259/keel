@@ -40,22 +40,23 @@ enum ActivityLogs {
     }
 
     /// A new entry for an activity on a day, on its key's id (plan P1c), so a second phone saving
-    /// it makes the same record. One from before (removed, or on another day boundary after a time
-    /// zone change) comes back onto this day. The caller saves.
+    /// it makes the same record. One from before (removed) comes back. The caller saves.
     @discardableResult
     static func write(_ activityID: String, on day: Date, amount: Double, source: DataSource,
                       ownerID: String, in context: ModelContext) -> ActivityLog {
         let start = day.startOfDay
-        let id = NaturalKeys.activityLogID(activityID: activityID, day: NaturalKeys.dayKey(start))
+        let key = NaturalKeys.dayKey(start)
+        let id = NaturalKeys.activityLogID(activityID: activityID, day: key)
         if let earlier = NaturalKeys.activityLog(id, in: context) {
             earlier.date = start
+            earlier.day = key
             earlier.amount = amount
             earlier.source = source
             earlier.deletedAt = nil
             earlier.touch()
             return earlier
         }
-        let row = ActivityLog(id: id, date: start, activityID: activityID, amount: amount, source: source, ownerID: ownerID)
+        let row = ActivityLog(id: id, date: start, day: key, activityID: activityID, amount: amount, source: source, ownerID: ownerID)
         context.insert(row)
         return row
     }

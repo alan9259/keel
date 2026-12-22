@@ -58,7 +58,7 @@ class HealthImportTests {
     @Test fun importedSleepLandsInTheHealthStoreAndTheMergePrefersHers() = runBlocking {
         val manualDay = s.today.minusDays(1); val gapDay = s.today.minusDays(2); val staleDay = s.today.minusDays(3)
         val t = s.clock.now()
-        s.main.activityLogs().upsert(ActivityLogEntity("A1", s.start(manualDay), "sleep", 6.0, ownerID = "o", createdAt = t, updatedAt = t))
+        s.main.activityLogs().upsert(ActivityLogEntity("A1", s.start(manualDay), manualDay.toString(), "sleep", 6.0, ownerID = "o", createdAt = t, updatedAt = t))
         // A stale imported value (the iOS 13.2 hours bug) that Health Connect has since corrected.
         s.health.activity().upsertAll(listOf(HealthActivitySampleEntity("H1", s.start(staleDay), "sleep", 13.2, "o", t, t)))
 
@@ -211,8 +211,8 @@ class HealthImportPurgeTests {
         s.main.symptoms().upsert(SymptomEntity("S2", "Anxious", categoryRaw = "mood", ownerID = "o", createdAt = t, updatedAt = t))
         s.main.checkIns().upsertLink(CheckInSymptomEntity("L1", "C1", "S1", 2, sourceRaw = "healthKit", ownerID = "o", createdAt = t, updatedAt = t))
         s.main.checkIns().upsertLink(CheckInSymptomEntity("L2", "C1", "S2", 1, sourceRaw = "manual", ownerID = "o", createdAt = t, updatedAt = t))
-        s.main.cycle().upsert(CycleEntryEntity("Y1", s.start(s.today.minusDays(1)), "periodStart", "medium", "manual", "o", t, t))
-        s.main.cycle().upsert(CycleEntryEntity("Y2", s.start(s.today.minusDays(2)), "periodStart", "light", "healthKit", "o", t, t))
+        s.main.cycle().upsert(CycleEntryEntity("Y1", s.start(s.today.minusDays(1)), s.today.minusDays(1).toString(), "periodStart", "medium", "manual", "o", t, t))
+        s.main.cycle().upsert(CycleEntryEntity("Y2", s.start(s.today.minusDays(2)), s.today.minusDays(2).toString(), "periodStart", "light", "healthKit", "o", t, t))
         s.health.samples().upsertAll(
             listOf(
                 HealthSampleEntity("H1", "symptom.hot_flushes", d, 2.0, "severity", ownerID = "o", createdAt = t, updatedAt = t),
@@ -243,7 +243,7 @@ class HealthImportPurgeTests {
         val d = s.start(s.today)
         s.health.activity().upsertAll(listOf(HealthActivitySampleEntity("A1", d, "steps", 8000.0, "o", t, t)))
         s.health.samples().upsertAll(listOf(HealthSampleEntity("H1", "restingHeartRate", d, 62.0, "bpm", ownerID = "o", createdAt = t, updatedAt = t)))
-        s.main.activityLogs().upsert(ActivityLogEntity("M1", d, "water", 6.0, ownerID = "o", createdAt = t, updatedAt = t))
+        s.main.activityLogs().upsert(ActivityLogEntity("M1", d, s.today.toString(), "water", 6.0, ownerID = "o", createdAt = t, updatedAt = t))
 
         assertEquals(2, s.ingestor.purgeAllImportedHealthData())
         assertFalse(s.repo.hasImportedData())

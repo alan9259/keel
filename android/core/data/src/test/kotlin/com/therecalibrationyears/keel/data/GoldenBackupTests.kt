@@ -14,6 +14,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -127,29 +128,59 @@ class GoldenBackupTests {
     }
 
     /**
-     * Today's behaviour, written down for P1e (R6, days across time zones): restoring sets a Health
-     * reading to the start of its day in the phone's zone, so on a phone in a zone behind the one
-     * the backup was made in, it moves to the day before. Here, Brisbane during Sydney's daylight
-     * saving (Perth would move it all year). Unlike iOS, an activity keeps its exact time here, as
-     * do check-ins, cycle entries and doses. P1e decides what both apps should do.
+     * Restoring in another time zone keeps every dose, activity and period day on the day the
+     * backup gives it (P1e, R6), starting where that day starts here. Here, Brisbane during Sydney's
+     * daylight saving, an hour behind: until P1e they kept their Sydney time, so a dose and a period
+     * day showed on the day before (an activity, looked up at the exact start of the day, on none).
+     * A check-in keeps its moment. A Health reading still moves: imports are this phone's own, read
+     * again from Health Connect, and aren't day-keyed records (§3).
      */
-    @Test fun restoringInAnotherTimeZoneMovesHealthDaysToday() = runBlocking {
-        val service = service("Australia/Brisbane")
+    @Test fun restoringInAnotherTimeZoneKeepsEveryEntryOnItsDay() = runBlocking {
+        val brisbane = Phone(ZoneId.of("Australia/Brisbane"))
+        val service = BackupService(main, health, brisbane) { "1.0.0" }
         service.restore(service.decode(golden))
 
         val mon5OctInSydney = Instant.parse("2026-10-04T13:00:00Z")
+        val mon5OctInBrisbane = Instant.parse("2026-10-04T14:00:00Z")
         val sun4OctInBrisbane = Instant.parse("2026-10-03T14:00:00Z")
-        assertEquals(sun4OctInBrisbane, health.samples().all().single { it.value == 61.0 }.day)
         val stored = main.backup().snapshot()
-        assertEquals(mon5OctInSydney, stored.activityLogs.single { it.activityID == "eat.protein" }.date)
-        assertEquals(mon5OctInSydney, stored.checkIns.single { it.energy == 70 }.date)
-        // Their ids are the golden's, made from Sydney days: ids never change once made (P1c).
+        val protein = stored.activityLogs.single { it.activityID == "eat.protein" }
+        assertEquals("2026-10-05" to mon5OctInBrisbane, protein.day to protein.date)
+        // Their ids are the golden's, made from Sydney days, and their days the same.
         val mon5Oct = LocalDate.of(2026, 10, 5)
-        assertEquals(mon5OctInSydney, stored.cycleEntries.single { it.id == NaturalKeys.cycleEntryId("flow", mon5Oct) }.date)
+        val flow = stored.cycleEntries.single { it.id == NaturalKeys.cycleEntryId("flow", mon5Oct) }
+        assertEquals("2026-10-05" to mon5OctInBrisbane, flow.day to flow.date)
         val doseId = NaturalKeys.medicationLogId(golden(0x50), mon5Oct, "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B")
-        assertEquals(mon5OctInSydney, stored.medicationLogs.single { it.id == doseId }.date)
+        val dose = stored.medicationLogs.single { it.id == doseId }
+        assertEquals("2026-10-05" to mon5OctInBrisbane, dose.day to dose.date)
+        val medications = MedicationRepository(main.medications(), { "o" }, brisbane)
+        assertTrue(medications.isTaken(main.medications().byId(golden(0x50))!!, mon5Oct, "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B"))
+        assertEquals(mon5OctInSydney, stored.checkIns.single { it.energy == 70 }.date)
+        assertEquals(sun4OctInBrisbane, health.samples().all().single { it.value == 61.0 }.day)
     }
 
+    /**
+     * An archive from 1.0.x has no days, only dates, each the start of its day where it was
+     * logged: a restore works the day out from that, so in Brisbane Monday's entries from Sydney are
+     * still Monday's (before P1e a dose and a period day showed on Sunday here).
+     */
+    @Test fun anArchiveWithoutDaysKeepsEachEntryOnTheDayItWasLogged() = runBlocking {
+        val archive = File(root, "fixtures/upgrade/android/6/export.keelbackup").readBytes()
+        val rows = Json.parseToJsonElement(archive.decodeToString()).jsonObject
+        for (table in listOf("medicationLogs", "activityLogs", "cycleEntries")) {
+            assertTrue(table, rows.getValue(table).jsonArray.all { "day" !in it.jsonObject })
+        }
+        val service = service("Australia/Brisbane")
+        service.restore(service.decode(archive))
+
+        val mon5Oct = LocalDate.of(2026, 10, 5)
+        val mon5OctInBrisbane = Instant.parse("2026-10-04T14:00:00Z")
+        val stored = main.backup().snapshot()
+        val protein = stored.activityLogs.single { it.activityID == "eat.protein" }
+        assertEquals("2026-10-05" to mon5OctInBrisbane, protein.day to protein.date)
+        assertEquals(NaturalKeys.activityLogId("eat.protein", mon5Oct), protein.id)
+        assertEquals(mon5OctInBrisbane, stored.cycleEntries.single { it.id == NaturalKeys.cycleEntryId("flow", mon5Oct) }.date)
+    }
     /** A record's id in the golden (`u(n)` in make_golden.swift). */
     private fun golden(n: Int) = "601DE000-0000-4000-8000-%012X".format(n)
 }

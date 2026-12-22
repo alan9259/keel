@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 2,
-    "identityHash": "829117c130d0e8b6dec5d71a6beeaafb",
+    "identityHash": "3eb9c289cafff4e6803c415cac28f535",
     "entities": [
       {
         "tableName": "user_profile",
@@ -592,7 +592,7 @@
       },
       {
         "tableName": "medication_log",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `date` INTEGER NOT NULL, `slot` TEXT, `taken` INTEGER NOT NULL, `medicationID` TEXT, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`medicationID`) REFERENCES `medication`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `date` INTEGER NOT NULL, `day` TEXT NOT NULL DEFAULT '', `slot` TEXT, `taken` INTEGER NOT NULL, `medicationID` TEXT, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`medicationID`) REFERENCES `medication`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
         "fields": [
           {
             "fieldPath": "id",
@@ -605,6 +605,13 @@
             "columnName": "date",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "day",
+            "columnName": "day",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
           },
           {
             "fieldPath": "slot",
@@ -694,7 +701,7 @@
       },
       {
         "tableName": "activity_log",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `date` INTEGER NOT NULL, `activityID` TEXT NOT NULL, `amount` REAL NOT NULL, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `date` INTEGER NOT NULL, `day` TEXT NOT NULL DEFAULT '', `activityID` TEXT NOT NULL, `amount` REAL NOT NULL, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -707,6 +714,13 @@
             "columnName": "date",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "day",
+            "columnName": "day",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
           },
           {
             "fieldPath": "activityID",
@@ -777,7 +791,7 @@
       },
       {
         "tableName": "cycle_entry",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `date` INTEGER NOT NULL, `typeRaw` TEXT NOT NULL, `flowLevelRaw` TEXT, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `date` INTEGER NOT NULL, `day` TEXT NOT NULL DEFAULT '', `typeRaw` TEXT NOT NULL, `flowLevelRaw` TEXT, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -790,6 +804,13 @@
             "columnName": "date",
             "affinity": "INTEGER",
             "notNull": true
+          },
+          {
+            "fieldPath": "day",
+            "columnName": "day",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "''"
           },
           {
             "fieldPath": "typeRaw",
@@ -1029,7 +1050,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '829117c130d0e8b6dec5d71a6beeaafb')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '3eb9c289cafff4e6803c415cac28f535')"
     ]
   }
 }

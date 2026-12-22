@@ -48,7 +48,7 @@ export ANDROID_HOME=~/Library/Android/sdk
 ## Commands (run from `android/`)
 
 ```sh
-./gradlew check                 # all unit tests (debug + release) and Android Lint
+./gradlew check                 # all unit tests (AGP makes them for debug only) and Android Lint
 ./gradlew testDebugUnitTest     # unit tests only
 ./gradlew assembleDebug         # app/build/outputs/apk/debug/app-debug.apk
 ./gradlew :app:assembleRelease  # R8 + resource shrinking; debug-signed unless the upload key is set up
@@ -173,6 +173,13 @@ create_account, pathway, health, ready). For a truly fresh start:
   owner, never synced, kept by a restore, cleared by "Delete all my data"). Read and write both
   through `UserRepository` (`onboardingCompletedAt()`, `healthConnected()`), never on the profile.
   The phone's details (model, OS, app version) aren't stored: a backup writes the current ones.
+- **Which day an entry is on** (plan P1e). A dose, an activity and a period day each carry `day`
+  (yyyy-MM-dd), the date she logged it for, which never changes; write it with every new row (it
+  has no Kotlin default on purpose). `date` is where that day starts on this phone:
+  `EntryDaysDao.keepOnTheirDays` moves it after a time zone change (launch, `onForeground`,
+  `RescheduleReceiver`), so screens keep reading by `date`. Ids come from `day`. A check-in is a
+  moment: it shows on the day it falls on where the phone is. `fixtures/sync/days.json` is the
+  shared check.
 - **Databases never get deleted to get past a failed open** (P1a, 20 Dec 2026). AndroidX deletes a
   file SQLite calls corrupt and Room starts empty (reproduced: a damaged header on keel-main.db
   opened Keel at onboarding with everything gone). Both databases go through

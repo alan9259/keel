@@ -53,7 +53,7 @@ internal class DebugSeeds(private val container: AppContainer) {
         val now = clock.now()
         val today = now.atZone(clock.zone()).toLocalDate()
         fun entry(offset: Long, level: FlowLevel) = CycleEntryEntity(
-            id(), today.plusDays(offset).atStartOfDay(clock.zone()).toInstant(), CycleEntryType.PERIOD_START.raw, level.raw,
+            id(), today.plusDays(offset).atStartOfDay(clock.zone()).toInstant(), today.plusDays(offset).toString(), CycleEntryType.PERIOD_START.raw, level.raw,
             ownerID = owner, createdAt = now, updatedAt = now,
         )
         listOf(-84L, -56L, -27L).forEach { db.cycle().upsert(entry(it, FlowLevel.MEDIUM)) }
@@ -132,7 +132,8 @@ internal class DebugSeeds(private val container: AppContainer) {
             val midnight = at.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant()
             // Seeding again on a later day replaces that night rather than adding a second row.
             val existing = db.activityLogs().liveOn("sleep", midnight)
-            db.activityLogs().upsert(ActivityLogEntity(existing?.id ?: id(), midnight, "sleep", sleeps[i], ownerID = owner, createdAt = midnight, updatedAt = midnight))
+            val night = at.atZone(zone).toLocalDate().toString()
+            db.activityLogs().upsert(ActivityLogEntity(existing?.id ?: id(), midnight, night, "sleep", sleeps[i], ownerID = owner, createdAt = midnight, updatedAt = midnight))
         }
     }
 
@@ -168,7 +169,7 @@ internal class DebugSeeds(private val container: AppContainer) {
         }
         // Cycle: two period runs and a standalone spotting day.
         fun cycleDay(daysAgo: Long, level: FlowLevel) = CycleEntryEntity(
-            id(), today.minusDays(daysAgo).atStartOfDay(zone).toInstant(), CycleEntryType.PERIOD_START.raw, level.raw,
+            id(), today.minusDays(daysAgo).atStartOfDay(zone).toInstant(), today.minusDays(daysAgo).toString(), CycleEntryType.PERIOD_START.raw, level.raw,
             ownerID = owner, createdAt = now, updatedAt = now,
         )
         listOf(70L, 69L, 68L, 42L, 41L, 40L).forEach { db.cycle().upsert(cycleDay(it, FlowLevel.UNSPECIFIED)) }

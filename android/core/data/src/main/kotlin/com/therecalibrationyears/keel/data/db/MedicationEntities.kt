@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -64,8 +65,16 @@ data class MedicationEntity(
 )
 data class MedicationLogEntity(
     @PrimaryKey val id: String,
-    /** Start of the local day the log applies to. */
+    /** Start of the local day the log applies to, on this phone. */
     val date: Instant,
+    /**
+     * The day it's for, yyyy-MM-dd: the date she logged it for, which it keeps on every phone and
+     * in every time zone (iOS `day`; plan P1e, R6). [date] is where that day starts on this phone,
+     * moved when the phone's time zone changes ([EntryDaysDao]). Empty only until the launch step
+     * fills it in for a row an earlier build wrote.
+     */
+    @ColumnInfo(defaultValue = "")
+    val day: String,
     /** Which dose of the day (the dose slot id); null is the whole day. */
     val slot: String? = null,
     val taken: Boolean,
@@ -81,8 +90,16 @@ data class MedicationLogEntity(
 @Entity(tableName = "activity_log", indices = [Index("activityID", "date")])
 data class ActivityLogEntity(
     @PrimaryKey val id: String,
-    /** Start of the local day. */
+    /** Start of the local day, on this phone. */
     val date: Instant,
+    /**
+     * The day it's for, yyyy-MM-dd: the date she logged it for, which it keeps on every phone and
+     * in every time zone (iOS `day`; plan P1e, R6). [date] is where that day starts on this phone,
+     * moved when the phone's time zone changes ([EntryDaysDao]). Empty only until the launch step
+     * fills it in for a row an earlier build wrote.
+     */
+    @ColumnInfo(defaultValue = "")
+    val day: String,
     val activityID: String,
     val amount: Double = 0.0,
     val sourceRaw: String = "manual",

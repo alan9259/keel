@@ -4,7 +4,13 @@ import SwiftData
 @Model
 final class CycleEntry: Syncable {
     var id: UUID = UUID()
+    /// Start of the day, on this phone.
     var date: Date = Date.now
+    /// The day it's for, yyyy-MM-dd: the date she logged it for, which it keeps on every phone
+    /// and in every time zone (plan P1e, R6). `date` is where that day starts on this phone, moved
+    /// when the phone's time zone changes (`EntryDays`). Empty only until the launch step fills it
+    /// in for a record an earlier build wrote.
+    var day: String = ""
     var typeRaw: String = ""
     /// How heavy the day was. Optional so legacy period days (logged before levels
     /// existed) and CloudKit-mirrored rows decode; nil reads as `.unspecified`.
@@ -22,6 +28,7 @@ final class CycleEntry: Syncable {
     init(
         id: UUID = UUID(),
         date: Date,
+        day: String? = nil,
         type: CycleEntryType,
         flowLevel: FlowLevel? = nil,
         source: DataSource = .manual,
@@ -33,6 +40,7 @@ final class CycleEntry: Syncable {
     ) {
         self.id = id
         self.date = date
+        self.day = day ?? NaturalKeys.dayKey(date)
         self.typeRaw = type.rawValue
         self.flowLevelRaw = flowLevel?.rawValue
         self.sourceRaw = source.rawValue

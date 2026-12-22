@@ -116,33 +116,64 @@ final class SharedFixtureTests: XCTestCase {
         XCTAssertEqual(try context.fetch(FetchDescriptor<CheckIn>()).filter { $0.deletedAt != nil }.count, 1)
     }
 
-    /// Today's behaviour, written down for P1e (R6, days across time zones): restoring sets an
-    /// activity or a Health reading to the start of its day in the phone's zone, so on a phone in
-    /// a zone behind the one the backup was made in, they move to the day before. Here, Brisbane
-    /// during Sydney's daylight saving (Perth would move them all year). Check-ins, cycle entries
-    /// and doses keep their exact time. Found by this golden on 21 Dec 2026 (the Mac running the
-    /// tests was on Brisbane time). P1e decides what it should do.
-    func testRestoringInAnotherTimeZoneMovesActivityAndHealthDaysToday() throws {
+    /// Restoring in another time zone keeps every dose, activity and period day on the day the
+    /// backup gives it (P1e, R6), starting where that day starts here. Here, Brisbane during
+    /// Sydney's daylight saving, an hour behind: until P1e an activity moved to the day before, and
+    /// a dose and a period day kept their Sydney time, so they showed on the day before too (found
+    /// by this golden on 21 Dec 2026, the Mac running the tests being on Brisbane time). A check-in
+    /// keeps its moment. A Health reading still moves: imports are this phone's own, read again
+    /// from Health, and aren't day-keyed records (§3).
+    func testRestoringInAnotherTimeZoneKeepsEveryEntryOnItsDay() throws {
         NSTimeZone.default = TimeZone(identifier: "Australia/Brisbane")!
         let context = TestStore.makeContext()
         try BackupService.restore(data: try fixture("fixtures/sync/golden.keelbackup"), into: context)
 
         let mon5OctInSydney = ISO8601DateFormatter().date(from: "2026-10-04T13:00:00Z")!
+        let mon5OctInBrisbane = ISO8601DateFormatter().date(from: "2026-10-04T14:00:00Z")!
         let sun4OctInBrisbane = ISO8601DateFormatter().date(from: "2026-10-03T14:00:00Z")!
         let protein = try XCTUnwrap(try context.fetch(FetchDescriptor<ActivityLog>()).first { $0.activityID == "eat.protein" })
-        XCTAssertEqual(protein.date, sun4OctInBrisbane)
-        let heartRate = try XCTUnwrap(try context.fetch(FetchDescriptor<HealthSample>()).first { $0.value == 61 })
-        XCTAssertEqual(heartRate.day, sun4OctInBrisbane)
-        let checkIn = try XCTUnwrap(try context.fetch(FetchDescriptor<CheckIn>()).first { $0.energy == 70 })
-        XCTAssertEqual(checkIn.date, mon5OctInSydney)
-        // Their ids are the golden's, made from Sydney days: ids never change once made (P1c).
+        XCTAssertEqual(protein.day, "2026-10-05")
+        XCTAssertEqual(protein.date, mon5OctInBrisbane)
+        // Their ids are the golden's, made from Sydney days, and their days the same.
         let flowID = NaturalKeys.cycleEntryID(typeRaw: "flow", day: "2026-10-05")
         let flow = try XCTUnwrap(try context.fetch(FetchDescriptor<CycleEntry>()).first { $0.id == flowID })
-        XCTAssertEqual(flow.date, mon5OctInSydney)
+        XCTAssertEqual(flow.day, "2026-10-05")
+        XCTAssertEqual(flow.date, mon5OctInBrisbane)
         let doseID = NaturalKeys.medicationLogID(medicationID: Self.golden(0x50), day: "2026-10-05",
                                                  slot: "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B")
         let dose = try XCTUnwrap(try context.fetch(FetchDescriptor<MedicationLog>()).first { $0.id == doseID })
-        XCTAssertEqual(dose.date, mon5OctInSydney)
+        XCTAssertEqual(dose.day, "2026-10-05")
+        XCTAssertEqual(dose.date, mon5OctInBrisbane)
+        let gel = try XCTUnwrap(try context.fetch(FetchDescriptor<Medication>()).first { $0.id == Self.golden(0x50) })
+        XCTAssertTrue(MedicationRepository(context: context, ownerID: TestStore.ownerID)
+            .isTaken(gel, on: mon5OctInBrisbane, slot: "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B"))
+        let checkIn = try XCTUnwrap(try context.fetch(FetchDescriptor<CheckIn>()).first { $0.energy == 70 })
+        XCTAssertEqual(checkIn.date, mon5OctInSydney)
+        let heartRate = try XCTUnwrap(try context.fetch(FetchDescriptor<HealthSample>()).first { $0.value == 61 })
+        XCTAssertEqual(heartRate.day, sun4OctInBrisbane)
+    }
+
+    /// An archive from 1.0.x has no days, only dates, each the start of its day where it was logged:
+    /// a restore works the day out from that, so in Brisbane Monday's entries from Sydney are still
+    /// Monday's (before P1e an activity landed on Sunday here, and a dose and a period day showed
+    /// there).
+    func testAnArchiveWithoutDaysKeepsEachEntryOnTheDayItWasLogged() throws {
+        NSTimeZone.default = TimeZone(identifier: "Australia/Brisbane")!
+        let context = TestStore.makeContext()
+        let archive = try fixture("fixtures/upgrade/ios/61/export.keelbackup")
+        let rows = try XCTUnwrap(try JSONSerialization.jsonObject(with: archive) as? [String: Any])
+        for table in ["medicationLogs", "activityLogs", "cycleEntries"] {
+            XCTAssertTrue(try XCTUnwrap(rows[table] as? [[String: Any]]).allSatisfy { $0["day"] == nil }, table)
+        }
+        try BackupService.restore(data: archive, into: context)
+
+        let mon5OctInBrisbane = ISO8601DateFormatter().date(from: "2026-10-04T14:00:00Z")!
+        let protein = try XCTUnwrap(try context.fetch(FetchDescriptor<ActivityLog>()).first { $0.activityID == "eat.protein" })
+        XCTAssertEqual(protein.day, "2026-10-05")
+        XCTAssertEqual(protein.date, mon5OctInBrisbane)
+        XCTAssertEqual(protein.id, NaturalKeys.activityLogID(activityID: "eat.protein", day: "2026-10-05"))
+        let flowID = NaturalKeys.cycleEntryID(typeRaw: "flow", day: "2026-10-05")
+        XCTAssertEqual(try context.fetch(FetchDescriptor<CycleEntry>()).first { $0.id == flowID }?.date, mon5OctInBrisbane)
     }
 
     /// A record's id in the golden (`u(n)` in make_golden.swift).

@@ -371,11 +371,12 @@ struct MedicationRepository: MedicationRepositoring {
             }
         } else if taken {
             // The dose's id comes from its key (plan P1c), so a second phone logging it makes the
-            // same record. One from before (unticked, or on another day boundary after a time zone
-            // change) comes back onto this day.
-            let id = NaturalKeys.medicationLogID(medicationID: medication.id, day: NaturalKeys.dayKey(date), slot: slot)
+            // same record. One from before (unticked) comes back.
+            let day = NaturalKeys.dayKey(date)
+            let id = NaturalKeys.medicationLogID(medicationID: medication.id, day: day, slot: slot)
             if let earlier = NaturalKeys.medicationLog(id, in: context) {
                 earlier.date = date.startOfDay
+                earlier.day = day
                 earlier.taken = true
                 earlier.medication = medication
                 earlier.deletedAt = nil
@@ -384,6 +385,7 @@ struct MedicationRepository: MedicationRepositoring {
                 context.insert(MedicationLog(
                     id: id,
                     date: date.startOfDay,
+                    day: day,
                     slot: slot,
                     taken: true,
                     medication: medication,

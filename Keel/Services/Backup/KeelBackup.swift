@@ -247,6 +247,9 @@ struct CheckInSymptomDTO: Codable {
 struct CycleEntryDTO: Codable {
     var id: UUID
     var date: Date
+    /// The day it's for (plan P1e), yyyy-MM-dd. Absent in archives from 1.0.x: a restore works it
+    /// out from the date (`EntryDays.dayOfEarlierRecord`).
+    var day: String?
     var typeRaw: String
     var flowLevelRaw: String? // optional so older archives (pre-level) still decode
     var sourceRaw: String?  // optional so older archives (pre-source) still decode
@@ -257,7 +260,7 @@ struct CycleEntryDTO: Codable {
     var syncStatusRaw: String
 
     init(_ m: CycleEntry) {
-        id = m.id; date = m.date; typeRaw = m.typeRaw
+        id = m.id; date = m.date; day = m.day.isEmpty ? nil : m.day; typeRaw = m.typeRaw
         flowLevelRaw = m.flowLevelRaw; sourceRaw = m.sourceRaw
         ownerID = m.ownerID; createdAt = m.createdAt; updatedAt = m.updatedAt
         deletedAt = m.deletedAt; syncStatusRaw = m.syncStatusRaw
@@ -265,7 +268,7 @@ struct CycleEntryDTO: Codable {
 
     func model() -> CycleEntry {
         let m = CycleEntry(
-            id: id, date: date, type: CycleEntryType(rawValue: typeRaw) ?? .flow,
+            id: id, date: date, day: day ?? EntryDays.dayOfEarlierRecord(date), type: CycleEntryType(rawValue: typeRaw) ?? .flow,
             flowLevel: flowLevelRaw.flatMap(FlowLevel.init(rawValue:)),
             source: DataSource(rawValue: sourceRaw ?? "") ?? .manual,
             ownerID: ownerID, createdAt: createdAt, updatedAt: updatedAt, deletedAt: deletedAt
@@ -363,6 +366,9 @@ struct MedicationDTO: Codable {
 struct MedicationLogDTO: Codable {
     var id: UUID
     var date: Date
+    /// The day it's for (plan P1e), yyyy-MM-dd. Absent in archives from 1.0.x: a restore works it
+    /// out from the date (`EntryDays.dayOfEarlierRecord`).
+    var day: String?
     /// Which dose of the day; absent in archives written before there could be
     /// more than one.
     var slot: String?
@@ -375,14 +381,14 @@ struct MedicationLogDTO: Codable {
     var syncStatusRaw: String
 
     init(_ m: MedicationLog) {
-        id = m.id; date = m.date; slot = m.slot; taken = m.taken; medicationID = m.medicationID
+        id = m.id; date = m.date; day = m.day.isEmpty ? nil : m.day; slot = m.slot; taken = m.taken; medicationID = m.medicationID
         ownerID = m.ownerID; createdAt = m.createdAt; updatedAt = m.updatedAt
         deletedAt = m.deletedAt; syncStatusRaw = m.syncStatusRaw
     }
 
     func model(medication: Medication?) -> MedicationLog {
         let m = MedicationLog(
-            id: id, date: date, slot: slot, taken: taken, medication: medication,
+            id: id, date: date, day: day ?? EntryDays.dayOfEarlierRecord(date), slot: slot, taken: taken, medication: medication,
             ownerID: ownerID, createdAt: createdAt, updatedAt: updatedAt, deletedAt: deletedAt
         )
         m.syncStatusRaw = syncStatusRaw
@@ -425,6 +431,9 @@ struct InsightDTO: Codable {
 struct ActivityLogDTO: Codable {
     var id: UUID
     var date: Date
+    /// The day it's for (plan P1e), yyyy-MM-dd. Absent in archives from 1.0.x: a restore works it
+    /// out from the date (`EntryDays.dayOfEarlierRecord`).
+    var day: String?
     var activityID: String
     var amount: Double
     /// Optional so pre-source archives still decode (they restore as `.manual`).
@@ -437,7 +446,7 @@ struct ActivityLogDTO: Codable {
     var syncStatusRaw: String?
 
     init(_ m: ActivityLog) {
-        id = m.id; date = m.date; activityID = m.activityID; amount = m.amount
+        id = m.id; date = m.date; day = m.day.isEmpty ? nil : m.day; activityID = m.activityID; amount = m.amount
         sourceRaw = m.sourceRaw
         ownerID = m.ownerID; createdAt = m.createdAt; updatedAt = m.updatedAt
         deletedAt = m.deletedAt; syncStatusRaw = m.syncStatusRaw
@@ -445,7 +454,9 @@ struct ActivityLogDTO: Codable {
 
     func model() -> ActivityLog {
         let m = ActivityLog(
-            id: id, date: date, activityID: activityID, amount: amount,
+            // Before the init moves the date to the start of its day here, which would lose
+            // where it was logged.
+            id: id, date: date, day: day ?? EntryDays.dayOfEarlierRecord(date), activityID: activityID, amount: amount,
             source: sourceRaw.flatMap(DataSource.init(rawValue:)) ?? .manual,
             ownerID: ownerID ?? "", createdAt: createdAt ?? .now,
             updatedAt: updatedAt ?? .now, deletedAt: deletedAt

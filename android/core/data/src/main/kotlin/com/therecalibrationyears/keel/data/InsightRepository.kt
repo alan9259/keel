@@ -35,7 +35,7 @@ class InsightRepository(
         val since = floor.atStartOfDay(zone).toInstant()
         val engine = PatternEngine.build(
             checkInDays = checkIns.liveDatesSince(since).map { it.atZone(zone).toLocalDate() },
-            cycleDays = cycle.liveBetween(since, today.plusDays(1).atStartOfDay(zone).toInstant()).map { it.date.atZone(zone).toLocalDate() to it.day },
+            cycleDays = cycle.liveBetween(since, today.plusDays(1).atStartOfDay(zone).toInstant()).map { it.date.atZone(zone).toLocalDate() to it.cycleDay },
             today = today,
         )
         val owner = ownerId()

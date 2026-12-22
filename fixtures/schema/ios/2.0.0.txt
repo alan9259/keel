@@ -3,6 +3,7 @@ entity ActivityLog
   attribute amount: Double
   attribute createdAt: Date
   attribute date: Date
+  attribute day: String
   attribute deletedAt: Optional<Date> optional
   attribute id: UUID
   attribute ownerID: String
@@ -45,6 +46,7 @@ entity CheckInSymptom
 entity CycleEntry
   attribute createdAt: Date
   attribute date: Date
+  attribute day: String
   attribute deletedAt: Optional<Date> optional
   attribute flowLevelRaw: Optional<String> optional
   attribute id: UUID
@@ -149,6 +151,7 @@ entity Medication
 entity MedicationLog
   attribute createdAt: Date
   attribute date: Date
+  attribute day: String
   attribute deletedAt: Optional<Date> optional
   attribute id: UUID
   attribute ownerID: String

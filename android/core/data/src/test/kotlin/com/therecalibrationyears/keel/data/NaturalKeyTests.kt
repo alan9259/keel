@@ -180,7 +180,7 @@ class NaturalKeyTests {
         val (db, med) = twoPhones()[0]
         val slot = slotOf(med)
         fun dose(day: LocalDate, updated: Instant, deleted: Instant? = null, medicationId: String? = med.id) = MedicationLogEntity(
-            id = randomId(), date = start(day), slot = slot.takeIf { medicationId != null }, taken = true, medicationID = medicationId,
+            id = randomId(), date = start(day), day = "", slot = slot.takeIf { medicationId != null }, taken = true, medicationID = medicationId,
             ownerID = "o", createdAt = updated, updatedAt = updated, deletedAt = deleted,
         )
         listOf(
@@ -190,12 +190,12 @@ class NaturalKeyTests {
             dose(today, earlier, medicationId = null), // a dose whose medicine isn't there (from a backup): no key
         ).forEach { db.medications().upsertLog(it) }
         listOf(6.0 to earlier, 2.0 to later).forEach { (amount, updated) ->
-            db.activityLogs().upsert(ActivityLogEntity(randomId(), start(today), "water", amount, "manual", "o", updated, updated))
+            db.activityLogs().upsert(ActivityLogEntity(randomId(), start(today), "", "water", amount, "manual", "o", updated, updated))
         }
         listOf(FlowLevel.LIGHT to earlier, FlowLevel.HEAVY to later).forEach { (level, updated) ->
             db.cycle().upsert(
                 CycleEntryEntity(
-                    id = randomId(), date = start(today), typeRaw = "periodStart", flowLevelRaw = level.raw, sourceRaw = "manual",
+                    id = randomId(), date = start(today), day = "", typeRaw = "periodStart", flowLevelRaw = level.raw, sourceRaw = "manual",
                     ownerID = "o", createdAt = updated, updatedAt = updated,
                 ),
             )
@@ -267,7 +267,7 @@ class NaturalKeyTests {
     @Test fun aRecordOnItsIdKeepsItInAnotherTimeZone() = runBlocking {
         val (db, med) = twoPhones()[0]
         val id = NaturalKeys.medicationLogId(med.id, today, null)
-        db.medications().upsertLog(MedicationLogEntity(id, start(today), null, true, med.id, "o", phone.now, phone.now))
+        db.medications().upsertLog(MedicationLogEntity(id, start(today), today.toString(), null, true, med.id, "o", phone.now, phone.now))
         phone.zone = ZoneId.of("Australia/Perth")
 
         giveRecordsTheirIds(db)

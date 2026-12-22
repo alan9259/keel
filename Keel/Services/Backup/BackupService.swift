@@ -194,7 +194,11 @@ enum BackupService {
         try SymptomRepository.giveBuiltInsTheirIDs(in: context)
         let owner = backup.profiles.first { $0.deletedAt == nil }?.ownerID ?? backup.profiles.first?.ownerID ?? ""
         try SymptomRepository.recordChoices(in: context, ownerID: owner)
-        // Its doses, activities and period days get their key's id, one record per key (P1c).
+        // Its doses, activities and period days keep the day the archive gives each, starting
+        // where that day starts here (P1e); an archive from 1.0.x has no days, so each is given
+        // the day it was logged for, from its date. Then each gets its key's id, one record per
+        // key (P1c).
+        try EntryDays.keepOnTheirDays(in: context)
         try NaturalKeys.giveRecordsTheirIDs(in: context)
 
         try context.save()

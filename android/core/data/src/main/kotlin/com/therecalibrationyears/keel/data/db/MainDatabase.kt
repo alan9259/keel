@@ -33,6 +33,7 @@ abstract class MainDatabase : RoomDatabase() {
     abstract fun backup(): BackupDao
     abstract fun legacyImports(): LegacyImportDao
     abstract fun deviceState(): DeviceStateDao
+    abstract fun entryDays(): EntryDaysDao
 
     companion object {
         const val FILE_NAME = "keel-main.db"
@@ -46,6 +47,8 @@ abstract class MainDatabase : RoomDatabase() {
          *   earliest date one holds, as restore used to decide. The profile loses them and the phone
          *   details it stored (SQLite can't drop a column on every Android version Keel runs on, so
          *   the table is copied).
+         * - Each dose, activity and period day gets its `day` (plan P1e, R6), empty until the launch
+         *   step ([EntryDaysDao]) gives it the day it was logged for, from its date.
          */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -76,6 +79,10 @@ abstract class MainDatabase : RoomDatabase() {
                 db.execSQL("INSERT INTO `user_profile_v2` ($kept) SELECT $kept FROM `user_profile`") // not-copy: SQL
                 db.execSQL("DROP TABLE `user_profile`") // not-copy: SQL
                 db.execSQL("ALTER TABLE `user_profile_v2` RENAME TO `user_profile`") // not-copy: SQL
+                // Each dose, activity and period day keeps its day (P1e); the launch step fills it in.
+                for (table in listOf("medication_log", "activity_log", "cycle_entry")) { // not-copy: SQL
+                    db.execSQL("ALTER TABLE `$table` ADD COLUMN `day` TEXT NOT NULL DEFAULT ''") // not-copy: SQL
+                }
             }
         }
 

@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c and P1d are done (22 Dec 2026, §8); P1e is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d and P1e are done (22 Dec 2026, §8); P1g is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -93,10 +93,10 @@ customers move across **without losing or re-entering anything**.
 | `Symptom`, custom only / `symptom` → `symptoms` | Yes | Her own symptoms. |
 | `Symptom`, built-in | No rows | Built-ins come from `SymptomCatalog` on each device. Needs stable IDs first (§4, R2). Her choices (a chip she moved or removed) sync as her own small records, one per built-in she changed (`SymptomChoice`, P1b; owner, D6). |
 | `CheckInSymptom` / `check_in_symptom` → `check_in_symptoms` | Yes | After the built-in ID fix. |
-| `CycleEntry` / `cycle_entry` → `cycle_entries` | Yes | Her logged periods only (imported flow lives in the health store). Natural key (type, day), id from the key (P1c). |
+| `CycleEntry` / `cycle_entry` → `cycle_entries` | Yes | Her logged periods only (imported flow lives in the health store). Natural key (type, day), id from the key (P1c). Carries its `day`, the date she logged it for (P1e, R6). |
 | `Medication` / `medication` → `medications` | Yes | Each device schedules its own reminders from these rows after a pull. |
-| `MedicationLog` / `medication_log` → `medication_logs` | Yes | Natural key (medicine, day, slot), id from the key (§4, R4; P1c). |
-| `ActivityLog`, manual / `activity_log` → `activity_logs` | Yes | Includes eating yes/no and manual sleep. Natural key (activity, day), id from the key (P1c). |
+| `MedicationLog` / `medication_log` → `medication_logs` | Yes | Natural key (medicine, day, slot), id from the key (§4, R4; P1c). Carries its `day` (P1e, R6). |
+| `ActivityLog`, manual / `activity_log` → `activity_logs` | Yes | Includes eating yes/no and manual sleep. Natural key (activity, day), id from the key (P1c). Carries its `day` (P1e, R6). |
 | `Insight` | No | Derived by `PatternEngine` on each device. |
 | `ChatMessage`, `DailySummary` | No | Purged in V1; drop from the schema later. |
 | `HealthSample`, `HealthActivitySample`, `HealthFlowSample` (iOS health store, Android `keel-health.db`) → `health_samples`, `health_activity_samples`, `health_flow_samples` | **Yes (owner, D2)**, behind its own consent | For insights shown back to her only, never studied across users (owner, D2). Upload only, through its own sync path and tables, so the "health data never mixes with her entries" isolation stays. Rows record source platform and device; two phones importing the same day need a natural key (type + day + source) like R4. Her consent for this is separate from her entries (§6). The server copy is a backup and analysis store; each phone still reads its own import. |
@@ -118,7 +118,7 @@ in a clean state before it can upload.
 | R3 | The pull cursor is the **highest client `updatedAt`** seen. A device whose clock is behind writes rows the other device never pulls. | `CloudKitSyncProvider.swift:76`, `TimestampCursor` | Server assigns a change cursor on every write; clients pull by that, with a small overlap, and apply idempotently. Client `updatedAt` is only for last-write-wins. |
 | R4 | Per-day records have a natural key but random IDs. Two devices (or auto-log running on both) create **duplicate** medicine doses or activity rows for the same day. | `MedicationLog`, `ActivityLog`, auto-log in `MedicationRepository` | Deterministic IDs from the natural key (owner + medicine + day + slot; owner + activity + day) or a server unique constraint with merge. Decide which in the detailed plan; both platforms identical. |
 | R5 | `UserProfile` mixes account fields with device state. Syncing it as is would make a new phone skip onboarding (and its Health and reminder steps). | `Keel/Models/UserProfile.swift:33` to `:47` | Split device state into a local-only record on both platforms. |
-| R6 | Day-keyed records rely on each device's calendar. Across devices in different time zones, "which day" can disagree. | All day-keyed models | Prove with shared fixtures that both platforms store and read days the same way; add an explicit local-day column server-side if they don't. |
+| R6 | Day-keyed records rely on each device's calendar. Across devices in different time zones, "which day" can disagree. | All day-keyed models | Prove with shared fixtures that both platforms store and read days the same way; add an explicit local-day column server-side if they don't. Done in P1e: they didn't (each phone read the day from a stored moment in its own zone), so each day-keyed record carries its `day` and keeps it everywhere (§8). |
 | R7 | Android has no sync engine and no ownership re-stamp (D21). | `android/core/data` | Port `SyncEngine`, `RemoteMapping`, `OwnershipMigration` and their tests. |
 
 Found on 13 Dec 2026, reading both apps for §10:
@@ -248,7 +248,8 @@ not a follow-up.
   point-in-time recovery), with point-in-time recovery on.
 - **Schema:** one table per synced record (§3), each with `id uuid` (client-generated),
   `owner_id`, `created_at`, `updated_at` (client, for last-write-wins), `deleted_at`, and a
-  server-set change cursor (R3). SQL migrations in `supabase/migrations/`, run with the
+  server-set change cursor (R3). `medication_logs`, `activity_logs` and `cycle_entries` also have
+  `day date not null`, the date she logged each for (P1e); a phone sets its own `date` from it. SQL migrations in `supabase/migrations/`, run with the
   Supabase CLI; local Supabase for integration and policy tests.
 - **Write path:** one upsert function per table (or one batched RPC) that enforces
   last-write-wins on the server, so two clients can't disagree on the rule.
@@ -387,7 +388,7 @@ Found:
   made in they move to the day before: activities and Health readings on iOS, only Health
   readings on Android. Brisbane does it during Sydney's daylight saving; Perth would all year.
   Check-ins, cycle entries and doses keep their time on both. Written down as tests on both
-  platforms; not changed.
+  platforms; not changed. (Changed in P1e, below.)
 - **Changing time zone while using Keel moves or hides days (for P1e).** Doses, period days and
   activities are stored as the start of the local day she logged them on and read by the day they
   fall on where the phone is now. After flying west (Sydney to Perth) a dose and a period day read
@@ -395,7 +396,7 @@ Found:
   answer moves too on iOS. Android looks activities (her sleep entry, eating answers) up at the
   exact start of the day, so after a flight either way they show on no day, and saving that day
   again adds a second row. Flying east, doses and period days stay put. Recorded as tests on both
-  platforms (`TimeZoneChangeTests`); not changed.
+  platforms (`TimeZoneChangeTests`); not changed. (Changed in P1e, below.)
 - **Every iPhone marks her records synced though nothing was sent (R14, §4).** Found making the
   build 53 fixture. The upgrade must queue every row whatever its status says.
 - **The intermittent iOS failure** was the test, not the app. `testMainStoreThatWontOpenIsNeverDeleted`
@@ -623,12 +624,90 @@ today's behaviour is written down where later slices change it.
     granting anything, recorded the install as disconnected. The connection had been set in the
     file with no real grant behind it, so that's the shipped build behaving correctly; it was set
     again before the update.
-- Tests: iOS 481 and Android 869 pass; Android `check` (both variants' tests, and Lint) passes.
+- Tests: iOS 481 and Android 869 pass; Android `check` (its unit tests, and Lint) passes. (This
+  said "both variants' tests" until P1e found AGP only makes unit test tasks for debug.)
   Room's version 2 gains `device_state` and loses 7 profile columns, and iOS V2's recorded shape
   (`2.0.0.txt`) changes likewise; neither has shipped. The golden changed only in the profile's id,
   and the committed Android export in the profile's id and phone fields.
 - **Not verified:** real phones, and the builds 50 to 52 Keychain path on a simulator (the unsigned
   simulator has no Keychain; the unit test uses the UserDefaults copy).
+
+**P1e outcome (22 Dec 2026, done).**
+- **What the fixture found (R6).** Both apps stored a dose, an activity and a period day as the
+  moment her day started where the phone was, and worked the day out again from that moment in
+  the zone the phone is in now. One phone in one zone agrees with itself, but:
+  - two phones in different zones show the same entry on different days, and give it different
+    ids when they key it again (a restore);
+  - after a flight west, entries moved to the day before and auto-log logged the day again; her
+    sleep entry, which both apps look up at the exact start of the day (the iOS check-in too, which
+    P1h didn't record), showed on no day after a flight either way;
+  - the apps disagreed with each other too: iOS wrote the day in an id in the phone's own calendar
+    (an iPhone set to the Buddhist calendar wrote 5 Oct 2026 as 2569-10-05, the Japanese one as
+    0008-10-05), Android always in the Gregorian one. A P1c bug; its regression test failed first
+    (105 failures).
+- **The owner's decision (22 Dec 2026):** an entry stays on the day she logged it for, on every
+  phone and in every zone. Check-ins don't change: a check-in is a moment, and shows on the day it
+  falls on where the phone is.
+- **The fix:**
+  - Each `MedicationLog`, `ActivityLog` and `CycleEntry` carries `day` (yyyy-MM-dd, Gregorian),
+    set when she logs it. Its id comes from it, as before.
+  - `date` stays, as where that day starts on this phone, so every screen still finds entries the
+    way it did and none changed. `EntryDays.keepOnTheirDays` (iOS) and
+    `EntryDaysDao.keepOnTheirDays` (Android) move each date to the start of its day in the current
+    zone: at launch, when she comes back to the app, and when the zone changes while it's open
+    (iOS `NSSystemTimeZoneDidChange`; Android's `RescheduleReceiver`, which Android wakes for a
+    time zone change even with Keel closed). `updatedAt` and the sync status don't change.
+  - Backups carry `day`, and a restore keeps it, at the start of that day on the restoring phone.
+    The server gets `day date not null` on the three tables (§7). The iOS sync mapping pushes and
+    pulls it (Android has no sync engine yet, R7).
+  - Records from earlier builds have no day. Every build stored the start of the day in the zone
+    the phone was in, so the day is worked out from the date: the day it starts where the phone
+    is, or else the day it starts at the one UTC offset from -10:00 to +13:45 where it's midnight
+    (wrong only for a few small Pacific islands). So an update first opened in another zone, or a
+    1.0.x backup restored in one, keeps her days. Found on the emulator: the first version took
+    the day the date falls on where the phone is, which made a flight's shift permanent (versionCode
+    6 updated in Los Angeles moved that day's Sydney doses to the day before; 1.0.x would have put
+    them back once she was home).
+  - iOS V2 and Room's version 2 gain the column (neither has shipped); Android's version 2 step
+    adds it, empty until the launch step fills it.
+- **The fixture:** `fixtures/sync/days.json` (`tools/days/make_days.py`, Python's zoneinfo). 21
+  moments in 7 zones (Sydney, Adelaide's half hour, Perth, Auckland, London, Los Angeles, and
+  Havana, where a day can start at 1 am), daylight saving changes both ways, and a second either
+  side of midnight. Each has its day, where that day starts in every zone, and the day a check-in
+  at that moment shows on in every zone; 5 more cases cover the earlier-build rule's edges. Both
+  suites check every case's day and start; that every kind of entry, logged through the app's own
+  code, keeps its day and key id in every zone and isn't on the days either side; check-ins; and
+  earlier builds' records. iOS also checks every calendar the phone can show, and a sync from
+  Sydney to Los Angeles and back through its sync mapping.
+- **What changes for her:** after a flight nothing moves, auto-log doesn't log a day twice, and her
+  sleep entry stays. A restore in another zone keeps every day. A Health reading restored in
+  another zone still moves to the day before: imports are this phone's, read again from Health,
+  and aren't day-keyed records.
+- **For the owner, about restore.** Beyond keeping days in new backups, two things changed (the
+  question said older backups would work as today): a 1.0.x backup now keeps each entry on the day
+  it was logged, by the rule above, where before it took the day each date fell on here; and a
+  restored dose's or period day's stored time is the start of its day here, not the archive's.
+  Both make what she sees the day she logged. Restoring where the backup was made is unchanged.
+- **Real app:**
+  - iOS simulator: the golden restored in Sydney, then launched in Los Angeles. The P1d build
+    showed every entry a day early (`-uitPrintRecords`), and that day's auto-logged gel doses as
+    the day before's, so Home showed the gel not taken. Today's build: all 24 on their days
+    (`onTheirDays=24/24`), and Home shows it taken. A Release build gave the same (sqlite3: all 24
+    at the start of their days in Los Angeles).
+  - Android emulator, with the zone changed while Keel was open: the P1d build left every date at
+    Sydney's midnight, and Home showed the gel not taken; today's build moved all 24 to Los Angeles
+    midnights within seconds, before Keel was reopened, and Home shows it taken. versionCode 6,
+    built from its commit, restored the golden in Sydney and was updated to today's build in Los
+    Angeles: the version 2 step ran, all 24 kept their Sydney days at the start of those days in
+    Los Angeles, and the gel shows taken.
+  - The release APK has the same 26 permissions and no `INTERNET`.
+- Tests: iOS 494 and Android 877 pass; Android `check` (its unit tests and Lint) passes. The golden
+  gained only the 22 `day` fields. The committed Android export changed in the 1.0.x iPhone
+  sample's days, dates and ids (its Sydney days are now kept on the UTC test phone). iOS V2's
+  recorded shape and Room's version 2 each gain three `day` columns.
+- **Not verified:** real phones; on the iOS simulator, a zone change while the app is open (the
+  simulator follows the Mac's zone; the handler is unit-tested); a shipped iOS build updated on the
+  simulator in another zone (unit-tested on all 11 shipped stores, opened in Perth).
 
 ---
 
@@ -1076,7 +1155,7 @@ first change lands.
     - Simulator and emulator: update an onboarded install. Home opens, and More > Profile shows
       the same details.
 
-- **P1e, days across time zones (R6)**
+- **P1e, days across time zones (R6): done 22 Dec 2026** (outcome in §8)
   - **Gate:**
     - `fixtures/sync/days.json` lists instants with time zones (Sydney, Auckland, Perth, London,
       Los Angeles; a daylight saving change; just before and after midnight) and the expected

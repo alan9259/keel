@@ -26,13 +26,18 @@ enum NameBasedUUID {
 /// Her profile gets a fixed id the same way (`profileID`, P1d, R12), so she has one per account.
 ///
 /// Her account isn't in the key, so signing in never changes an id (the server keys rows by owner
-/// and id). The day is the calendar date as the phone reads it when the record is written.
+/// and id). The day is the record's `day`: the date she logged it for, which never changes (P1e,
+/// `EntryDays`).
 enum NaturalKeys {
     static let namespace = UUID(uuidString: "D61EF20F-ABEB-4418-B95E-5ED08F056462")!
 
-    /// The day `date` falls on, as yyyy-MM-dd in `calendar`'s time zone.
+    /// The day `date` falls on in `calendar`'s time zone, as yyyy-MM-dd in the Gregorian calendar
+    /// whatever calendar the phone shows (a Buddhist or Japanese year would give another id than
+    /// Android's for the same day). `fixtures/sync/days.json` lists cases both suites check.
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
-        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let c = gregorian.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 
@@ -60,9 +65,9 @@ extension NaturalKeys {
     /// one key: two phones (or auto-log on both) logging one dose, or a check-in and the Activities
     /// screen saving one night's sleep (R4, R10).
     ///
-    /// A record already on a name-based id keeps it, even when its key would now give another day
-    /// (she changed time zone): ids never change once made, so this runs at every launch and after
-    /// a restore and changes nothing the second time. A dose whose medicine isn't there has no key
+    /// A record already on a name-based id keeps it: ids never change once made, so this runs at
+    /// every launch and after a restore and changes nothing the second time. Run it after
+    /// `EntryDays.keepOnTheirDays`, so every record has its day. A dose whose medicine isn't there has no key
     /// and is left as it is. Which record of a key is kept: `keptFirst`. The others go (nothing
     /// has uploaded them). Neither `updatedAt` nor the sync status changes, as with built-in ids:
     /// the first sync uploads every row anyway (R14). Returns whether anything changed; the caller
@@ -70,16 +75,22 @@ extension NaturalKeys {
     @discardableResult
     nonisolated static func giveRecordsTheirIDs(in context: ModelContext, calendar: Calendar = .current) throws -> Bool {
         let doses = merge(try context.fetch(FetchDescriptor<MedicationLog>()), in: context, key: { log in
-            log.medication.map { medicationLogID(medicationID: $0.id, day: dayKey(log.date, calendar: calendar), slot: log.slot) }
+            log.medication.map { medicationLogID(medicationID: $0.id, day: day(log.day, log.date, calendar), slot: log.slot) }
         }, setID: { $0.id = $1 })
         let activities = merge(try context.fetch(FetchDescriptor<ActivityLog>()), in: context, key: {
-            activityLogID(activityID: $0.activityID, day: dayKey($0.date, calendar: calendar))
+            activityLogID(activityID: $0.activityID, day: day($0.day, $0.date, calendar))
         }, setID: { $0.id = $1 })
         let cycle = merge(try context.fetch(FetchDescriptor<CycleEntry>()), in: context, key: {
-            cycleEntryID(typeRaw: $0.typeRaw, day: dayKey($0.date, calendar: calendar))
+            cycleEntryID(typeRaw: $0.typeRaw, day: day($0.day, $0.date, calendar))
         }, setID: { $0.id = $1 })
         let profile = giveProfileItsID(try context.fetch(FetchDescriptor<UserProfile>()), in: context)
         return doses || activities || cycle || profile
+    }
+
+    /// A record's day: its own, or for one an earlier build wrote (none yet, or not a date), the
+    /// day it was logged for (`EntryDays.dayOfEarlierRecord`).
+    private nonisolated static func day(_ day: String, _ date: Date, _ calendar: Calendar) -> String {
+        EntryDays.start(of: day, calendar: calendar) == nil ? EntryDays.dayOfEarlierRecord(date, calendar: calendar) : day
     }
 
     /// Her profile goes on `profileID` (plan R12, P1d). Builds up to 1.0.1 gave it a random id,

@@ -44,7 +44,8 @@ import org.robolectric.annotation.Config
  * built-in has its catalog id, and every check-in's links follow it. So does its per-day step (P1c):
  * doses, activities and period days get their key's id, and the golden's two duplicates (a dose
  * twice, water twice on a day) become one record each, the one [NaturalKeys.keptFirst] keeps.
- * Her profile goes on the id every phone gives it (P1d). Its phone fields (the exporting phone's
+ * Each of them gets its day, the Sydney day it shows on (P1e). Her profile goes on the id every
+ * phone gives it (P1d). Its phone fields (the exporting phone's
  * Health Connect connection and details) aren't compared: an export writes this phone's own.
  * Everything else is as that build left it. Run in Sydney time, the golden's, so the days are its.
  *
@@ -82,6 +83,7 @@ class UpgradeFixtureTests {
             // Every shipped build recorded catalog version 2, so only the id step runs.
             val settings = SettingsStore(tempDataStore(temp.newFolder("settings$build"))).apply { setSymptomCatalogVersion(SymptomCatalog.VERSION) }
             SymptomRepository(opened.main.symptoms(), opened.main.checkIns(), settings, { "" }, sydney).syncBuiltIns()
+            opened.main.entryDays().keepOnTheirDays(sydney.zone())
             MedicationRepository(opened.main.medications(), { "" }, sydney).giveRecordsTheirIds()
             ActivityRepository(opened.main.activityLogs(), sydney) { "" }.giveRecordsTheirIds()
             CycleRepository(opened.main.cycle(), { "" }, sydney).giveRecordsTheirIds()
@@ -126,6 +128,32 @@ class UpgradeFixtureTests {
         }
     }
 
+    /**
+     * P1e: a shipped build's database first opened by today's build in another zone (she updated
+     * in Perth) keeps each dose, activity and period day on the day she logged it in Sydney, worked
+     * out from its date ([com.therecalibrationyears.keel.domain.EntryDays.dayOfEarlierRecord]),
+     * with its date at the start of that day in Perth.
+     */
+    @Test fun everyShippedBuildsEntriesKeepTheirDaysWhenFirstOpenedInAnotherZone() = runBlocking {
+        val perth = ZoneId.of("Australia/Perth")
+        for (build in shippedBuilds()) {
+            val opened = StoreOpener(RuntimeEnvironment.getApplication(), copyOf(File(fixtures, "$build"), "perth$build")).open()
+            if (opened !is Outcome.Opened) { fail("versionCode $build didn't open: $opened"); continue }
+            fun sydneyDay(at: Instant) = at.atZone(sydney.zone()).toLocalDate()
+            val before = opened.main.backup().snapshot().let { r ->
+                r.medicationLogs.map { it.id to sydneyDay(it.date) } + r.activityLogs.map { it.id to sydneyDay(it.date) } + r.cycleEntries.map { it.id to sydneyDay(it.date) }
+            }
+            assertEquals("versionCode $build", 24, before.size)
+            assertTrue("versionCode $build", opened.main.entryDays().keepOnTheirDays(perth))
+            val after = opened.main.backup().snapshot().let { r ->
+                (r.medicationLogs.map { it.id to (it.day to it.date) } + r.activityLogs.map { it.id to (it.day to it.date) } + r.cycleEntries.map { it.id to (it.day to it.date) }).toMap()
+            }
+            for ((id, day) in before) assertEquals("versionCode $build", day.toString() to day.atStartOfDay(perth).toInstant(), after[id])
+            opened.main.close()
+            opened.health.close()
+        }
+    }
+
     private fun users(main: MainDatabase) =
         UserRepository(main.userProfiles(), main.deviceState(), { "" }, sydney) { testDevice }
 
@@ -156,7 +184,8 @@ class UpgradeFixtureTests {
                 val other = kept[id]
                 if (other == null || NaturalKeys.keptFirst.compare(candidate(row), candidate(other)) < 0) kept[id] = row
             }
-            return JsonArray(unkeyed + kept.map { (id, row) -> JsonObject(row + ("id" to JsonPrimitive(id))) })
+            // Each with its day (P1e): the Sydney day it shows on.
+            return JsonArray((unkeyed + kept.map { (id, row) -> JsonObject(row + ("id" to JsonPrimitive(id))) }).map { JsonObject(it + ("day" to JsonPrimitive(it.day().toString()))) })
         }
         val result = json + mapOf(
             "medicationLogs" to merged("medicationLogs") { r -> r.text("medicationID")?.let { NaturalKeys.medicationLogId(it, r.day(), r.text("slot")) } },

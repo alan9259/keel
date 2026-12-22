@@ -167,7 +167,7 @@ object BackupCodec {
     }
 
     private fun cycle(m: CycleEntryEntity) = obj {
-        str("id", m.id); date("date", m.date); str("typeRaw", m.typeRaw); str("flowLevelRaw", m.flowLevelRaw)
+        str("id", m.id); date("date", m.date); str("day", m.day.ifEmpty { null }); str("typeRaw", m.typeRaw); str("flowLevelRaw", m.flowLevelRaw)
         str("sourceRaw", m.sourceRaw)
         envelope(m.ownerID, m.createdAt, m.updatedAt, m.deletedAt, m.syncStatusRaw)
     }
@@ -187,7 +187,8 @@ object BackupCodec {
     }
 
     private fun medicationLog(m: MedicationLogEntity) = obj {
-        str("id", m.id); date("date", m.date); str("slot", m.slot); bool("taken", m.taken); str("medicationID", m.medicationID)
+        str("id", m.id); date("date", m.date); str("day", m.day.ifEmpty { null }); str("slot", m.slot); bool("taken", m.taken)
+        str("medicationID", m.medicationID)
         envelope(m.ownerID, m.createdAt, m.updatedAt, m.deletedAt, m.syncStatusRaw)
     }
 
@@ -198,7 +199,7 @@ object BackupCodec {
     }
 
     private fun activity(m: ActivityLogEntity) = obj {
-        str("id", m.id); date("date", m.date); str("activityID", m.activityID); double("amount", m.amount)
+        str("id", m.id); date("date", m.date); str("day", m.day.ifEmpty { null }); str("activityID", m.activityID); double("amount", m.amount)
         str("sourceRaw", m.sourceRaw)
         envelope(m.ownerID, m.createdAt, m.updatedAt, m.deletedAt, m.syncStatusRaw)
     }
@@ -279,7 +280,7 @@ object BackupCodec {
     )
 
     private fun readCycle(r: R) = CycleEntryEntity(
-        id = r.id("id"), date = r.date("date"), typeRaw = CycleEntryType.fromRaw(r.str("typeRaw")).raw,
+        id = r.id("id"), date = r.date("date"), day = r.day(), typeRaw = CycleEntryType.fromRaw(r.str("typeRaw")).raw,
         flowLevelRaw = r.strOrNull("flowLevelRaw")?.takeIf { raw -> FlowLevel.entries.any { it.raw == raw } },
         sourceRaw = r.strOrNull("sourceRaw")?.takeIf { it in sources } ?: MANUAL,
         ownerID = r.str("ownerID"), createdAt = r.date("createdAt"), updatedAt = r.date("updatedAt"),
@@ -323,7 +324,7 @@ object BackupCodec {
     }
 
     private fun readMedicationLog(r: R) = MedicationLogEntity(
-        id = r.id("id"), date = r.date("date"), slot = r.strOrNull("slot")?.uppercase(), taken = r.bool("taken"),
+        id = r.id("id"), date = r.date("date"), day = r.day(), slot = r.strOrNull("slot")?.uppercase(), taken = r.bool("taken"),
         medicationID = r.idOrNull("medicationID"),
         ownerID = r.str("ownerID"), createdAt = r.date("createdAt"), updatedAt = r.date("updatedAt"),
         deletedAt = r.dateOrNull("deletedAt"), syncStatusRaw = r.str("syncStatusRaw"),
@@ -339,13 +340,19 @@ object BackupCodec {
     /** Activity logs predate the sync envelope, so every envelope field may be missing. */
     private fun readActivity(r: R, now: Instant): ActivityLogEntity {
         return ActivityLogEntity(
-            id = r.id("id"), date = r.date("date"), activityID = r.str("activityID"), amount = r.double("amount"),
+            id = r.id("id"), date = r.date("date"), day = r.day(), activityID = r.str("activityID"), amount = r.double("amount"),
             sourceRaw = r.strOrNull("sourceRaw")?.takeIf { it in sources } ?: MANUAL,
             ownerID = r.strOrNull("ownerID").orEmpty(), createdAt = r.dateOrNull("createdAt") ?: now,
             updatedAt = r.dateOrNull("updatedAt") ?: now, deletedAt = r.dateOrNull("deletedAt"),
             syncStatusRaw = r.strOrNull("syncStatusRaw") ?: SyncStatus.PENDING_UPLOAD.raw,
         )
     }
+
+    /**
+     * A dose's, activity's or period day's day (plan P1e), yyyy-MM-dd. Archives from 1.0.x have
+     * none: empty, and the restore works it out from the date (`EntryDays.dayOfEarlierRecord`).
+     */
+    private fun R.day(): String = strOrNull("day").orEmpty()
 
     /** As iOS's `HealthSample` init: the day is the start of that day where she is now. */
     private fun readHealth(r: R, zone: ZoneId) = HealthSampleEntity(

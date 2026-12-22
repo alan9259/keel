@@ -5,6 +5,7 @@
       "amount" : 6234,
       "createdAt" : "2026-10-02T14:00:00Z",
       "date" : "2026-10-02T14:00:00Z",
+      "day" : "2026-10-03",
       "id" : "C75EB715-9E1A-53E9-A5C7-338DC8204F34",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -16,6 +17,7 @@
       "amount" : 6,
       "createdAt" : "2026-10-02T14:00:00Z",
       "date" : "2026-10-02T14:00:00Z",
+      "day" : "2026-10-03",
       "id" : "33CCB6E3-075B-5D2B-A281-FF18B75A6E34",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -27,6 +29,7 @@
       "amount" : 6.5,
       "createdAt" : "2026-10-02T14:00:00Z",
       "date" : "2026-10-02T14:00:00Z",
+      "day" : "2026-10-03",
       "id" : "5BD28E4D-1E9E-5204-ABE0-2DCF3E6B23F5",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -38,6 +41,7 @@
       "amount" : 1,
       "createdAt" : "2026-10-04T13:00:00Z",
       "date" : "2026-10-04T13:00:00Z",
+      "day" : "2026-10-05",
       "id" : "AD2324CE-CB5C-5253-A844-4BFE56D4629F",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -49,6 +53,7 @@
       "amount" : 0,
       "createdAt" : "2026-10-04T13:00:00Z",
       "date" : "2026-10-04T13:00:00Z",
+      "day" : "2026-10-05",
       "id" : "CE7D058B-87FE-59BD-B867-F32DDBAE3749",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -60,6 +65,7 @@
       "amount" : 1,
       "createdAt" : "2026-10-05T13:00:00Z",
       "date" : "2026-10-05T13:00:00Z",
+      "day" : "2026-10-06",
       "id" : "6B8104AB-D8F6-5B6E-8BAE-9835EFF4C0E4",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -71,6 +77,7 @@
       "amount" : 2,
       "createdAt" : "2026-10-05T13:00:00Z",
       "date" : "2026-10-05T13:00:00Z",
+      "day" : "2026-10-06",
       "deletedAt" : "2026-10-06T21:00:00Z",
       "id" : "FCDD8D49-1C26-55B8-95D4-84033FFEAE2D",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -291,6 +298,7 @@
     {
       "createdAt" : "2026-10-02T14:00:00Z",
       "date" : "2026-10-02T14:00:00Z",
+      "day" : "2026-10-03",
       "flowLevelRaw" : "medium",
       "id" : "A27C7E93-D2BB-5305-8A3A-DFBBF41ABAA3",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -302,6 +310,7 @@
     {
       "createdAt" : "2026-10-04T13:00:00Z",
       "date" : "2026-10-04T13:00:00Z",
+      "day" : "2026-10-05",
       "flowLevelRaw" : "heavy",
       "id" : "8C4E023D-BCC9-5C6E-BCF7-8B83E4A59DEB",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -313,6 +322,7 @@
     {
       "createdAt" : "2026-10-05T13:00:00Z",
       "date" : "2026-10-05T13:00:00Z",
+      "day" : "2026-10-06",
       "flowLevelRaw" : "light",
       "id" : "0223D584-C2EC-59D6-918B-BDE1CC430A83",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -324,6 +334,7 @@
     {
       "createdAt" : "2026-10-06T13:00:00Z",
       "date" : "2026-10-06T13:00:00Z",
+      "day" : "2026-10-07",
       "flowLevelRaw" : "spotting",
       "id" : "51CD6452-8C70-5FCB-B0A9-9E44CB93253B",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -335,6 +346,7 @@
     {
       "createdAt" : "2026-10-07T13:00:00Z",
       "date" : "2026-10-07T13:00:00Z",
+      "day" : "2026-10-08",
       "id" : "58A62037-7C2A-5C39-8035-B58EC8FC3816",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
       "sourceRaw" : "manual",
@@ -345,6 +357,7 @@
     {
       "createdAt" : "2025-03-09T13:00:00Z",
       "date" : "2025-03-09T13:00:00Z",
+      "day" : "2025-03-10",
       "flowLevelRaw" : "unspecified",
       "id" : "AFF9C91D-5BFA-5F62-B36E-77BF9F922617",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -356,6 +369,7 @@
     {
       "createdAt" : "2026-09-20T14:00:00Z",
       "date" : "2026-09-20T14:00:00Z",
+      "day" : "2026-09-21",
       "deletedAt" : "2026-09-21T00:00:00Z",
       "flowLevelRaw" : "medium",
       "id" : "0D31A029-2910-51D6-B6B5-A6724187DADD",
@@ -427,6 +441,7 @@
     {
       "createdAt" : "2026-10-02T14:00:00Z",
       "date" : "2026-10-02T14:00:00Z",
+      "day" : "2026-10-03",
       "id" : "7D53949C-F302-536D-BB15-26EB95F4C9EF",
       "medicationID" : "601DE000-0000-4000-8000-000000000050",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -438,6 +453,7 @@
     {
       "createdAt" : "2026-10-02T14:00:00Z",
       "date" : "2026-10-02T14:00:00Z",
+      "day" : "2026-10-03",
       "deletedAt" : "2026-10-03T10:00:00Z",
       "id" : "16A0A8D9-322A-50E1-A4B6-998FBACE4B4B",
       "medicationID" : "601DE000-0000-4000-8000-000000000050",
@@ -450,6 +466,7 @@
     {
       "createdAt" : "2026-10-04T13:00:00Z",
       "date" : "2026-10-04T13:00:00Z",
+      "day" : "2026-10-05",
       "id" : "785DAF30-343B-515B-A357-3EE1BC5A5D27",
       "medicationID" : "601DE000-0000-4000-8000-000000000050",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -461,6 +478,7 @@
     {
       "createdAt" : "2026-10-04T13:00:00Z",
       "date" : "2026-10-04T13:00:00Z",
+      "day" : "2026-10-05",
       "id" : "1A7A459F-DDF2-5902-AA51-109F75563A2F",
       "medicationID" : "601DE000-0000-4000-8000-000000000051",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -472,6 +490,7 @@
     {
       "createdAt" : "2026-10-05T13:00:00Z",
       "date" : "2026-10-05T13:00:00Z",
+      "day" : "2026-10-06",
       "id" : "85B3BA5E-6F4D-5575-97B3-DAC2D60084FC",
       "medicationID" : "601DE000-0000-4000-8000-000000000052",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -482,6 +501,7 @@
     {
       "createdAt" : "2026-08-12T14:00:00Z",
       "date" : "2026-08-12T14:00:00Z",
+      "day" : "2026-08-13",
       "id" : "33EA9AFA-86CC-5CE0-8F20-16D1B4C8334F",
       "medicationID" : "601DE000-0000-4000-8000-000000000054",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",
@@ -492,6 +512,7 @@
     {
       "createdAt" : "2026-10-05T13:00:00Z",
       "date" : "2026-10-05T13:00:00Z",
+      "day" : "2026-10-06",
       "deletedAt" : "2026-10-06T23:00:00Z",
       "id" : "DBB1A87C-594C-5B7C-AB79-5D756B9370CE",
       "medicationID" : "601DE000-0000-4000-8000-000000000050",
@@ -504,6 +525,7 @@
     {
       "createdAt" : "2026-09-27T14:00:00Z",
       "date" : "2026-09-27T14:00:00Z",
+      "day" : "2026-09-28",
       "id" : "48D64891-B047-5EC5-A002-C30D918CED66",
       "medicationID" : "601DE000-0000-4000-8000-000000000055",
       "ownerID" : "local-0B5E1A2C-6D7E-4F80-9A1B-2C3D4E5F6A7B",

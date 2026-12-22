@@ -56,12 +56,17 @@ class MedicationActionReceiver : BroadcastReceiver() {
 
 /**
  * Android drops alarms on a reboot, and a clock or time zone change or an update can leave
- * them at the wrong moment: re-arm everything from her records and settings.
+ * them at the wrong moment: re-arm everything from her records and settings. After a time zone
+ * change her doses, activities and period days first move to the start of their days in the new
+ * zone (plan P1e), so the reminders see each day's doses where they are.
  */
 class RescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action !in ACTIONS) return
-        finishAsync(context) { it.controller.rearmReminders() }
+        finishAsync(context) {
+            it.controller.keepEntriesOnTheirDays()
+            it.controller.rearmReminders()
+        }
     }
 
     private companion object {

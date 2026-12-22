@@ -9,6 +9,7 @@ import com.therecalibrationyears.keel.data.db.LoggedSymptom
 import com.therecalibrationyears.keel.data.db.SymptomLog
 import com.therecalibrationyears.keel.domain.DayAmount
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.EntryDays
 import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.domain.Mood
 import com.therecalibrationyears.keel.domain.SyncStatus
@@ -124,7 +125,7 @@ class ActivityRepository(
         val zone = clock.zone()
         val plan = NaturalKeyMerge.plan(
             dao.all(), id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { log, id -> log.copy(id = id) },
-            key = { NaturalKeys.activityLogId(it.activityID, it.date.atZone(zone).toLocalDate()) },
+            key = { NaturalKeys.activityLogId(it.activityID, EntryDays.dayOf(it.day, it.date, zone)) },
         )
         if (plan.changesAnything) dao.renumber(plan.deleted, plan.renumbered)
     }
@@ -186,16 +187,15 @@ class ActivityRepository(
 
     /**
      * A new entry for an activity on a day, on its key's id (plan P1c), so a second phone saving it
-     * makes the same record. One from before (removed, or on another day boundary after a time zone
-     * change) comes back onto this day.
+     * makes the same record. One from before (removed) comes back.
      */
     private suspend fun write(activityId: String, day: LocalDate, amount: Double, now: Instant) {
         val id = NaturalKeys.activityLogId(activityId, day)
-        val start = day.atStartOfDay(clock.zone()).toInstant()
+        val start = EntryDays.start(day, clock.zone())
         val earlier = dao.byId(id)
         dao.upsert(
-            earlier?.copy(date = start, amount = amount, sourceRaw = MANUAL, deletedAt = null, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw)
-                ?: ActivityLogEntity(id, start, activityId, amount, MANUAL, ownerId(), now, now),
+            earlier?.copy(date = start, day = day.toString(), amount = amount, sourceRaw = MANUAL, deletedAt = null, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw)
+                ?: ActivityLogEntity(id, start, day.toString(), activityId, amount, MANUAL, ownerId(), now, now),
         )
     }
 

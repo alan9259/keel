@@ -21,6 +21,8 @@
 | Android, with P1c | 856 | all pass | the same |
 | iOS, with P1d | 481 | all pass | the same |
 | Android, with P1d | 869 | all pass | the same |
+| iOS, with P1e | 494 | all pass | the same |
+| Android, with P1e | 877 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had
@@ -34,22 +36,24 @@ Found by P1h and fixed:
   whether it's tracked on Home, auto-logged, and the date she stopped it. A restore reset them.
   iOS now writes and reads them, as Android always has; older archives restore with the defaults.
 
-Found by P1h and written down for P1e (not changed):
-- **Restoring in another time zone moves some days.** Restore sets some records to the start of
+Found by P1h and changed in P1e (22 Dec 2026, with the owner's agreement):
+- **Restoring in another time zone moved some days.** Restore set some records to the start of
   their day in the phone's zone, so on a phone in a zone behind the one the backup was made in
-  they move to the day before: activities and Health readings on iOS, Health readings only on
-  Android. Brisbane does it during Sydney's daylight saving; Perth would all year. Check-ins,
-  cycle entries and doses keep their exact time on both. Tests: iOS
-  `SharedFixtureTests.testRestoringInAnotherTimeZoneMovesActivityAndHealthDaysToday`, Android
-  `GoldenBackupTests.restoringInAnotherTimeZoneMovesHealthDaysToday`.
-- **Changing time zone while using Keel moves or hides days.** Doses, period days and
-  activities are stored as the start of the local day she logged them on and read by the day they
-  fall on where the phone is now. After flying west (Sydney to Perth) a dose and a period day read
-  as the day before on both platforms, and auto-log logs that day's dose a second time; an eating
-  answer moves too on iOS. Android looks activities (her sleep entry, eating answers) up at the
-  exact start of the day, so after a flight either way they show on no day, and saving that day
-  again adds a second row. Flying east, doses and period days stay put. Recorded as tests on both
-  platforms (`TimeZoneChangeTests`); not changed.
+  they moved to the day before: activities and Health readings on iOS, Health readings only on
+  Android; doses and period days kept their Sydney time and showed on the day before. Now every
+  dose, activity and period day keeps the day the backup gives it, and an archive from 1.0.x
+  (which has no days) keeps the day each was logged, worked out from its date. Health readings
+  still move: they're this phone's imports, not day-keyed records. Tests: iOS
+  `SharedFixtureTests.testRestoringInAnotherTimeZoneKeepsEveryEntryOnItsDay` and
+  `testAnArchiveWithoutDaysKeepsEachEntryOnTheDayItWasLogged`, Android `GoldenBackupTests`
+  (the same two).
+- **Changing time zone while using Keel moved or hid days.** After flying west a dose and a
+  period day read as the day before on both platforms, and auto-log logged that day's dose again;
+  an eating answer moved too on iOS; her sleep entry, looked up at the exact start of the day,
+  showed on no day after a flight either way (iOS too: the check-in reads it that way). Now each
+  keeps the day she logged it for, and the app moves its date to the start of that day at launch,
+  when she comes back to it, and when the time zone changes. Tests: `TimeZoneChangeTests` and
+  `DayFixtureTests` on both (`fixtures/sync/days.json`).
 
 ## The golden backup
 

@@ -136,6 +136,7 @@ class AppContainer(
         clearSetAside = { StoreOpener(context).deleteSetAside() },
         health = health,
         manageHealthAccess = healthPermissions::openManageAccess,
+        entryDays = database.entryDays(),
     )
 }
 

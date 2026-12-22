@@ -61,8 +61,8 @@ private suspend fun seed(s: BackupStore) {
     s.main.medications().upsert(
         MedicationEntity("M1", "Oestrogel", dosage = "2 pumps", timing = "Morning", kindRaw = "treatment", autoLogDoses = true, ownerID = OWNER, createdAt = t, updatedAt = t),
     )
-    s.main.medications().upsertLog(MedicationLogEntity("G1", day, taken = true, medicationID = "M1", ownerID = OWNER, createdAt = t, updatedAt = t))
-    s.main.cycle().upsert(CycleEntryEntity("Y1", day, typeRaw = "periodStart", flowLevelRaw = "medium", ownerID = OWNER, createdAt = t, updatedAt = t))
+    s.main.medications().upsertLog(MedicationLogEntity("G1", day, "2026-10-21", taken = true, medicationID = "M1", ownerID = OWNER, createdAt = t, updatedAt = t))
+    s.main.cycle().upsert(CycleEntryEntity("Y1", day, "2026-10-21", typeRaw = "periodStart", flowLevelRaw = "medium", ownerID = OWNER, createdAt = t, updatedAt = t))
     s.health.samples().insertAll(listOf(HealthSampleEntity("H1", "restingHeartRate", day, 60.0, "bpm", ownerID = OWNER, createdAt = t, updatedAt = t)))
 }
 
