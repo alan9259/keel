@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); the P1 exit (1.1.0 on real phones) is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -1121,6 +1121,7 @@ first change lands.
   the first release that changes how her data is stored on the phone. The same version string on
   both (iOS `MARKETING_VERSION`, Android `versionName`) so About, feedback emails and backups read
   alike. Set when the 1.1.0 release is built, with that build's number bump.
+  **Set 23 Dec 2026:** iOS 1.1.0 build 62, Android 1.1.0 versionCode 7.
 - **Sync needs 1.1.0 or later.** That's the "migration-ready release has run" condition (§5): the
   app offers Back up and sync only from 1.1.0, and the server's `app_config` holds the lowest app
   version allowed to sync, starting at 1.1.0, so a later format change can raise it.
