@@ -79,5 +79,9 @@ it. Every shippable build must carry a fresh, higher build number.
 - Backend-agnostic: sync goes through a `SyncProvider` protocol (CloudKit now,
   Supabase later) so migration is a drop-in swap. No CloudKit/Supabase types
   above the repository layer.
+- Only `Keel/Persistence/` writes her records: views and services call repositories, every write
+  `touch()`es the row and a removal is a tombstone (`softDelete()`), so sync hears about it
+  (plan R10). `WritePathGuardTests` fails on a model-context insert or delete, or a `touch`,
+  anywhere else.
 - Design tokens live in `Keel/DesignSystem/`. Read colours from the injected
   `\.keelTheme`, not `KeelColor.*` directly, so themes and dark mode work.

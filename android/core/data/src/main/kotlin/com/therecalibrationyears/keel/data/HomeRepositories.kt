@@ -172,14 +172,18 @@ class ActivityRepository(
 
     /**
      * Her eating answer for a day (iOS `EatingLog.set`): yes is a row of 1, no a row of 0, and
-     * clearing removes the row, so the day reads as not answered rather than a clean no.
+     * clearing removes the row (a tombstone), so the day reads as not answered rather than a clean
+     * no. Answering again brings the same record back.
      */
     suspend fun setEating(itemId: String, day: LocalDate, answer: Boolean?) = writes.withLock {
         val start = day.atStartOfDay(clock.zone()).toInstant()
         val existing = dao.liveOn(itemId, start)
         val now = clock.now()
         when {
-            answer == null -> if (existing != null) dao.delete(existing)
+            // A tombstone, so her other phones hear it was cleared (plan R10).
+            answer == null -> if (existing != null) {
+                dao.upsert(existing.copy(deletedAt = now, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw))
+            }
             existing != null -> dao.upsert(existing.copy(amount = if (answer) 1.0 else 0.0, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw))
             else -> write(itemId, day, if (answer) 1.0 else 0.0, now)
         }

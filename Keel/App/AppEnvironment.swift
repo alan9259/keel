@@ -125,8 +125,10 @@ final class AppEnvironment {
         // The calendar's zone, which every screen reads days in (it follows the default zone).
         let zone = Calendar.current.timeZone
         guard zone.identifier != entriesPlacedIn?.identifier else { return }
-        if (try? EntryDays.keepOnTheirDays(in: context)) == true { try? context.save() }
-        entriesPlacedIn = zone
+        do {
+            if try EntryDays.keepOnTheirDays(in: context) { try context.save() }
+            entriesPlacedIn = zone   // only once they're placed, so a failed pass runs again
+        } catch {}
     }
 
     /// She finished onboarding: record it for this phone in the database (so a reinstall,
@@ -178,12 +180,7 @@ final class AppEnvironment {
     /// fixed-wording monthly summary built live from her records, so nothing replaces
     /// them. Idempotent; a no-op once empty.
     func purgeGeneratedText() {
-        let reflections = (try? context.fetch(FetchDescriptor<DailySummary>())) ?? []
-        let messages = (try? context.fetch(FetchDescriptor<ChatMessage>())) ?? []
-        guard !reflections.isEmpty || !messages.isEmpty else { return }
-        reflections.forEach { context.delete($0) }
-        messages.forEach { context.delete($0) }
-        try? context.save()
+        if RecordEraser.removeGeneratedText(in: context) { try? context.save() }
     }
 
     /// She just finished onboarding. This is the moment to ask for notification
@@ -268,25 +265,7 @@ final class AppEnvironment {
     /// there is no server or iCloud copy. Built-in symptoms are reference data and are
     /// re-seeded for the next person who sets Keel up.
     func eraseAllData() {
-        // Delete each object through the context. The bulk `delete(model:)` removes rows
-        // in the store but can leave objects the context already holds, so a profile or
-        // entry occasionally survived (caught by EraseAllDataTests run repeatedly).
-        deleteAll(CheckInSymptom.self)
-        deleteAll(MedicationLog.self)
-        deleteAll(CheckIn.self)
-        deleteAll(Medication.self)
-        deleteAll(Symptom.self)
-        deleteAll(SymptomChoice.self)
-        deleteAll(UserProfile.self)
-        deleteAll(DeviceState.self)        // onboarding and the Health connection, so she onboards again
-        deleteAll(CycleEntry.self)
-        deleteAll(Insight.self)
-        deleteAll(ChatMessage.self)
-        deleteAll(ActivityLog.self)
-        deleteAll(DailySummary.self)
-        deleteAll(HealthSample.self)
-        deleteAll(HealthActivitySample.self)
-        deleteAll(HealthFlowSample.self)
+        RecordEraser.eraseEverything(in: context)
         try? context.save()
         symptoms.syncBuiltIns()
 
@@ -322,10 +301,6 @@ final class AppEnvironment {
             Keychain.removeAll()
         }
         if !installSeen { defaults.set(true, forKey: installSeenKey) }
-    }
-
-    private func deleteAll<T: PersistentModel>(_ type: T.Type) {
-        for object in (try? context.fetch(FetchDescriptor<T>())) ?? [] { context.delete(object) }
     }
 
     /// Close-account reset: forget the throttle stamp and her per-item choices so the

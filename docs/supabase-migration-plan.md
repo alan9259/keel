@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d and P1e are done (22 Dec 2026, §8); P1g is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); the P1 exit (1.1.0 on real phones) is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -127,7 +127,7 @@ Found on 13 Dec 2026, reading both apps for §10:
 |---|---|---|---|
 | R8 | An edit saved while a push is in flight is marked synced without being uploaded. The engine collects pending rows, waits for the push, then marks every one of them synced, including any she changed during the wait. | `SyncEngine.swift:38` to `:44` | Mark a row synced only if its `updatedAt` still matches what was pushed. Scenario S4 (§12). |
 | R9 | Re-stamping ownership sets every row's `updatedAt` to now. On a second phone, or after the same backup was restored on two phones, her older copies would then win every last-write-wins conflict. | `OwnershipMigration.swift:44` (`row.touch()`) | Mark the row pending without changing `updatedAt`. Same in the Android port. |
-| R10 | Some iOS writes skip the sync bookkeeping. Changing an amount on Activities doesn't call `touch()`, so the edit never uploads. Activities and the check-in sleep row insert `ActivityLog` directly, bypassing the natural-key handling R4 needs. Clearing an eating answer hard-deletes the row, so other devices never hear about it. Android's repositories mark every write pending and soft-delete (checked 13 Dec 2026). | `ActivitiesView.swift:642` to `:647`, `CheckInModal.swift:535`, `EatingLog.swift:33` | Route these writes through a repository, and tombstone instead of deleting. Add a guard test on both platforms that fails if a synced model is inserted or deleted outside the persistence layer (like the theme-colour guard), plus a behaviour test per write. |
+| R10 | Some iOS writes skip the sync bookkeeping. Changing an amount on Activities doesn't call `touch()`, so the edit never uploads. Activities and the check-in sleep row insert `ActivityLog` directly, bypassing the natural-key handling R4 needs. Clearing an eating answer hard-deletes the row, so other devices never hear about it. Android's repositories mark every write pending and soft-delete (checked 13 Dec 2026). | `ActivitiesView.swift:642` to `:647`, `CheckInModal.swift:535`, `EatingLog.swift:33` | Route these writes through a repository, and tombstone instead of deleting. Add a guard test on both platforms that fails if a synced model is inserted or deleted outside the persistence layer (like the theme-colour guard), plus a behaviour test per write. Done in P1g (§8); Android's eating answer was hard-deleted too. |
 | R11 | Restore and "Delete all my data" hard-delete every row. That's right locally, but with sync on, a restore wouldn't tell the server which rows went, and an erase would leave the server copy. | `BackupService.swift:140` and `:221`, `AppEnvironment.eraseAllData`; Android `BackupDao`, `RecordEraser` | While syncing, restore merges (D11) and Delete all my data isn't offered (D12; Delete account goes through the server function). Local-only behaviour stays as it is. |
 | R12 | Each device creates its own `UserProfile` with a random id, but the server keeps one profile per account, so a second phone would upload a second profile. | `UserProfile.swift:10`; Android `UserProfileEntity` | Every phone gives her profile the same name-based id (`user-profile`), so the server keeps one row per account under `(owner_id, id)` like every table, with `unique (owner_id)`. Done in P1d with R5 (this replaced `profiles.id = owner_id`, which needed special mapping in both sync engines). |
 | R13 | The push sends every pending row in one request, with no order, batching or checkpoint. The cursor is kept in UserDefaults, apart from the data it describes. `Insight` is still pushed although §3 says it doesn't sync (`SyncEngine.swift:61`). `CloudKitSyncProvider` and `CloudKitDebugProbe` are dead code for a backend that 5.1.3(ii) rules out. | `Keel/Persistence/Sync/` | Engine rework in P3a (§13). |
@@ -709,6 +709,77 @@ today's behaviour is written down where later slices change it.
   simulator follows the Mac's zone; the handler is unit-tested); a shipped iOS build updated on the
   simulator in another zone (unit-tested on all 11 shipped stores, opened in Perth).
 
+**P1g outcome (22 Dec 2026, done).**
+- **R10's three writes:**
+  - Changing an amount on Activities didn't mark the row, so the edit would never have uploaded.
+    Since P1c the screen writes through `ActivityLogs.setAmount`, which now marks it.
+  - The Activities screen and the check-in's sleep inserted rows themselves; P1c already routed
+    both through `ActivityLogs`, and the guard below keeps it that way.
+  - Clearing an eating answer deleted the row, so her other phones would never have heard. It's
+    a tombstone now, and answering again brings the same record back. Android did the same (§4
+    said its repositories always soft-delete; this one didn't), and is fixed the same way. Every
+    reader of these rows already skipped removed ones.
+- **Found on the way:** the iOS symptom picker renamed her symptom in the view; it goes through
+  `SymptomRepository.rename` now, which on both platforms leaves a built-in's name alone (it's the
+  catalog key its id comes from). "Delete all my data" and the removal of earlier builds' generated
+  text moved from `AppEnvironment` into `Keel/Persistence/RecordEraser`, as Android has it. On
+  Android the app layer reached a DAO for P1e's day step; it goes through `EntryDayRepository` now,
+  and the unused `ActivityLogDao.delete` is gone.
+- **Fails first:** both R10 tests failed on the P1e code (the edit stayed synced with its old
+  `updatedAt`; the cleared answer left no row), and Android's eating test failed on its old
+  behaviour.
+- **L2, both platforms (`WritePathTests`):** from rows as they'd be after an upload, every
+  repository write to her profile, check-ins and their symptoms, her own symptoms and chip
+  choices, period days, medicines and doses, and activities and eating answers leaves the row
+  pending with a newer `updatedAt`, and every removal a tombstone. Removing one write's mark makes
+  it fail.
+- **The guard, both platforms (`WritePathGuardTests`):**
+  - iOS: outside `Keel/Persistence/`, no code inserts or deletes through a model context or marks
+    a record itself (`touch`, `softDelete`). Allowed, each with its reason: `BackupService` (a
+    restore replaces every record; R11), `HealthIngestor` (Health imports) and `DebugHarness`.
+    On the P1e code it flags 4 lines (the rename, and the two removals now in `RecordEraser`).
+  - Android: outside core/data, no shipping code reaches a DAO or runs SQL. Allowed:
+    `AppContainer`, which builds the repositories. The DAO names come from the databases, so a new
+    DAO is covered.
+  - Each was seen failing on a write planted in a real screen first (iOS `ActivitiesView`, Android
+    `HomeModel`), and each checks itself against planted lines.
+- **Still outright deletes, by design:** "Delete all my data" (not offered while she syncs, D12),
+  a restore's replace (it merges while she syncs, R11), the id steps' merges of duplicates nothing
+  has uploaded, and insights (they don't sync). Health imports are out of P1g: they sync through
+  their own path later, and their removals get decided there.
+- **Real app:**
+  - iOS simulator, `-uitWritePathProbe` (the calls the screen's stepper and Yes chip make, from rows
+    as if uploaded on 1 Jan 2026): on the P1e build the edited water stayed `synced` at 1 Jan and
+    the cleared answer was gone; on today's build the water is `pendingUpload` with that moment's
+    `updatedAt`, and the answer is a pending tombstone.
+  - Android emulator, tapping the real Activities screen: Protein's Yes made the row, tapping it
+    again cleared the chip on screen and left a pending tombstone with a newer `updatedAt`.
+- Tests: iOS 505 and Android 888 pass; Android `check` passes. Two older tests that pinned the hard
+  delete (`EatingLogTests` on both) now expect the tombstone.
+- **Review and device pass before committing (22 Dec 2026).** A review of P1g and of P1b to P1e
+  found three small things, fixed: the iOS day step now runs again after a failed pass; Android's
+  guard ignores KDoc lines; `WritePathTests` clears the symptom catalog version it sets. Then both
+  apps on the simulator and emulator:
+  - iOS: every feature's screens (F01 to F18, F21) from the debug harness; the probes for a backup
+    round trip (everything matched), per-day records, profile and this phone's state; build 59
+    (likely the App Store's 1.0) restored the golden and was updated to this build, with Home,
+    Profile, Cycle and medicines as before and every record on its key id and day.
+  - Android, tapping the real screens: ticking, unticking and ticking a dose again (one record,
+    tombstone in between); a check-in with sleep; a period day; adding and renaming her own symptom
+    (a built-in offers no rename); "Delete all my data" (nothing of hers left, back to onboarding);
+    onboarding (profile on the fixed id, this phone's state written, Home on relaunch); export and
+    restore through the file picker (the newer dose gone, everything else back on key ids and days).
+  - That Android export restored on the iOS simulator in another zone: the same period days,
+    check-in, symptoms and profile, and the Cycle screen reads the same on both.
+  - The emulator showed "Keel isn't responding" on a fresh debug install while the Mac was busy
+    (Gradle daemons, and polling the screen). The stacks are ordinary Compose and DataStore work on
+    a starved emulator, the same ANRs were logged that morning before P1e and P1g, and they went
+    away once the Mac was quiet; the release build showed none. One stack has the reminder
+    top-up worker being scheduled on the main thread at startup, which is worth moving off it
+    (from before P1, not changed here).
+- **Not verified:** real phones; the iOS check calls the screen's functions rather than tapping it
+  (there's no UI test target).
+
 ---
 
 ## 9. Decisions for the owner
@@ -1168,7 +1239,7 @@ first change lands.
     - Simulator and emulator: log entries, change the device's time zone, and the entries stay
       on the days the fixture says.
 
-- **P1g, write paths (R10)**
+- **P1g, write paths (R10): done 22 Dec 2026** (outcome in §8)
   - Fix the Activities edit, route the direct inserts through repositories, and tombstone the
     eating answer.
   - **Gate:**

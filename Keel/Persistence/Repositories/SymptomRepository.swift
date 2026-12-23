@@ -14,6 +14,7 @@ protocol SymptomRepositoring {
     func findOrCreateCustom(name: String, categoryRaw: String) -> Symptom
     func move(_ symptom: Symptom, toCategoryRaw raw: String)
     func remove(_ symptom: Symptom)
+    func rename(_ symptom: Symptom, to name: String)
 }
 
 @MainActor
@@ -271,6 +272,16 @@ struct SymptomRepository: SymptomRepositoring {
             symptom.categoryRaw = raw
             markReferenceData(symptom)
         }
+        try? context.save()
+    }
+
+    /// Rename her own symptom (Android `rename`). A built-in keeps its name: it's the catalog key
+    /// its id comes from (plan P1b). An empty name changes nothing. Saves.
+    func rename(_ symptom: Symptom, to name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard symptom.isCustom, !trimmed.isEmpty, trimmed != symptom.name else { return }
+        symptom.name = trimmed
+        symptom.touch()
         try? context.save()
     }
 

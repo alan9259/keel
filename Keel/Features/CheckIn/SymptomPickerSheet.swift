@@ -380,13 +380,7 @@ struct SymptomPickerSheet: View {
     }
 
     private func commitRename() {
-        guard let s = renaming else { renaming = nil; return }
-        let name = renameText.trimmingCharacters(in: .whitespaces)
-        if !name.isEmpty {
-            s.name = name
-            s.touch()
-            try? env.context.save()
-        }
+        if let s = renaming { env.symptoms.rename(s, to: renameText) }
         renaming = nil
     }
 }

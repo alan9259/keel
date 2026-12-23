@@ -51,9 +51,10 @@ class EatingLogTests {
         repo.setEating(id, day, false) // the same row, now an explicit 0
         assertEquals(false, state())
         assertEquals(1, rows())
-        repo.setEating(id, day, null) // cleared: not logged, row gone
+        repo.setEating(id, day, null) // cleared: not logged, no live row
         assertNull(state())
-        assertEquals(0, rows())
+        // The row stays as a tombstone, so her other phones hear it was cleared (plan P1g, R10).
+        assertEquals(listOf(true), db.activityLogs().allFor(id).map { it.deletedAt != null })
     }
 
     @Test fun noWithNoPriorRowStillPersistsAZero() = runBlocking {

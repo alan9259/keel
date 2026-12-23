@@ -173,6 +173,10 @@ create_account, pathway, health, ready). For a truly fresh start:
   owner, never synced, kept by a restore, cleared by "Delete all my data"). Read and write both
   through `UserRepository` (`onboardingCompletedAt()`, `healthConnected()`), never on the profile.
   The phone's details (model, OS, app version) aren't stored: a backup writes the current ones.
+- **Only core/data writes her records** (plan P1g, R10). Screens and the app layer call
+  repositories; nothing outside core/data reaches a DAO or runs SQL (`AppContainer` only builds the
+  repositories). `WritePathGuardTests` fails otherwise. Every write marks the row pending with a
+  newer `updatedAt`, and a removal is a tombstone (`WritePathTests`), never a delete.
 - **Which day an entry is on** (plan P1e). A dose, an activity and a period day each carry `day`
   (yyyy-MM-dd), the date she logged it for, which never changes; write it with every new row (it
   has no Kotlin default on purpose). `date` is where that day starts on this phone:

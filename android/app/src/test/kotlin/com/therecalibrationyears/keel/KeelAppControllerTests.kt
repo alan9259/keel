@@ -160,7 +160,7 @@ class KeelAppControllerTests {
                 com.therecalibrationyears.keel.data.HealthRepository(health, clock),
                 users, settings, clock, scope, retryDelays = emptyList(),
             ),
-            entryDays = db.entryDays(),
+            entryDays = com.therecalibrationyears.keel.data.EntryDayRepository(db.entryDays()),
         )
     }
 

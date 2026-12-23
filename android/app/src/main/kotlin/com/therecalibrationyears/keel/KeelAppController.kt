@@ -1,6 +1,6 @@
 package com.therecalibrationyears.keel
 
-import com.therecalibrationyears.keel.data.db.EntryDaysDao
+import com.therecalibrationyears.keel.data.EntryDayRepository
 import com.therecalibrationyears.keel.data.ActivityRepository
 import com.therecalibrationyears.keel.data.CheckInRepository
 import com.therecalibrationyears.keel.data.CycleRepository
@@ -132,7 +132,7 @@ class KeelAppController(
     /** Opens Health Connect's page for what Keel may read. */
     private val manageHealthAccess: () -> Unit = {},
     /** Keeps her doses, activities and period days on their days where the phone is (plan P1e). */
-    private val entryDays: EntryDaysDao,
+    private val entryDays: EntryDayRepository,
 ) : OnboardingActions {
 
     private var launchWork: Job? = null

@@ -10,6 +10,7 @@ import com.therecalibrationyears.keel.data.ActivityRepository
 import com.therecalibrationyears.keel.data.CheckInRepository
 import com.therecalibrationyears.keel.data.CycleRepository
 import com.therecalibrationyears.keel.data.DeviceContext
+import com.therecalibrationyears.keel.data.EntryDayRepository
 import com.therecalibrationyears.keel.data.GPSummaryService
 import com.therecalibrationyears.keel.data.InsightRepository
 import com.therecalibrationyears.keel.data.MedicationRepository
@@ -136,7 +137,7 @@ class AppContainer(
         clearSetAside = { StoreOpener(context).deleteSetAside() },
         health = health,
         manageHealthAccess = healthPermissions::openManageAccess,
-        entryDays = database.entryDays(),
+        entryDays = EntryDayRepository(database.entryDays()),
     )
 }
 

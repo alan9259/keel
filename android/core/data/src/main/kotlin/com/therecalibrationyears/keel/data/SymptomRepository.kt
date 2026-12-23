@@ -168,7 +168,8 @@ class SymptomRepository(
 
     suspend fun rename(symptom: SymptomEntity, name: String) {
         val trimmed = name.trim()
-        if (trimmed.isNotEmpty()) touch(symptom.copy(name = trimmed))
+        // A built-in keeps its name: it's the catalog key its id comes from (plan P1b).
+        if (symptom.isCustom && trimmed.isNotEmpty() && trimmed != symptom.name) touch(symptom.copy(name = trimmed))
     }
 
     /** Move to another group (drag and drop in the picker). For a built-in that's her choice, as with [archive]. */

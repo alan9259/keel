@@ -1,7 +1,6 @@
 package com.therecalibrationyears.keel.data.db
 
 import androidx.room.Dao
-import androidx.room.Delete
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
@@ -173,8 +172,6 @@ interface ActivityLogDao {
     suspend fun allFor(activityId: String): List<ActivityLogEntity>
 
     @Upsert suspend fun upsert(log: ActivityLogEntity)
-
-    @Delete suspend fun delete(log: ActivityLogEntity)
 
     /** Every entry, removed ones included. */
     @Query("SELECT * FROM activity_log")

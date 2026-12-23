@@ -32,10 +32,12 @@ final class EatingLogTests: XCTestCase {
         XCTAssertEqual(EatingLog.state(for: id, on: day, in: rows(context)), false)
         XCTAssertEqual(rows(context).filter { $0.activityID == id }.count, 1)
 
-        // Clear → not logged, row gone.
+        // Clear → not logged: no live row. The row stays as a tombstone, so her other phones
+        // hear it was cleared (plan P1g, R10).
         EatingLog.set(nil, for: id, on: day, ownerID: "o", in: context)
         XCTAssertNil(EatingLog.state(for: id, on: day, in: rows(context)))
-        XCTAssertEqual(rows(context).filter { $0.activityID == id }.count, 0)
+        XCTAssertEqual(rows(context).filter { $0.activityID == id && $0.deletedAt == nil }.count, 0)
+        XCTAssertEqual(rows(context).filter { $0.activityID == id && $0.deletedAt != nil }.count, 1)
     }
 
     func testNoWithNoPriorRowStillPersistsAZero() {

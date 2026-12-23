@@ -21,8 +21,9 @@ enum EatingLog {
         return row.amount > 0.5
     }
 
-    /// Set (or clear) her answer. `nil` removes the row so the day reads as "not
-    /// logged"; `true`/`false` upserts a 1/0 row.
+    /// Set (or clear) her answer. `nil` removes the row (a tombstone, so her other phones hear
+    /// it was cleared: plan R10) and the day reads as "not logged"; `true`/`false` upserts a 1/0
+    /// row, bringing a cleared one back.
     @MainActor
     static func set(_ value: Bool?, for id: String, on day: Date, ownerID: String,
                     in context: ModelContext, calendar: Calendar = .current) {
@@ -30,7 +31,7 @@ enum EatingLog {
         let existing = existingRow(id: id, on: target, in: context, calendar: calendar)
         switch value {
         case .none:
-            if let existing { context.delete(existing) }
+            existing?.softDelete()
         case .some(let answer):
             let amount: Double = answer ? 1 : 0
             if let existing {

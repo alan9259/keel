@@ -23,6 +23,8 @@
 | Android, with P1d | 869 | all pass | the same |
 | iOS, with P1e | 494 | all pass | the same |
 | Android, with P1e | 877 | all pass | the same |
+| iOS, with P1g | 505 | all pass | the same |
+| Android, with P1g | 888 | all pass | the same |
 
 The intermittent iOS failure was `StoreOpeningTests.testMainStoreThatWontOpenIsNeverDeleted` (17
 of 60 runs). The test released its container and damaged the store before the container had
@@ -150,7 +152,7 @@ person checks on a phone, in local-only mode, in the order she'd meet them.
 | F06 | `-uitRouteMeds`, `-uitAddTreatment`, `-uitTreatmentDetail`, `-uitSupplements`, `-uitSeedSchedules`, `-uitSeedPumpMed`, `-uitSeedAutoLogMed`, `-uitPrintRecords` | `uitSeedMed`, `uitRoute` | Pick from the catalog, set a schedule of each kind, auto-log, mark taken, stop, delete |
 | F07 | `-uitReminderExplainer`, `-uitMedReminderProbe`, `-uitReminderDump`, `-uitAllReminders`, `-uitRouteReminders` | `uitReminderExplainer`, `uitRemindSoon`, `uitRemindSoonAutoLog`, `uitExactTimingAgain`, `uitTopUpNow` | A reminder arrives; Mark taken; Always mark taken; lifestyle reminders on and off |
 | F08 | `-uitRouteCycle`, `-uitSeedCycle`, `-uitCycleSheet`, `-uitCycleSchedule`, `-uitSeedImportedFlow` | `uitSeedCycle`, `uitCycleSheet` | Log a period and its flow, see the timeline and history, the estimate only once it's earned |
-| F09 | `-uitRouteActivities`, `-uitActivitiesWeek`, `-uitActivitiesMonth`, `-uitSeedEating` | `uitActivitiesPeriod`, `uitRoute activities` | Change an amount; answer and clear an eating question |
+| F09 | `-uitRouteActivities`, `-uitActivitiesWeek`, `-uitActivitiesMonth`, `-uitSeedEating`, `-uitWritePathProbe` (P1g: each row's sync status after an edit and a clear) | `uitActivitiesPeriod`, `uitRoute activities` | Change an amount; answer and clear an eating question |
 | F10 | `-uitRoutePatterns`, `-uitInsights`, `-uitRouteReports`, `-uitSeedVitals`, `-uitSeedEnergyMix` | `uitSeedEnergyMix`, `uitRoute stats` / `notes` | Patterns, Looking back, stats and Reports read her real entries |
 | F11 | `-uitGPSummary`, `-uitGPReview`, `-uitGPDetails`, `-uitGPPreview` | `uitGPSummary`, `uitGPStep`, `uitRoute gp_summary` | Period, review, details, preview, share the PDF |
 | F12 | `-uitHealthConnected`, `-uitHealthImport`, `-uitHealthIngest`, `-uitHealthOffer`, `-uitRouteHealth` | `uitHealthSeed`, `uitHealthProbe`, `uitHealthOffer`, `uitRoute health` | Connect, the 365-day import, the item switches, disconnect keeps what was imported |

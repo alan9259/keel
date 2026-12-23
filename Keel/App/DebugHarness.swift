@@ -535,6 +535,33 @@ enum DebugHarness {
             }
         }
 
+        if args.contains("-uitWritePathProbe") {
+            // Plan P1g (R10): an amount edited on Activities and an eating answer cleared there,
+            // through the calls the screen's stepper and Yes chip make, starting from rows as if
+            // uploaded on 1 Jan 2026. Each row then should be pending, newer, and the answer a
+            // tombstone.
+            let today = Date().startOfDay
+            let owner = env.auth.ownerID
+            ActivityLogs.setAmount(3, for: "water", on: today, ownerID: owner, in: env.context)
+            EatingLog.set(true, for: "eat.protein", on: today, ownerID: owner, in: env.context)
+            let uploaded = Date(timeIntervalSince1970: 1_767_225_600)
+            for row in (try? env.context.fetch(FetchDescriptor<ActivityLog>())) ?? [] {
+                row.updatedAt = uploaded
+                row.syncStatus = .synced
+            }
+            try? env.context.save()
+            func rows(_ when: String) {
+                let all = ((try? env.context.fetch(FetchDescriptor<ActivityLog>())) ?? []).sorted { $0.activityID < $1.activityID }
+                for row in all where row.day == NaturalKeys.dayKey(today) {
+                    probe("KEEL_ROW \(when) \(row.activityID) amount=\(row.amount) \(row.syncStatusRaw) updatedAt=\(row.updatedAt.formatted(.iso8601)) \(row.deletedAt == nil ? "live" : "tombstone")")
+                }
+            }
+            rows("before")
+            ActivityLogs.setAmount(4, for: "water", on: today, ownerID: owner, in: env.context)   // the stepper's +
+            EatingLog.set(nil, for: "eat.protein", on: today, ownerID: owner, in: env.context)    // tapping Yes again
+            rows("after")
+        }
+
         if args.contains("-uitPrintProfile") {
             // Her profile and this phone's own state as the running app holds them after its
             // launch work (plan P1d): one profile on the fixed id, onboarding and the Health

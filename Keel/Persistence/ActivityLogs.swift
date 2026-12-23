@@ -11,6 +11,7 @@ enum ActivityLogs {
                           in context: ModelContext) {
         if let existing = row(activityID, on: day, in: context) {
             existing.amount = amount
+            existing.touch() // R10: without it the edit never uploaded
         } else if amount > 0 {
             write(activityID, on: day, amount: amount, source: .manual, ownerID: ownerID, in: context)
         }
