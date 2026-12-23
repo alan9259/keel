@@ -762,7 +762,7 @@ today's behaviour is written down where later slices change it.
   apps on the simulator and emulator:
   - iOS: every feature's screens (F01 to F18, F21) from the debug harness; the probes for a backup
     round trip (everything matched), per-day records, profile and this phone's state; build 59
-    (likely the App Store's 1.0) restored the golden and was updated to this build, with Home,
+    (the App Store's 1.0, confirmed 23 Dec) restored the golden and was updated to this build, with Home,
     Profile, Cycle and medicines as before and every record on its key id and day.
   - Android, tapping the real screens: ticking, unticking and ticking a dose again (one record,
     tombstone in between); a check-in with sleep; a period day; adding and renaming her own symptom
@@ -1117,6 +1117,12 @@ first change lands.
 - **Now:** P1a ships without waiting for the rest of P1, because the deletion it fixes can hit
   live users today. iOS 1.0.1 (build 61, on TestFlight) goes to the App Store; Android versionCode
   6 (1.0.0) goes to Play.
+- **Android hasn't reached any user (owner, 23 Dec 2026).** Only testers have it (group C in
+  §5), so versionCode 6 needn't go out on its own: 1.1.0 (versionCode 7) carries P1a too and can
+  be Keel's first Android release. Room's migration from version 1 stays, for the testers.
+- **iOS 1.0.1 (build 61) hasn't reached any user either (owner, 23 Dec 2026).** App Store users
+  are on 1.0 (build 59), and 1.1.0 (build 62) brings them P1a with the rest of P1. Builds 60 and
+  61 stay in the upgrade fixtures, for TestFlight testers.
 - **1.1.0, on both platforms, is the finished P1:** P1b to P1g on top of P1a, P1h and P1f. It's
   the first release that changes how her data is stored on the phone. The same version string on
   both (iOS `MARKETING_VERSION`, Android `versionName`) so About, feedback emails and backups read
@@ -1125,9 +1131,10 @@ first change lands.
 - **Sync needs 1.1.0 or later.** That's the "migration-ready release has run" condition (§5): the
   app offers Back up and sync only from 1.1.0, and the server's `app_config` holds the lowest app
   version allowed to sync, starting at 1.1.0, so a later format change can raise it.
-- **Still to confirm (owner):** which build is the App Store's 1.0 (App Store Connect, Keel,
-  App Store tab, version 1.0, Build). If it's 52 or earlier, current users have the older iOS
-  store shape (P1f), and 1.1.0 must open it.
+- **The App Store's 1.0 is build 59 (owner, 23 Dec 2026).** So App Store users have the newer
+  iOS store shape (V1, builds 53 onwards), not builds 50 to 52's. 1.1.0 opens build 59's store:
+  `UpgradeFixtureTests` opens its fixture, and on the simulator build 59 with the golden restored
+  was updated to the 1.1.0 code (§8, P1g's device pass).
 
 - **P1a: done.** iOS in 1.0.1 build 61; Android in the versionCode 6 bundle (§8).
 
