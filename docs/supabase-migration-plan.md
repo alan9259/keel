@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026).**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -42,7 +42,8 @@ customers move across **without losing or re-entering anything**.
 ## 1. Goals and non-goals
 
 **In scope**
-1. One Supabase project (plus dev and staging) shared by the iOS and Android apps.
+1. One Supabase project for real use (prod, created at P5) plus the dev project (D13), shared by
+   the iOS and Android apps.
 2. Accounts: sign-in that works on both platforms, so one account spans iPhone and Android.
 3. Two-way, offline-first sync of her own records (§3). The local database stays the source
    of truth on each device; the server is the meeting point between devices.
@@ -161,8 +162,9 @@ Found on 21 Dec 2026, making the P1h upgrade fixtures:
    stored, where, and that she can delete it any time. This screen is the consent moment for
    sensitive information, with the Apple Health / Health Connect upload as its own choice (§6).
 2. She creates an account or signs in: Sign in with Apple, Google, or email and password (D3).
-   With email, she can use sync straight away; a gentle, dismissible note asks her to confirm
-   her address, and sign-out waits until it's confirmed so she can always recover her password.
+   With email, Supabase sends a confirmation link first (owner, 28 Dec 2026, D3). She keeps
+   using the app as normal while it waits, and the upload starts once she taps the link, which
+   opens the app. Every email account is then confirmed, so she can always recover her password.
    The server says whether this account already has data.
 3. Locally, every owned row is re-stamped from `local-…` to her account id
    (`OwnershipMigration.reassign`, already built and tested on iOS) and queued for upload.
@@ -229,13 +231,17 @@ not a follow-up.
 - **Passwords and recovery (D3):** recovery means sending email, so production needs its own
   email sender (Supabase's built-in one is for testing only, re-check its limits) on a domain
   we control, with SPF/DKIM set up. The reset link has to open the app (Universal Links on iOS,
-  App Links on Android) or a small hosted page. New accounts confirm their email later, not
-  first (owner, D3), so nothing interrupts her; sign-out waits for a confirmed address (§5).
+  App Links on Android) or a small hosted page. New email accounts confirm their address
+  before the first upload (owner, 28 Dec 2026, D3); the app keeps working on the phone meanwhile,
+  so nothing she's doing waits on it (§5).
 - **Google Play:** add `INTERNET`, redo the Data safety form, and provide a **web page** for
   account deletion requests (Play requires one for apps with accounts).
 - **Encryption:** in transit (TLS) and Supabase's encryption at rest as the baseline. End-to-end
   encryption is a separate decision (D4): stronger privacy, but a lost phone without the key
   means lost data, which defeats the backup goal.
+- **Deleting entries:** what she deletes is erased from the server at once. A marker holding
+  only the record's id and when it was deleted stays, so her other phones hear about it, and goes
+  when the account is deleted (§7).
 - **Security:** row-level security on every table (`owner_id = auth.uid()`), only the public
   anon key in the apps, the service key only in Edge Functions, and policy tests that prove one
   account can't read another's rows.
@@ -244,19 +250,26 @@ not a follow-up.
 
 ## 7. Backend scope (summary; detail comes with the plan)
 
-- **Projects:** dev, staging, prod. Paid plan for prod (free projects pause and have no
-  point-in-time recovery), with point-in-time recovery on.
+- **Projects:** dev now (`Keel`, D13); prod at P5 on a paid plan (free projects pause and have
+  no point-in-time recovery), with point-in-time recovery on. No staging project.
 - **Schema:** one table per synced record (§3), each with `id uuid` (client-generated),
   `owner_id`, `created_at`, `updated_at` (client, for last-write-wins), `deleted_at`, and a
   server-set change cursor (R3). `medication_logs`, `activity_logs` and `cycle_entries` also have
-  `day date not null`, the date she logged each for (P1e); a phone sets its own `date` from it. SQL migrations in `supabase/migrations/`, run with the
-  Supabase CLI; local Supabase for integration and policy tests.
-- **Write path:** one upsert function per table (or one batched RPC) that enforces
-  last-write-wins on the server, so two clients can't disagree on the rule.
-- **Edge Functions:** delete account (all rows, auth user, Apple token revoke); per-table count
-  for migration verification; minimum supported app version and the kill switch.
-- **Housekeeping:** purge tombstones after a retention period (number set with legal), audit of
-  deletes, monitoring and alerts on error rates.
+  `day date not null`, the date she logged each for (P1e); a phone sets its own `date` from it. SQL migrations in `supabase/migrations/`, applied to the
+  dev project through the Supabase connection; integration and policy tests run there too (no
+  local stack, owner, 28 Dec 2026).
+- **Write path:** plain upserts through the Data API; a trigger enforces last-write-wins on
+  the server, so two clients can't disagree on the rule (detail in §10).
+- **Server functions:** a SQL function for per-table counts (migration verification); the
+  `delete-account` Edge Function (her rows and auth user; the Apple token revoke comes in P3c);
+  an `app_config` table for the minimum app version and the kill switch.
+- **Tombstones are never purged (owner, 28 Dec 2026).** A delete empties the row on the server,
+  keeping only its id and when it was deleted, so deleted content leaves the server at once.
+  The marker stays until the account is deleted, so a phone that's been away for months still
+  hears every delete. (Purging them would need every phone that missed a purge to download
+  everything again and drop what the server no longer has, the hardest and least exercised path
+  in the engine.)
+- **Housekeeping:** audit of deletes, monitoring and alerts on error rates.
 
 **Client scope (both platforms)**
 - iOS: `SupabaseSyncProvider` behind `SyncProvider`; auth service replacing the local-only
@@ -790,7 +803,7 @@ D1 to D9 were answered by the owner on 2 Dec 2026, and D10 to D14 on 20 Dec 2026
 |---|---|---|
 | D1 | Is an account required, or is sync opt-in with local-only kept? | **Opt-in**, and the process must be smooth with no interruption (§5). |
 | D2 | Do Apple Health / Health Connect imports sync? | **Yes**, behind its own consent, for **insights shown back to her only** (never studied across users). |
-| D3 | Sign-in methods | **Sign in with Apple, Google, and email and password with password recovery.** No email one-time code. Email is confirmed later, not before first use; sign-out waits for a confirmed address. |
+| D3 | Sign-in methods | **Sign in with Apple, Google, and email and password with password recovery.** No email one-time code. **Changed 28 Dec 2026 (owner):** an email account confirms its address before the first upload (Supabase's Confirm email; Supabase has no confirm-later setting), and she keeps using the app on the phone meanwhile. This replaces "confirmed later; sign-out waits for a confirmed address". |
 | D4 | End-to-end encryption? | **Not in this migration.** Sydney region, TLS, encryption at rest, RLS. |
 | D5 | On sign-out, does the phone keep her data? | **Remove it from the phone**, with a clear warning first. |
 | D6 | Her built-in symptom choices (moved, hidden chips): sync or per device? | **Sync**, as a small preferences row. |
@@ -856,42 +869,84 @@ every feature would need testing twice.
 | After a pull | Reschedule medicine reminders and refresh insights (`refreshMedicationReminders`, `insights.refreshDerived`) | Same (`KeelReminders`, `InsightRepository`) |
 
 **Server side: one contract, two clients**
-- `supabase/` at the repo root: `config.toml`, `migrations/`, `tests/` (pgTAP), `functions/`.
-  Supabase CLI v3 targets the local stack by default and asks before changing a hosted project
-  (changelog, 4 Nov 2026).
+- `supabase/` at the repo root: `migrations/`, `tests/` (pgTAP), `functions/`. They're applied
+  to the dev project through Supabase's Management API (the connection Claude uses), with no
+  CLI and no local stack (owner, 28 Dec 2026). Auth settings live in the dashboard, and
+  `supabase/README.md` lists the ones Keel relies on (Confirm email on). Prod gets the same
+  files at P5 another way, because that connection never reaches prod.
 - One typed table per synced record (§3), with snake_case columns. Envelope: `id uuid` (set by
   the client), `owner_id uuid` referencing `auth.users` on delete cascade, `created_at`,
   `updated_at` (client clock, for last-write-wins), `deleted_at`, `server_seq bigint`.
+- **Timestamps are UTC to the millisecond**, on the wire and on the server (`timestamptz(3)`).
+  iOS keeps fractions of a second, Android nanoseconds, Postgres microseconds and iOS backups
+  whole seconds, and last-write-wins and R8's check compare these values. Each app rounds to
+  milliseconds before it compares or sends, so a value that comes back from the server is the
+  one it sent. The contract fixtures include timestamps that would otherwise round differently.
+- **Forgiving of newer apps:** no strict checks on enum-like columns (mood, flow level, pathway),
+  and every column added later is optional, so the server never refuses a newer app's value and
+  an older app's update never clears a newer field.
 - **Primary key `(owner_id, id)`** on every table, not `id` alone. The same backup restored into
   two accounts carries the same UUIDs, and per-day and built-in-related ids come from keys without
   her account in them (P1b, P1c), so two accounts can hold the same id. Upserts conflict on
   `(owner_id, id)`.
 - **Write path:** plain upserts and selects through the Data API; no custom RPC.
   - A `before insert or update` trigger takes a per-account advisory lock.
-  - It drops an update whose `updated_at` is older than the stored row's. Last-write-wins is
-    decided on the server, so the two clients can't disagree.
+  - It drops an update whose `updated_at` is older than the stored row's. An equal one is
+    accepted, so a retried upload goes through (S2). Last-write-wins is decided on the server,
+    so the two clients can't disagree.
+  - An `updated_at` more than 5 minutes ahead of the server's clock is set to the server's time,
+    so a phone whose clock is far ahead can't win every conflict for ever. The push result
+    returns the stored value, and the phone keeps it.
+  - A row that arrives with `deleted_at` set is emptied: the trigger keeps the envelope (id,
+    owner, times, `server_seq`) and clears every other column, which is nullable for that
+    reason. Tombstones are never purged (§7). Undoing a delete (a dose ticked again) sends the
+    whole row, newer, and fills it again.
   - It assigns `server_seq`. With the lock held, her rows commit in `server_seq` order, so
     "pull everything after my cursor" never skips a row (R3).
+  - The trigger functions live in a schema the Data API doesn't expose (`private`), and
+    `server_seq` comes from a sequence only they use. Every table has an index on
+    `(owner_id, server_seq)` for pulls. A pull page is at most 1,000 rows (the Data API's
+    `max_rows`), and both apps' paged pulls respect it.
+  - Tests write rows with the statement the Data API sends
+    (`insert ... on conflict (owner_id, id) do update`), which runs both triggers, never with a
+    plain update.
 - **Access:**
   - RLS on every table: `to authenticated`, with `using` and `with check` on
     `owner_id = (select auth.uid())`.
-  - No delete policy: clients only write tombstones. Hard deletes happen only in the
-    delete-account function and the tombstone purge.
+  - No delete policy on her entries: clients only write tombstones. Hard deletes happen only in
+    the delete-account function. The health tables are the
+    exception: she can delete her own health rows, because turning the health consent off
+    deletes the server copy (§6, S14).
   - Since 30 Oct 2026, new tables aren't exposed to the Data API automatically, so each
-    migration grants `select, insert, update` to `authenticated` only, never `anon`.
+    migration grants `select, insert, update` to `authenticated` only (plus `delete` on the
+    health tables), never `anon`. The one exception is `app_config`, which `anon` may read (it
+    holds no personal data), so the Back up and sync screen can check the kill switch and the
+    minimum version before she creates an account (owner, 28 Dec 2026).
 - **Special tables:**
   - `profiles` has one row per account (R12): every phone gives it the same id (P1d), and
     `unique (owner_id)` holds it to one. Chip choices (D6) are one row per built-in she changed
     (`symptom_choices`, keyed by owner and the built-in's id), so moving one chip on one phone
     and removing another on a second keeps both; one row per account would lose one (P1b).
-  - Health tables accept inserts and updates from the client and are never pulled. Turning the
-    consent off deletes them (§6).
-  - An `app_config` row holds the kill switch and minimum version, read only once she has
-    opted in.
+  - Health tables accept inserts, updates and deletes from the client and are never pulled.
+    Turning the consent off deletes them (§6), and a health row removed on the phone is
+    deleted on the server; they need no tombstones, because no phone pulls them. Each row is one measure on one day from one
+    platform: its key is (measure, `day`, platform: Apple Health or Health Connect), and its id
+    is a name-based UUID from that key, like P1c's per-day records. Re-importing or reinstalling
+    updates the same row, two iPhones share one, and an iPhone and an Android phone keep one
+    each. Like P1e's records, each carries its `day` (yyyy-MM-dd). The phones' health rows have
+    random ids and no `day` today; P3a and P3b re-key them on the phone. That needs no
+    migration-ready release, because nothing uploads health rows before then, and both apps can
+    rebuild the health store from Apple Health or Health Connect.
+  - An `app_config` row holds the kill switch and minimum version. The app reads it only from
+    the Back up and sync screen and once she has opted in, never in local-only mode (§11).
 - **Functions:**
-  - A `security invoker` function returns her per-table counts (the migration check, §5 step 6).
+  - A `security invoker` function returns her per-table counts (the migration check, §5 step 6):
+    live rows and tombstones separately for each table, counted the way each app counts its
+    own, and fixed in the contract fixtures.
   - The `delete-account` Edge Function holds the service key, on the server only. It deletes
-    her rows and her auth user, and revokes her Apple token.
+    her rows and her auth user (P2), and revokes her Apple token (P3c). The revoke needs the
+    token the server keeps from her first Sign in with Apple, in a table the Data API doesn't
+    expose, and the Apple keys from P0.
 - **Shared fixtures:** `fixtures/sync/<table>.json` holds the exact JSON each client must send
   and accept, for every table. Both clients' contract tests encode and decode them, and a pgTAP
   test inserts them into the real schema.
@@ -917,7 +972,8 @@ no modal, no network. Opting in is always her choice, from More or a card she ca
 
 **What local-only guarantees (each one is a test in §12)**
 - **No network requests at all.** The Supabase client is never created in local-only mode, not
-  even to read the kill switch, so nothing reaches the server, not even her IP address.
+  even to read the kill switch. The first request is when she continues on the Back up and sync
+  screen (§5), so nothing reaches the server before she chooses to, not even her IP address.
   - iOS test: run the local-only suites and probes with a network layer that fails the test on
     any request.
   - Android test: the container test asserts the provider is `Noop` and no client exists.
@@ -1010,11 +1066,11 @@ A feature with no automated test gets one in P1h, before any sync code lands.
 | L2 Write-path guard | Sync sees every write | For each synced model, every repository write leaves the row pending with a newer `updatedAt`, and deletes leave tombstones. A static guard catches inserts or deletes of synced models outside the persistence layer (R10) | P1g onwards |
 | L3 Upgrade | Stores from shipped builds open with nothing lost | Store files saved from every shipped build (iOS 53 to 61, Android versionCodes 2 to 6), with the golden dataset restored into them. The new build opens each one, and its export must equal the golden | P1f and P1h, then every schema change |
 | L4 Engine scenarios | The sync rules, without a network | The scenarios below, run against `FakeSyncProvider`, which applies last-write-wins and the cursor exactly as the SQL does. Same scenario names on both platforms | P3a, P3b |
-| L5 Server | Schema, RLS, triggers, functions | pgTAP through `supabase test db` on the local stack: one account can't read or write another's rows; older updates are dropped; cursors never skip; delete-account leaves nothing. Advisors clean | P2 onwards |
-| L6 Cross-platform end to end | iPhone, Android and the server agree | Restore the golden dataset (`fixtures/sync/golden.keelbackup`, every record type and edge case) on iOS, sync to the local stack, pull on a fresh Android install, and export. The export, minus device fields, must equal the golden. Then the other direction | P4 |
+| L5 Server | Schema, RLS, triggers, functions | pgTAP on the dev project, run through the Supabase connection: one account can't read or write another's rows; older updates are dropped; cursors never skip; delete-account leaves nothing. Advisors clean | P2 onwards |
+| L6 Cross-platform end to end | iPhone, Android and the server agree | Restore the golden dataset (`fixtures/sync/golden.keelbackup`, every record type and edge case) on iOS, sync to the dev project, pull on a fresh Android install, and export. The export, minus device fields, must equal the golden. Then the other direction | P4 |
 | L7 Real devices | What simulators can't show | A checklist per platform: Sign in with Apple, Google, the password reset link opening the app, background upload, killing the app mid-upload, airplane mode, Health consent, two real phones | P3c, P4, every release |
 
-**Engine scenarios (L4, then against the local stack in P3c)**
+**Engine scenarios (L4, then against the dev project in P3c)**
 
 | # | Scenario |
 |---|---|
@@ -1041,7 +1097,7 @@ A feature with no automated test gets one in P1h, before any sync code lands.
 | S21 | Settings shows Delete all my data only in local-only mode, and Delete account, Stop syncing and Sign out only while syncing (D12) |
 
 **Where each scenario runs.** All 21 run against the fake provider in P3a and P3b (for S13 and
-S14 that's the phone's side; P2's pgTAP tests cover the server's), then against the local stack
+S14 that's the phone's side; P2's pgTAP tests cover the server's), then against the dev project
 in P3c. S1, S2, S7, S8, S13 and S20 run again on real phones in P4.
 
 **Mode matrix.** Each feature in 12.1 is checked in five modes:
@@ -1084,10 +1140,10 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
 
 | Need | Today | Needed by |
 |---|---|---|
-| Supabase CLI | Not installed, and there's no Homebrew. Node is installed, so `npx supabase` works, or the binary from the CLI's GitHub releases | P0 spike, P2 |
-| A local stack, for `supabase start` and `supabase test db` (which runs `pg_prove` in a container, even against a remote database) | No container engine installed. Supabase recommends OrbStack on macOS (paid for business use, US$8 per user a month); Colima and Docker Desktop also work. The CLI's experimental native runtime needs no engine (Apple silicon, macOS 14 or later), but whether `supabase test db` works on it is unproven | P0 spike, P2, P3c, P4 |
+| The Supabase connection (Management API) | Connected and limited to the dev project (checked 28 Dec 2026: `Keel`, running, Postgres 17; pgTAP 1.3.3 available, not yet enabled). It applies migrations, runs SQL and the pgTAP tests, checks advisors and deploys Edge Functions, so no CLI is needed | P0 spike, P2 to P4 |
+| Where the tests run | **The hosted dev project, no local stack (owner, 28 Dec 2026)**: no container engine or CLI to install. The tests share the dev database, so each undoes its own changes (pgTAP runs in a transaction that rolls back) and uses test accounts only. The two-connection test needs a direct database connection: a Node script (Node 20 is installed) with the database password | P0 spike, P2 to P4 |
 | Stores from shipped builds (L3) | No git tags. Build-number commits: iOS 53 `72173df` to 61 `125b43d` (there was no 58); Android versionCode 2 `f6210c7` to 6 `2771810`. Android's Room schemas haven't changed since 23 Oct, before versionCode 2, so its fixtures differ in data, not schema. iOS has had `KeelSchemaV1` with an empty `KeelMigrationPlan` since the first commit. Old builds on both platforms have backup and restore, but no way to restore without tapping | P1h |
-| Apps reaching the local stack | The iOS simulator and JVM tests use `127.0.0.1:54321`. The Android emulator uses `10.0.2.2:54321` and needs a debug-only cleartext exception (Android blocks plain HTTP by default); iOS may need an App Transport Security exception for local networking in debug. Confirmation and reset emails land in the stack's Mailpit (`127.0.0.1:54324`) | P3c, P4 |
+| Apps reaching dev | HTTPS to the dev project's address, so no cleartext or App Transport Security exception. Android debug and internal builds need `INTERNET`; release builds don't get it until P5. Supabase's built-in email sender has tight limits, so test accounts are created already confirmed | P0 spike, P3c, P4 |
 | Real phones | An iPhone and an Android phone. Nothing on Android has been checked on a real phone yet (P1a was emulator only) | P1 exit, P3c, P4, P5 |
 
 ### 13.2 Milestones
@@ -1098,13 +1154,17 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
   web flow. Google Cloud: OAuth clients for web, iOS and Android.
 - Email: a domain and an SMTP provider for confirmation and reset emails (§6).
 - Legal review of §6, and the privacy policy rewrite.
-- Choose how the local stack runs (13.1).
+- No local stack (decided 28 Dec 2026): P2 to P4 test against the hosted dev project (13.1).
+  From the owner: the dev database password, for the two-connection test, kept outside the repo
+  like the Play upload key.
 - **Tooling spike, before P2. Gate:**
-  - `supabase init` and `supabase start` bring the stack up on this Mac.
-  - One pgTAP test passes with `supabase test db`, and one deliberately wrong test fails.
+  - The Supabase connection reaches the dev project (checked 28 Dec 2026).
+  - pgTAP is enabled on dev, one pgTAP test passes through the connection, and one deliberately
+    wrong test fails.
+  - A test account created already confirmed signs in through the Auth API and gets a session.
   - The REST endpoint answers from the Mac, from the iOS simulator (a DEBUG probe) and from the
-    emulator (a debug build).
-  - The outcome note says which runtime was used.
+    emulator (a debug build). The release bundle still has no `INTERNET`.
+  - The two-connection script connects with the database password.
 
 **P1: migration-ready release (no networking; ships as a normal update on both platforms)**
 
@@ -1275,30 +1335,45 @@ first change lands.
     can't update into this app.
 
 **P2: backend (no app changes)**
-- The `supabase/` project; migrations for §3's tables; RLS, grants, triggers, the counts
-  function, `app_config`, `delete-account`.
+- Doesn't ship on its own (owner, 28 Dec 2026): nothing uses the server until P3c, and nobody
+  but testers until P5.
+- The `supabase/` project; migrations for §3's tables, the health tables included (§10); RLS,
+  grants, triggers, the counts function, `app_config`, `delete-account` without the Apple
+  token step (that comes in P3c).
+- Auth settings: Confirm email on (D3), which is the hosted default. The owner confirms it in the
+  dashboard, and `supabase/README.md` records it.
 - pgTAP tests (L5), and contract fixtures in `fixtures/sync/contract/` (rows in, server state
   out).
-- Deploy to the Keel dev project (`fvhivsajpszuoxhatquy`).
+- Built directly on the Keel dev project (`fvhivsajpszuoxhatquy`). `supabase/migrations/` holds
+  every change, so dev can be rebuilt from the files. Tests use test accounts only and undo their
+  changes. Dev is on the Free plan and pauses when idle, so it may need waking in the dashboard.
 - **Gate:**
   - Fails first: the pgTAP tests are written before the migrations and fail against the empty
     schema.
-  - `supabase test db` passes on the local stack. For every table it checks:
-    - she can read and write her own rows;
+  - The pgTAP tests pass on the dev project. For every table they check:
+    - she can read and write her own rows, with the statement the Data API sends, for a new
+      row, a newer change and an older change;
     - another account can't read her rows, insert as her, update them or delete them;
-    - signed-out requests get nothing;
+    - she can't delete her entries, and can delete her own health rows but no one else's;
+    - signed-out requests get nothing, except reading `app_config`;
     - `owner_id` can't be changed;
-    - an older update is dropped;
-    - tombstones are kept;
-    - the counts function counts only the caller's rows;
-    - delete-account leaves no rows in any table and no auth user.
+    - an older update is dropped, an equal one is accepted, and an `updated_at` far ahead of
+      the server's clock is set to the server's time;
+    - on her entries' tables, tombstones are kept and emptied of everything but the envelope,
+      and undoing a delete fills the row again;
+    - timestamps come back exactly as sent, to the millisecond;
+    - the counts function counts only the caller's rows, live and tombstones apart;
+    - deleting her auth user leaves no rows in any table.
   - A concurrency test with two connections (outside pgTAP if it has to be) shows a cursor never
     skips a row that commits late.
   - Every contract fixture produces its expected server state.
-  - Through the Data API (curl with the publishable key and a local test user), each table is
+  - Calling `delete-account` as her leaves no rows in any table and no auth user, and it
+    refuses a call without her session (a test that calls the function; pgTAP can't).
+  - Through the Data API (curl with the publishable key and a dev test account), each table is
     reachable signed in and refuses signed out.
-  - On dev, the migrations apply cleanly, `supabase test db --remote --yes` passes, and the
-    security and performance advisors are clean.
+  - From an empty dev schema the migrations apply cleanly, and the security and performance
+    advisors are clean (a warning that can't be fixed on the Free plan is written down, with
+    why).
   - Both app suites are unchanged from the P1 baseline.
 
 **P3a: iOS sync engine (no network)**
@@ -1329,9 +1404,11 @@ first change lands.
 **P3c: Supabase and accounts (internal builds only)**
 - iOS: supabase-swift (Keel's first third-party package, D7), only in `Sync/Supabase/`.
 - Android: supabase-kt in `:core:supabase`, with `INTERNET` in internal builds only.
+- Sign in with Apple's token: the server keeps it from her first sign-in, and `delete-account`
+  revokes it (§6, §10). Needs the Apple keys from P0.
 - Screens, worded per DESIGN_PRINCIPLES.md with copy parity across both platforms:
   - Back up and sync, with the consent and the Health switch.
-  - Sign in, and the note asking her to confirm her email.
+  - Sign in; for email, the confirmation link, which opens the app and starts the upload.
   - Password reset links that open the app (Universal Links, App Links).
   - Sync status, stop syncing, sign out, delete account.
 - Release builds don't show Back up and sync until P5. The server kill switch can turn sync off
@@ -1339,12 +1416,13 @@ first change lands.
 - Debug routes on both platforms, for these checks and P4's script: restore a file, sign in a
   test account, sync now, export to a known path.
 - **Gate:**
-  - Integration tests that run only when given the local stack's address (an environment
+  - Integration tests that run only when given the dev project's address (an environment
     variable on iOS, a Gradle property on Android), so the normal suites stay offline: S1 to S21
-    through the real Supabase provider against the local stack, with test accounts confirmed
-    through Mailpit.
-  - Simulator and emulator, against the local stack:
-    - sign up by email, confirm, back up, and see the counts verified;
+    through the real Supabase provider against dev, with test accounts created already confirmed
+    and their rows cleared before each run.
+  - Simulator and emulator, against dev:
+    - sign up by email, confirm, back up, and see the counts verified (the confirmation through
+      an inbox the built-in sender can reach, or P0's own email sender);
     - a second simulator or emulator signs in and pulls;
     - turn on the kill switch, and sync stops with the queue kept (S11).
   - Release builds don't show Back up and sync, and the Android release bundle still has no
@@ -1358,7 +1436,7 @@ first change lands.
     - the Health switch.
 
 **P4: existing-customer migration, across platforms**
-- `tools/sync-e2e/`: one script that starts a clean local stack and restores the golden on the
+- `tools/sync-e2e/`: one script that clears the test accounts' rows on dev, restores the golden on the
   iOS simulator, then syncs. It signs in on a fresh Android emulator, pulls, and exports from
   both. Then it strips device fields, sorts by id, and compares with the golden. Then the same
   the other way round.
@@ -1380,7 +1458,9 @@ first change lands.
 - **Android permission:** `INTERNET` in the release build.
 - **Prod:** a new project in TRY Keel Pty Ltd, in Sydney, on a paid plan with point-in-time
   recovery, and monitoring. Keep Claude's Supabase connection limited to the dev project
-  (Supabase advises against connecting it to production).
+  (Supabase advises against connecting it to production). So the owner applies `supabase/migrations/` to
+  prod (for example with the Supabase CLI against the hosted project), from the same files dev
+  was built from.
 - **Staged switch-on, watching counts and errors person by person:**
   1. Internal testers.
   2. TestFlight and Play internal testing.
