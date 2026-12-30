@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. P2 is done (31 Dec 2026) and P3a, the iOS sync engine, is built (31 Dec 2026, §13.2). Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -811,7 +811,7 @@ D1 to D9 were answered by the owner on 2 Dec 2026, and D10 to D14 on 20 Dec 2026
 | D8 | Which customers exist today? | **1.0 is live on the App Store, roughly 30 users.** |
 | D9 | Ship P1 (migration-ready, no networking) first? | **Yes, first.** Started 2 Dec 2026 (§8). |
 | D10 | Can someone who syncs go back to local-only and keep everything on this phone? | **Yes (owner, 20 Dec 2026).** "Stop syncing" keeps her data on this phone, deletes the server copy and the account, and returns to local-only. This is separate from sign-out (D5), which removes data from the phone. |
-| D11 | Restoring a `.keelbackup` while syncing | **Merge (owner, 20 Dec 2026).** Rows in the file are added or updated everywhere; nothing is deleted on her other devices. The local-only restore (replace everything on this phone) stays as it is. |
+| D11 | Restoring a `.keelbackup` while syncing | **Merge (owner, 20 Dec 2026).** Rows in the file are added or updated everywhere; nothing is deleted on her other devices. The local-only restore (replace everything on this phone) stays as it is. **Newest wins (owner, 31 Dec 2026):** a record in the file replaces hers only if the file's copy is newer, so anything she changed or deleted after making the backup stays as it is now, the same rule as two phones merging (S20). |
 | D12 | "Delete all my data" while syncing | **Not offered while syncing (owner, 20 Dec 2026).** Settings shows Delete all my data only in local-only mode. Someone who syncs sees Delete account instead (F22, which both stores require), and it removes everything (D14). |
 | D14 | Does Delete account also clear this phone? | **Yes (owner, 20 Dec 2026).** A complete fresh start: the account, the server copy and this phone's data (records, reminders, app lock, preferences), back to onboarding as Delete all my data does today. It needs a connection to delete the server copy, and says so honestly when there isn't one. "Stop syncing" (D10) covers deleting the account while keeping the data on the phone. |
 | D13 | Which Supabase organisation and projects? | **Answered (owner, 20 Dec 2026): Keel is the dev project; prod is created at P5 on a paid plan with point-in-time recovery, in the same organisation.** The organisation is **TRY Keel Pty Ltd** (`hxiyeatgglvxmnxuwhle`), on the Free plan. It has one project, **Keel** (ref `fvhivsajpszuoxhatquy`), in Sydney (`ap-southeast-2`), created 3 Dec 2026, with no Edge Functions. **Still open:** the DPA. On 20 Dec its database was empty: no tables in `public`, no migrations, no users (only Supabase's own auth, storage, realtime and vault tables). Early queries that day timed out while the project reported healthy; a retry worked. Nothing was created or changed. |
@@ -1480,7 +1480,7 @@ Confirm email checked 31 Dec; outcome below)**
     mean changing dev's live trigger. Its first check fails without the lock by construction.
   - Prod: nothing there until P5.
 
-**P3a: iOS sync engine (no network)**
+**P3a: iOS sync engine (no network): built, 31 Dec 2026 (outcome below)**
 - The `SyncMode` state machine.
 - Engine rework: R8, R9 and R13; paged pull with per-table cursors; reminders and insights after
   a pull; count verification.
@@ -1497,6 +1497,91 @@ Confirm email checked 31 Dec; outcome below)**
   - No CloudKit symbol is left in the build, and the entitlements are unchanged (HealthKit only).
   - Simulator: a DEBUG probe attaches the fake to a real store, runs S1 and prints the counts.
     The Release build opens and runs local-only as before.
+
+**P3a outcome (31 Dec 2026).**
+- **Built:**
+  - `SyncMode` (local-only, connecting, uploading, syncing, paused) in `DeviceState`, with her
+    account, a cursor per table, the last sync, the Apple Health backup switch and its deletion
+    queue. Schema: 1.1.0's models frozen as `KeelSchemaV2` (written from the model sources; it
+    matches the recorded 2.0.0 shape exactly), and `KeelSchemaV3` adds those six fields and a
+    `dayKey` on the three health models, with a lightweight stage. All 11 shipped builds' stores
+    open through it.
+  - The wire: `SyncTables` holds the server's columns and types, `SyncWire` sends whole rows
+    (null where there's nothing, times to the millisecond with a Z) and reads what the server
+    returns, and `RemoteRecord` is keyed by server column names. The mapping gained
+    `is_tracked`, `auto_log_doses`, `stopped_at` and her chip choices (`symptom_choices`), all
+    missing before, and dropped `appleUserID` (not on the server, P2) and insights (R13).
+  - `SyncEngine`, per pass: `app_config` (kill switch or minimum version: paused, nothing sent);
+    push in upload order, 200 rows a request, saved after each request; pull every table after
+    its `server_seq` cursor, 1,000 rows a page; Apple Health; then, while uploading, the counts.
+    - R8: a row changed while its request was on its way stays queued.
+    - A row the server dropped for a newer copy brings that copy back, so the phone and the
+      server agree.
+    - Pulls go children first (links before check-ins, doses before medicines): a link's
+      check-in commits before the link on the phone that wrote them, so every pulled link
+      brings what it points at.
+    - Pulled rows apply by the server's rule: an older one is skipped, the same time takes the
+      server's copy, a tombstone keeps her copy's fields on the phone (hidden) while the server's
+      is empty.
+    - After a pull: medicines deleted or stopped on another phone lose their reminders here (S6;
+      the refresh alone only reschedules active ones), active ones reschedule (S18), insights
+      refresh.
+  - R9: signing in moves every row but built-ins to her account (`local-` ids and group B's old
+    Apple ids alike), keeps each row's `updatedAt`, and queues every row (R14).
+  - Apple Health backup: its own path (`HealthUploadable`, not `RemoteMappable`); ids from
+    measure, day and platform, in `fixtures/sync/natural-keys.json`; each row's day fixed as
+    text at import (rows from earlier builds get theirs at launch), and the importer matches
+    days by that text, so a new time zone doesn't make a second row. Removals are queued while
+    the backup is on; turning it off deletes every server copy on the next sync.
+  - Restore while syncing merges, newest wins (D11): the archive is restored into a scratch
+    store as a local-only restore does it, then merged with the pull's mapping.
+  - Settings shows Delete all my data only in local-only mode (S21).
+  - CloudKit removed: `CloudKitSyncProvider`, `CloudKitDebugProbe`, the schema-seed probe,
+    `cloudkit/`, `scripts/cloudkit-schema.sh`, and `NoopSyncProvider` with its timestamp cursor.
+  - `FakeSyncServer` and `FakeSyncProvider`, DEBUG only.
+- **Gate:**
+  - **The fake is held to the server:** `SyncContractTests` (12 tests) pass on all 63 contract
+    cases, the ones P2's pgTAP tests hold the dev server to. Seen failing first on the
+    same-time rule (the phone skipped a pulled row the server would take), and on a medicine
+    column removed by hand.
+  - **L4:** `SyncScenarioTests`, 30 tests covering S1 to S21. S4 (R8), S5 after signing in (R9)
+    and the pull order were seen failing on the old behaviour first.
+  - **L1 twice:** 555 tests pass in local-only mode, and 555 again with every app environment
+    signed in to the fake (`KEEL_SYNC_FAKE=1`, one test skipped by design). The second run found
+    a real start-up order bug: signing in wrote this phone's record before an earlier build's
+    onboarding and Health connection were moved into it, so they were lost. It was in the DEBUG
+    attach only, now fixed.
+  - **S17:** in local-only mode the engine builds no provider (two tests, the engine and the app).
+    The release build has no provider at all, no fake (`nm` finds no `FakeSync` or `DebugSync`
+    symbol), no dev address, and doesn't link CloudKit.
+  - The entitlements are unchanged: HealthKit only.
+  - **Simulator, Debug, `-uitSyncProbe`:** the golden backup restored into the real store, all 57
+    rows marked synced as shipped iPhones mark them, then one pass. It pushed 52 rows (built-in
+    symptoms stay on the phone), all 9 tables' counts matched the server's, and the mode became
+    syncing. Stop syncing then emptied the server and kept the phone's data.
+  - **Simulator, Release:** the same store opens local-only, Home showing her medicines.
+  - Android's `NaturalKeyTests` still pass with the health keys added to the shared file.
+- **Choices made while building** (say if any should change):
+  - The Apple Health backup switch is on this phone (`DeviceState`) for now, and turning it off
+    deletes every health row on the server, from every phone: the consent is hers. Where the
+    consent is recorded (her account, for §6) comes with its screen in P3c.
+  - After an upload, the pull brings her own rows back and applies them (the same time takes the
+    server's copy), so the first upload also reschedules reminders.
+  - Apple Health counts aren't compared: the server holds every platform's rows.
+  - A restore while syncing doesn't merge the archive's Apple Health rows; Apple Health brings
+    them back.
+- **Not done, and not verified:**
+  - The restore screen still says a restore replaces everything; while syncing it merges. The
+    wording comes with P3c's screens, before which nobody can be syncing.
+  - Screens are P3c's: S8's onboarding skipping her profile on a new phone, and the Sign out,
+    Stop syncing and Delete account flows. The engine's side of each is tested, and S13 through
+    the app environment.
+  - Reminders for a medicine ended elsewhere: the cancel is tested as the pull's outcome, not
+    as notification delivery.
+  - A pulled link to something this phone doesn't have (a built-in from a newer catalog) is
+    applied without it and logged; if she then edits that link here, it goes up without it. For
+    P3b and P3c to settle.
+  - No real phones and no network, by design.
 
 **P3b: Android sync engine (no network)**
 - The `:core:sync` port of P3a, WorkManager, and `OwnershipMigration` (closing D21 of the port

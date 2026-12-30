@@ -126,7 +126,7 @@ final class UpgradeFixtureTests: XCTestCase {
                 guard case .opened(let container, _) = KeelSchema.openStores(in: folder) else {
                     XCTFail("build \(build)'s store didn't open"); continue
                 }
-                let env = AppEnvironment(container: container, provider: NoopSyncProvider())
+                let env = AppEnvironment(container: container)
                 environments.append(env)
                 let label = "build \(build), \(connected ? "connected" : "not connected")"
 
@@ -139,7 +139,7 @@ final class UpgradeFixtureTests: XCTestCase {
                 XCTAssertFalse(profile.legacyHealthKitAuthorized, label)
                 XCTAssertNil(profile.legacyOnboardingCompletedAt, label)
 
-                let next = AppEnvironment(container: container, provider: NoopSyncProvider())   // the launch after
+                let next = AppEnvironment(container: container)   // the launch after
                 environments.append(next)
                 XCTAssertTrue(next.hasCompletedOnboarding, label)
                 XCTAssertEqual(next.users.healthKitAuthorized, connected, label)

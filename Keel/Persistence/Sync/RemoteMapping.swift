@@ -1,34 +1,29 @@
 import Foundation
 import SwiftData
 
-/// Record/table names. These are used verbatim as CloudKit record types today
-/// and as Postgres table names after the Supabase migration.
+/// The server tables (supabase/migrations), as `SyncTables` describes them.
 enum RecordType {
     static let profile = "profiles"
     static let checkIn = "check_ins"
     static let symptom = "symptoms"
+    static let symptomChoice = "symptom_choices"
     static let checkInSymptom = "check_in_symptoms"
     static let cycleEntry = "cycle_entries"
     static let medication = "medications"
     static let medicationLog = "medication_logs"
-    static let insight = "insights"
     static let activityLog = "activity_logs"
-    // Apple Health imports (HealthSample, HealthActivitySample, HealthFlowSample) are
-    // deliberately NOT RemoteMappable: they live in the local-only health store and
-    // never sync (5.1.3(ii)). Chat messages and daily reflections (generated text from
-    // earlier builds) are no longer kept, so they don't sync either.
-
-    static let all = [
-        profile, checkIn, symptom, checkInSymptom,
-        cycleEntry, medication, medicationLog, insight,
-        activityLog,
-    ]
+    static let healthSample = "health_samples"
+    static let healthActivitySample = "health_activity_samples"
+    static let healthFlowSample = "health_flow_samples"
+    // Insights are worked out on each phone, and chat messages and daily reflections (generated
+    // text from earlier builds) are no longer kept: none of them sync (plan §3).
 }
 
 // MARK: - Encoding (model → RemoteRecord)
 
-/// A model that can serialize its entity-specific columns. The sync envelope
-/// (id/owner/timestamps/deletedAt) is added centrally by `makeRemoteRecord`.
+/// One of her records that syncs: it gives its table's own columns by their server names. The
+/// envelope (id, owner, times, tombstone) is added by `makeRemoteRecord`, and `SyncWire` sends
+/// every column of the table, null where the record has nothing.
 protocol RemoteMappable: Syncable {
     static var recordType: String { get }
     func remoteFields() -> [String: RemoteValue]
@@ -46,25 +41,34 @@ func makeRemoteRecord<T: RemoteMappable>(_ model: T) -> RemoteRecord {
     )
 }
 
+extension RemoteMappable {
+    func toRemoteRecord() -> RemoteRecord { makeRemoteRecord(self) }
+}
+
+/// Leaves out a column with no value.
+private func put(_ fields: inout [String: RemoteValue], _ column: String, _ value: RemoteValue?) {
+    if let value { fields[column] = value }
+}
+
 extension UserProfile: RemoteMappable {
     static var recordType: String { RecordType.profile }
-    /// Her profile only. This phone's Health connection, onboarding and details are
-    /// `DeviceState` or not stored, and never sync (plan R5).
+    /// Her profile only. This phone's Health connection, onboarding and details are `DeviceState`
+    /// or not stored (plan R5), and her old Apple sign-in id isn't kept on the server: her account
+    /// knows how she signs in (P2).
     func remoteFields() -> [String: RemoteValue] {
         var f: [String: RemoteValue] = [
-            "firstName": .string(firstName),
-            "trackingStartDate": .date(trackingStartDate),
+            "first_name": .string(firstName),
+            "tracking_start_date": .date(trackingStartDate),
         ]
-        if let email { f["email"] = .string(email) }
-        if let appleUserID { f["appleUserID"] = .string(appleUserID) }
-        if let pathwayRaw { f["pathwayRaw"] = .string(pathwayRaw) }
-        if let region { f["region"] = .string(region) }
-        if let lastName { f["lastName"] = .string(lastName) }
-        if let birthYear { f["birthYear"] = .int(birthYear) }
-        if let mobile { f["mobile"] = .string(mobile) }
-        if let periodsNotApplicableReason { f["periodsNotApplicableReason"] = .string(periodsNotApplicableReason) }
-        if let hysterectomyRaw { f["hysterectomyRaw"] = .string(hysterectomyRaw) }
-        if let hysterectomyYear { f["hysterectomyYear"] = .int(hysterectomyYear) }
+        put(&f, "last_name", lastName.map(RemoteValue.string))
+        put(&f, "birth_year", birthYear.map(RemoteValue.int))
+        put(&f, "mobile", mobile.map(RemoteValue.string))
+        put(&f, "email", email.map(RemoteValue.string))
+        put(&f, "periods_not_applicable_reason", periodsNotApplicableReason.map(RemoteValue.string))
+        put(&f, "hysterectomy_raw", hysterectomyRaw.map(RemoteValue.string))
+        put(&f, "hysterectomy_year", hysterectomyYear.map(RemoteValue.int))
+        put(&f, "pathway_raw", pathwayRaw.map(RemoteValue.string))
+        put(&f, "region", region.map(RemoteValue.string))
         return f
     }
 }
@@ -72,13 +76,9 @@ extension UserProfile: RemoteMappable {
 extension CheckIn: RemoteMappable {
     static var recordType: String { RecordType.checkIn }
     func remoteFields() -> [String: RemoteValue] {
-        var f: [String: RemoteValue] = [
-            "date": .date(date),
-            "moodRaw": .string(moodRaw),
-            "energy": .int(energy),
-        ]
-        if let notes { f["notes"] = .string(notes) }
-        if let alcoholCount { f["alcoholCount"] = .int(alcoholCount) }
+        var f: [String: RemoteValue] = ["date": .date(date), "mood_raw": .string(moodRaw), "energy": .int(energy)]
+        put(&f, "notes", notes.map(RemoteValue.string))
+        put(&f, "alcohol_count", alcoholCount.map(RemoteValue.int))
         return f
     }
 }
@@ -86,22 +86,26 @@ extension CheckIn: RemoteMappable {
 extension Symptom: RemoteMappable {
     static var recordType: String { RecordType.symptom }
     func remoteFields() -> [String: RemoteValue] {
-        [
-            "name": .string(name),
-            "categoryRaw": .string(categoryRaw),
-            "isCustom": .bool(isCustom),
-            "isArchived": .bool(isArchived),
-            "isDefaultChip": .bool(isDefaultChip),
-        ]
+        ["name": .string(name), "category_raw": .string(categoryRaw), "is_custom": .bool(isCustom),
+         "is_archived": .bool(isArchived), "is_default_chip": .bool(isDefaultChip)]
+    }
+}
+
+extension SymptomChoice: RemoteMappable {
+    static var recordType: String { RecordType.symptomChoice }
+    func remoteFields() -> [String: RemoteValue] {
+        var f: [String: RemoteValue] = ["is_hidden": .bool(isHidden)]
+        put(&f, "category_raw", categoryRaw.map(RemoteValue.string))
+        return f
     }
 }
 
 extension CheckInSymptom: RemoteMappable {
     static var recordType: String { RecordType.checkInSymptom }
     func remoteFields() -> [String: RemoteValue] {
-        var f: [String: RemoteValue] = ["severity": .int(severity), "sourceRaw": .string(sourceRaw)]
-        if let checkInID { f["checkInID"] = .uuid(checkInID) }
-        if let symptomID { f["symptomID"] = .uuid(symptomID) }
+        var f: [String: RemoteValue] = ["severity": .int(severity), "source_raw": .string(sourceRaw)]
+        put(&f, "check_in_id", checkInID.map(RemoteValue.uuid))
+        put(&f, "symptom_id", symptomID.map(RemoteValue.uuid))
         return f
     }
 }
@@ -109,9 +113,9 @@ extension CheckInSymptom: RemoteMappable {
 extension CycleEntry: RemoteMappable {
     static var recordType: String { RecordType.cycleEntry }
     func remoteFields() -> [String: RemoteValue] {
-        var f: [String: RemoteValue] = ["date": .date(date), "day": .string(day), "typeRaw": .string(typeRaw),
-                                        "sourceRaw": .string(sourceRaw)]
-        if let flowLevelRaw { f["flowLevelRaw"] = .string(flowLevelRaw) }
+        var f: [String: RemoteValue] = ["date": .date(date), "day": .string(day), "type_raw": .string(typeRaw),
+                                        "source_raw": .string(sourceRaw)]
+        put(&f, "flow_level_raw", flowLevelRaw.map(RemoteValue.string))
         return f
     }
 }
@@ -123,29 +127,30 @@ extension Medication: RemoteMappable {
             "name": .string(name),
             "dosage": .string(dosage),
             "timing": .string(timing),
-            "isActive": .bool(isActive),
-            "kindRaw": .string(kindRaw),
-            "isOffLabel": .bool(isOffLabel),
-            "isCompounded": .bool(isCompounded),
+            "is_active": .bool(isActive),
+            "is_tracked": .bool(isTracked),
+            "auto_log_doses": .bool(autoLogDoses),
+            "weekdays_mask": .int(weekdaysMask),
+            "cycle_length": .int(cycleLength),
+            "cycle_pause_days": .int(cyclePauseDays),
+            "kind_raw": .string(kindRaw),
+            "is_off_label": .bool(isOffLabel),
+            "is_compounded": .bool(isCompounded),
         ]
-        if let methodRaw { f["methodRaw"] = .string(methodRaw) }
-        if let doseAmount { f["doseAmount"] = .double(doseAmount) }
-        if let doseUnitRaw { f["doseUnitRaw"] = .string(doseUnitRaw) }
-        if let timeOfDayRaw { f["timeOfDayRaw"] = .string(timeOfDayRaw) }
-        if let catalogGroupID { f["catalogGroupID"] = .string(catalogGroupID) }
-        if let frequencyRaw { f["frequencyRaw"] = .string(frequencyRaw) }
-        if let scheduleKindRaw {
-            f["scheduleKindRaw"] = .string(scheduleKindRaw)
-            f["weekdaysMask"] = .int(weekdaysMask)
-            f["cycleLength"] = .int(cycleLength)
-            f["cyclePauseDays"] = .int(cyclePauseDays)
-        }
-        if let cycleAnchor { f["cycleAnchor"] = .date(cycleAnchor) }
-        if let doseTime { f["doseTime"] = .date(doseTime) }
-        if let doseTimesJSON { f["doseTimesJSON"] = .string(doseTimesJSON) }
-        if let date { f["date"] = .date(date) }
-        if let doseChangedAt { f["doseChangedAt"] = .date(doseChangedAt) }
-        if let note { f["note"] = .string(note) }
+        put(&f, "dose_amount", doseAmount.map(RemoteValue.double))
+        put(&f, "dose_unit_raw", doseUnitRaw.map(RemoteValue.string))
+        put(&f, "method_raw", methodRaw.map(RemoteValue.string))
+        put(&f, "schedule_kind_raw", scheduleKindRaw.map(RemoteValue.string))
+        put(&f, "cycle_anchor", cycleAnchor.map(RemoteValue.date))
+        put(&f, "dose_times_json", doseTimesJSON.map(RemoteValue.string))
+        put(&f, "dose_time", doseTime.map(RemoteValue.date))
+        put(&f, "catalog_group_id", catalogGroupID.map(RemoteValue.string))
+        put(&f, "frequency_raw", frequencyRaw.map(RemoteValue.string))
+        put(&f, "time_of_day_raw", timeOfDayRaw.map(RemoteValue.string))
+        put(&f, "date", date.map(RemoteValue.date))
+        put(&f, "dose_changed_at", doseChangedAt.map(RemoteValue.date))
+        put(&f, "stopped_at", stoppedAt.map(RemoteValue.date))
+        put(&f, "note", note.map(RemoteValue.string))
         return f
     }
 }
@@ -153,376 +158,286 @@ extension Medication: RemoteMappable {
 extension MedicationLog: RemoteMappable {
     static var recordType: String { RecordType.medicationLog }
     func remoteFields() -> [String: RemoteValue] {
-        var f: [String: RemoteValue] = [
-            "date": .date(date),
-            "day": .string(day),
-            "taken": .bool(taken),
-        ]
-        if let medicationID { f["medicationID"] = .uuid(medicationID) }
-        if let slot { f["slot"] = .string(slot) }
+        var f: [String: RemoteValue] = ["date": .date(date), "day": .string(day), "taken": .bool(taken)]
+        put(&f, "slot", slot.map(RemoteValue.string))
+        put(&f, "medication_id", medicationID.map(RemoteValue.uuid))
         return f
-    }
-}
-
-extension Insight: RemoteMappable {
-    static var recordType: String { RecordType.insight }
-    func remoteFields() -> [String: RemoteValue] {
-        [
-            "title": .string(title),
-            "detail": .string(detail),
-            "timeframe": .string(timeframe),
-            "iconKey": .string(iconKey),
-            "accentRaw": .string(accentRaw),
-            "generatedAt": .date(generatedAt),
-        ]
     }
 }
 
 extension ActivityLog: RemoteMappable {
     static var recordType: String { RecordType.activityLog }
     func remoteFields() -> [String: RemoteValue] {
-        [
-            "date": .date(date),
-            "day": .string(day),
-            "activityID": .string(activityID),
-            "amount": .double(amount),
-            "sourceRaw": .string(sourceRaw),
-        ]
+        ["date": .date(date), "day": .string(day), "activity_id": .string(activityID), "amount": .double(amount),
+         "source_raw": .string(sourceRaw)]
     }
 }
 
 // MARK: - Decoding (RemoteRecord → model upsert)
 
-/// Applies pulled records into SwiftData: find-or-create by `id`, resolve
-/// relationships by foreign-key UUID, and use last-write-wins on `updatedAt`.
+/// Applies pulled rows to the store: find or make each row by id, link it to the rows it points
+/// at, and keep whichever copy changed last (last write wins on `updatedAt`, to the millisecond,
+/// as the server decides it; at the same time the server's copy goes in). A pulled tombstone marks her copy deleted and leaves its fields as
+/// they were; the server's copy is empty (plan §10).
 @MainActor
 struct RemoteApplier {
     let context: ModelContext
+    var mode: Mode = .pull
 
-    func apply(_ records: [RemoteRecord]) {
-        // Apply in dependency order so foreign keys resolve.
-        let order = RecordType.all
-        for record in records.sorted(by: { order.firstIndex(of: $0.recordType) ?? 0 < order.firstIndex(of: $1.recordType) ?? 0 }) {
-            apply(record)
-        }
+    enum Mode: Equatable {
+        /// Rows from the server: they're synced once applied, and at the same time the server's
+        /// copy goes in.
+        case pull
+        /// Rows from a backup restored while she syncs (D11, S15; newest wins, owner 31 Dec 2026):
+        /// only a newer row changes hers, and what changes is hers to upload, under her account.
+        case restore(account: String)
+    }
+
+    struct Outcome: Equatable {
+        /// Rows that changed this phone's store.
+        var applied = 0
+        /// Rows whose link (a check-in, symptom or medicine) isn't on this phone: applied without
+        /// it, and logged. The engine pulls parents after children so this shouldn't happen.
+        var unlinked = 0
+        /// A medicine or a dose changed, so reminders need scheduling again (S18).
+        var medicinesChanged = false
+        /// Medicines deleted or stopped on another phone: their reminders go here too (S6).
+        var endedMedicines: Set<UUID> = []
+    }
+
+    /// Applies in upload order, so a link's check-in, symptom or medicine is there first. Saves.
+    @discardableResult
+    func apply(_ records: [RemoteRecord]) -> Outcome {
+        let order = SyncTables.entries.map(\.name)
+        var outcome = Outcome()
+        let sorted = records.enumerated().sorted { a, b in
+            let x = order.firstIndex(of: a.element.recordType) ?? order.count
+            let y = order.firstIndex(of: b.element.recordType) ?? order.count
+            return x == y ? a.offset < b.offset : x < y
+        }.map(\.element)
+        for record in sorted { apply(record, &outcome) }
         try? context.save()
+        return outcome
     }
 
-    private func apply(_ r: RemoteRecord) {
+    private func apply(_ r: RemoteRecord, _ outcome: inout Outcome) {
+        let changed: Bool
         switch r.recordType {
-        case RecordType.profile: applyProfile(r)
-        case RecordType.checkIn: applyCheckIn(r)
-        case RecordType.symptom: applySymptom(r)
-        case RecordType.checkInSymptom: applyCheckInSymptom(r)
-        case RecordType.cycleEntry: applyCycleEntry(r)
-        case RecordType.medication: applyMedication(r)
-        case RecordType.medicationLog: applyMedicationLog(r)
-        case RecordType.insight: applyInsight(r)
-        case RecordType.activityLog: applyActivityLog(r)
-        default: break
+        case RecordType.profile: changed = applyProfile(r)
+        case RecordType.checkIn: changed = applyCheckIn(r)
+        case RecordType.symptom: changed = applySymptom(r)
+        case RecordType.symptomChoice: changed = applySymptomChoice(r)
+        case RecordType.checkInSymptom: changed = applyCheckInSymptom(r, &outcome)
+        case RecordType.cycleEntry: changed = applyCycleEntry(r)
+        case RecordType.medication: changed = applyMedication(r)
+        case RecordType.medicationLog: changed = applyMedicationLog(r, &outcome)
+        case RecordType.activityLog: changed = applyActivityLog(r)
+        default: changed = false
+        }
+        guard changed else { return }
+        outcome.applied += 1
+        if r.recordType == RecordType.medication || r.recordType == RecordType.medicationLog {
+            outcome.medicinesChanged = true
+        }
+        if r.recordType == RecordType.medication, r.deletedAt != nil || r.fields["is_active"]?.asBool == false {
+            outcome.endedMedicines.insert(r.id)
         }
     }
 
-    private func applyEnvelope(_ r: RemoteRecord, to model: some Syncable) {
-        model.ownerID = r.ownerID
+    /// Finds the row by id or makes it, unless her copy is newer: the server's rule, so the phone
+    /// keeps what the server keeps (the same time is the server's copy). `fill` writes every
+    /// column from the record, absent ones as nil or their default; it doesn't run for a tombstone
+    /// over a copy she has, which keeps her fields. Returns whether the store changed.
+    private func upsert<T: PersistentModel & Syncable>(
+        _ r: RemoteRecord, _ type: T.Type, make: () -> T, fill: (T) -> Void
+    ) -> Bool {
+        let id = r.id
+        let existing = (try? context.fetch(FetchDescriptor<T>(predicate: #Predicate { $0.id == id })))?.first
+        if let existing {
+            let incoming = SyncTime.milliseconds(r.updatedAt), hers = SyncTime.milliseconds(existing.updatedAt)
+            switch mode {
+            case .pull: if incoming < hers { return false }
+            case .restore: if incoming <= hers { return false }
+            }
+        }
+        let model = existing ?? make()
+        if existing == nil { context.insert(model) }
+        if existing == nil || r.deletedAt == nil { fill(model) }
+        model.createdAt = r.createdAt
         model.updatedAt = r.updatedAt
         model.deletedAt = r.deletedAt
-        model.syncStatus = .synced
+        switch mode {
+        case .pull:
+            model.ownerID = r.ownerID
+            model.syncStatus = .synced
+        case .restore(let account):
+            model.ownerID = account
+            model.syncStatus = .pendingUpload
+        }
+        return true
     }
 
-    private func isStale(_ local: some Syncable, _ r: RemoteRecord) -> Bool {
-        r.updatedAt <= local.updatedAt
+    private func applyProfile(_ r: RemoteRecord) -> Bool {
+        upsert(r, UserProfile.self, make: { UserProfile(id: r.id, firstName: "", ownerID: r.ownerID) }) { p in
+            let f = r.fields
+            p.firstName = f["first_name"]?.asString ?? ""
+            p.lastName = f["last_name"]?.asString
+            p.birthYear = f["birth_year"]?.asInt
+            p.mobile = f["mobile"]?.asString
+            p.email = f["email"]?.asString
+            p.periodsNotApplicableReason = f["periods_not_applicable_reason"]?.asString
+            p.hysterectomyRaw = f["hysterectomy_raw"]?.asString
+            p.hysterectomyYear = f["hysterectomy_year"]?.asInt
+            p.pathwayRaw = f["pathway_raw"]?.asString
+            p.region = f["region"]?.asString
+            p.trackingStartDate = f["tracking_start_date"]?.asDate ?? r.createdAt
+        }
     }
 
-    private func fetchByID<T: PersistentModel>(_ descriptor: FetchDescriptor<T>) -> T? {
-        try? context.fetch(descriptor).first
+    private func applyCheckIn(_ r: RemoteRecord) -> Bool {
+        upsert(r, CheckIn.self, make: { CheckIn(id: r.id, mood: .okay, energy: CheckIn.energyNotRecorded, ownerID: r.ownerID) }) { c in
+            let f = r.fields
+            c.date = f["date"]?.asDate ?? r.createdAt
+            // Kept as sent, so a mood a newer app added survives her editing it here.
+            c.moodRaw = f["mood_raw"]?.asString ?? Mood.okay.rawValue
+            c.energy = f["energy"]?.asInt ?? CheckIn.energyNotRecorded
+            c.notes = f["notes"]?.asString
+            c.alcoholCount = f["alcohol_count"]?.asInt
+        }
     }
 
-    private func applyProfile(_ r: RemoteRecord) {
+    private func applySymptom(_ r: RemoteRecord) -> Bool {
+        upsert(r, Symptom.self, make: { Symptom(id: r.id, name: "", category: .body, isCustom: true, ownerID: r.ownerID) }) { s in
+            let f = r.fields
+            s.name = f["name"]?.asString ?? ""
+            // Kept as sent, so a group she made survives the round trip.
+            s.categoryRaw = f["category_raw"]?.asString ?? SymptomCategory.body.rawValue
+            s.isCustom = f["is_custom"]?.asBool ?? true
+            s.isArchived = f["is_archived"]?.asBool ?? false
+            s.isDefaultChip = f["is_default_chip"]?.asBool ?? false
+        }
+    }
+
+    /// Her choice for a built-in, and the built-in's row, which shows it (`SymptomRepository`).
+    private func applySymptomChoice(_ r: RemoteRecord) -> Bool {
+        let changed = upsert(r, SymptomChoice.self, make: { SymptomChoice(symptomID: r.id, ownerID: r.ownerID) }) { c in
+            c.categoryRaw = r.fields["category_raw"]?.asString
+            c.isHidden = r.fields["is_hidden"]?.asBool ?? false
+        }
+        guard changed else { return false }
         let id = r.id
-        if let existing = fetchByID(FetchDescriptor<UserProfile>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            existing.firstName = r.fields["firstName"]?.asString ?? existing.firstName
-            existing.email = r.fields["email"]?.asString
-            existing.appleUserID = r.fields["appleUserID"]?.asString
-            existing.pathwayRaw = r.fields["pathwayRaw"]?.asString
-            if let d = r.fields["trackingStartDate"]?.asDate { existing.trackingStartDate = d }
-            applyProfileContext(r, to: existing)
-            applyEnvelope(r, to: existing)
-        } else {
-            let p = UserProfile(
-                id: id,
-                firstName: r.fields["firstName"]?.asString ?? "",
-                email: r.fields["email"]?.asString,
-                appleUserID: r.fields["appleUserID"]?.asString,
-                trackingStartDate: r.fields["trackingStartDate"]?.asDate ?? .now,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            p.pathwayRaw = r.fields["pathwayRaw"]?.asString
-            applyProfileContext(r, to: p)
-            context.insert(p)
-        }
+        guard let choice = (try? context.fetch(FetchDescriptor<SymptomChoice>(predicate: #Predicate { $0.id == id })))?.first,
+              let builtIn = (try? context.fetch(FetchDescriptor<Symptom>(predicate: #Predicate { $0.id == id })))?.first,
+              !builtIn.isCustom else { return true }
+        let catalogGroup = SymptomCatalog.entry(named: builtIn.name)?.category.rawValue ?? builtIn.categoryRaw
+        let active = choice.deletedAt == nil
+        builtIn.categoryRaw = (active ? choice.categoryRaw : nil) ?? catalogGroup
+        builtIn.isArchived = active && choice.isHidden
+        // Reference data: nothing of it uploads (`SymptomRepository.markReferenceData`).
+        builtIn.updatedAt = .now
+        builtIn.syncStatus = .synced
+        return true
     }
 
-    /// Copy her details, background and region from a remote record.
-    private func applyProfileContext(_ r: RemoteRecord, to profile: UserProfile) {
-        profile.lastName = r.fields["lastName"]?.asString
-        profile.birthYear = r.fields["birthYear"]?.asInt
-        profile.mobile = r.fields["mobile"]?.asString
-        profile.periodsNotApplicableReason = r.fields["periodsNotApplicableReason"]?.asString
-        profile.hysterectomyRaw = r.fields["hysterectomyRaw"]?.asString
-        profile.hysterectomyYear = r.fields["hysterectomyYear"]?.asInt
-        profile.region = r.fields["region"]?.asString
+    private func applyCheckInSymptom(_ r: RemoteRecord, _ outcome: inout Outcome) -> Bool {
+        let checkInID = r.fields["check_in_id"]?.asUUID
+        let symptomID = r.fields["symptom_id"]?.asUUID
+        let checkIn = checkInID.flatMap { cid in
+            (try? context.fetch(FetchDescriptor<CheckIn>(predicate: #Predicate { $0.id == cid })))?.first
+        }
+        let symptom = symptomID.flatMap { sid in
+            (try? context.fetch(FetchDescriptor<Symptom>(predicate: #Predicate { $0.id == sid })))?.first
+        }
+        let changed = upsert(r, CheckInSymptom.self, make: { CheckInSymptom(id: r.id, checkIn: nil, symptom: nil, ownerID: r.ownerID) }) { link in
+            link.checkIn = checkIn
+            link.symptom = symptom
+            link.severity = r.fields["severity"]?.asInt ?? 1
+            link.sourceRaw = r.fields["source_raw"]?.asString ?? DataSource.manual.rawValue
+        }
+        if changed, r.deletedAt == nil, (checkInID != nil && checkIn == nil) || (symptomID != nil && symptom == nil) {
+            outcome.unlinked += 1
+        }
+        return changed
     }
 
-    private func applyCheckIn(_ r: RemoteRecord) {
-        let id = r.id
-        let mood = Mood(rawValue: r.fields["moodRaw"]?.asString ?? "") ?? .okay
-        if let existing = fetchByID(FetchDescriptor<CheckIn>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            if let d = r.fields["date"]?.asDate { existing.date = d }
-            existing.moodRaw = mood.rawValue
-            existing.energy = r.fields["energy"]?.asInt ?? existing.energy
-            existing.notes = r.fields["notes"]?.asString
-            existing.alcoholCount = r.fields["alcoholCount"]?.asInt
-            applyEnvelope(r, to: existing)
-        } else {
-            let c = CheckIn(
-                id: id, date: r.fields["date"]?.asDate ?? r.createdAt, mood: mood,
-                energy: r.fields["energy"]?.asInt ?? CheckIn.energyNotRecorded, notes: r.fields["notes"]?.asString,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            c.alcoholCount = r.fields["alcoholCount"]?.asInt
-            context.insert(c)
-        }
-    }
-
-    private func applySymptom(_ r: RemoteRecord) {
-        let id = r.id
-        // Preserve the raw category string verbatim so user-created categories
-        // survive a round-trip (don't collapse unknown values to `.body`).
-        let categoryRaw = r.fields["categoryRaw"]?.asString ?? SymptomCategory.body.rawValue
-        if let existing = fetchByID(FetchDescriptor<Symptom>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            existing.name = r.fields["name"]?.asString ?? existing.name
-            existing.categoryRaw = categoryRaw
-            existing.isCustom = r.fields["isCustom"]?.asBool ?? existing.isCustom
-            existing.isArchived = r.fields["isArchived"]?.asBool ?? existing.isArchived
-            existing.isDefaultChip = r.fields["isDefaultChip"]?.asBool ?? existing.isDefaultChip
-            applyEnvelope(r, to: existing)
-        } else {
-            let s = Symptom(
-                id: id, name: r.fields["name"]?.asString ?? "", category: .body,
-                isCustom: r.fields["isCustom"]?.asBool ?? true,
-                isArchived: r.fields["isArchived"]?.asBool ?? false,
-                isDefaultChip: r.fields["isDefaultChip"]?.asBool ?? false,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            s.categoryRaw = categoryRaw
-            context.insert(s)
-        }
-    }
-
-    private func applyCheckInSymptom(_ r: RemoteRecord) {
-        let id = r.id
-        let checkIn = r.fields["checkInID"]?.asUUID.flatMap { cid in
-            fetchByID(FetchDescriptor<CheckIn>(predicate: #Predicate { $0.id == cid }))
-        }
-        let symptom = r.fields["symptomID"]?.asUUID.flatMap { sid in
-            fetchByID(FetchDescriptor<Symptom>(predicate: #Predicate { $0.id == sid }))
-        }
-        let severity = r.fields["severity"]?.asInt ?? 1
-        let source = DataSource(rawValue: r.fields["sourceRaw"]?.asString ?? "") ?? .manual
-        if let existing = fetchByID(FetchDescriptor<CheckInSymptom>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            existing.checkIn = checkIn
-            existing.symptom = symptom
-            existing.severity = severity
-            existing.source = source
-            applyEnvelope(r, to: existing)
-        } else {
-            let link = CheckInSymptom(
-                id: id, checkIn: checkIn, symptom: symptom, severity: severity, source: source,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            context.insert(link)
-        }
-    }
-
-    /// A dose's, activity's or period day's day and date from the server (plan P1e): its day,
-    /// starting where that day starts on this phone. Without one, the day worked out from its date
-    /// as for a record an earlier build wrote.
-    private func dayAndDate(_ r: RemoteRecord) -> (day: String?, date: Date?) {
+    /// A dose's, activity's or period day's day and date (plan P1e): its day, starting where that
+    /// day starts on this phone. Without one, the day worked out from its date as for a record an
+    /// earlier build wrote.
+    private func dayAndDate(_ r: RemoteRecord) -> (day: String, date: Date) {
         if let day = r.fields["day"]?.asString, let start = EntryDays.start(of: day) { return (day, start) }
-        guard let date = r.fields["date"]?.asDate else { return (nil, nil) }
+        let date = r.fields["date"]?.asDate ?? r.createdAt
         let day = EntryDays.dayOfEarlierRecord(date)
         return (day, EntryDays.start(of: day) ?? date)
     }
 
-    private func applyCycleEntry(_ r: RemoteRecord) {
-        let id = r.id
-        let type = CycleEntryType(rawValue: r.fields["typeRaw"]?.asString ?? "") ?? .flow
-        let source = DataSource(rawValue: r.fields["sourceRaw"]?.asString ?? "") ?? .manual
-        let flowLevel = r.fields["flowLevelRaw"]?.asString.flatMap(FlowLevel.init(rawValue:))
-        let (day, date) = dayAndDate(r)
-        if let existing = fetchByID(FetchDescriptor<CycleEntry>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            if let date { existing.date = date }
-            if let day { existing.day = day }
-            existing.typeRaw = type.rawValue
-            existing.flowLevelRaw = flowLevel?.rawValue
-            existing.source = source
-            applyEnvelope(r, to: existing)
-        } else {
-            let e = CycleEntry(
-                id: id, date: date ?? r.createdAt, day: day, type: type,
-                flowLevel: flowLevel, source: source,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            context.insert(e)
+    private func applyCycleEntry(_ r: RemoteRecord) -> Bool {
+        upsert(r, CycleEntry.self, make: { CycleEntry(id: r.id, date: r.createdAt, type: .flow, ownerID: r.ownerID) }) { e in
+            let (day, date) = dayAndDate(r)
+            e.day = day
+            e.date = date
+            e.typeRaw = r.fields["type_raw"]?.asString ?? CycleEntryType.flow.rawValue
+            e.flowLevelRaw = r.fields["flow_level_raw"]?.asString
+            e.sourceRaw = r.fields["source_raw"]?.asString ?? DataSource.manual.rawValue
         }
     }
 
-    private func applyMedication(_ r: RemoteRecord) {
-        let id = r.id
-        if let existing = fetchByID(FetchDescriptor<Medication>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            existing.name = r.fields["name"]?.asString ?? existing.name
-            existing.dosage = r.fields["dosage"]?.asString ?? existing.dosage
-            existing.timing = r.fields["timing"]?.asString ?? existing.timing
-            existing.methodRaw = r.fields["methodRaw"]?.asString
-            existing.doseAmount = r.fields["doseAmount"]?.asDouble
-            existing.doseUnitRaw = r.fields["doseUnitRaw"]?.asString
-            existing.timeOfDayRaw = r.fields["timeOfDayRaw"]?.asString
-            existing.isActive = r.fields["isActive"]?.asBool ?? existing.isActive
-            existing.kindRaw = r.fields["kindRaw"]?.asString ?? existing.kindRaw
-            existing.catalogGroupID = r.fields["catalogGroupID"]?.asString
-            existing.frequencyRaw = r.fields["frequencyRaw"]?.asString
-            existing.scheduleKindRaw = r.fields["scheduleKindRaw"]?.asString
-            existing.weekdaysMask = r.fields["weekdaysMask"]?.asInt ?? existing.weekdaysMask
-            existing.cycleLength = r.fields["cycleLength"]?.asInt ?? existing.cycleLength
-            existing.cyclePauseDays = r.fields["cyclePauseDays"]?.asInt ?? existing.cyclePauseDays
-            existing.cycleAnchor = r.fields["cycleAnchor"]?.asDate
-            existing.doseTime = r.fields["doseTime"]?.asDate
-            existing.doseTimesJSON = r.fields["doseTimesJSON"]?.asString
-            existing.date = r.fields["date"]?.asDate ?? r.fields["startDate"]?.asDate
-            existing.doseChangedAt = r.fields["doseChangedAt"]?.asDate
-            existing.note = r.fields["note"]?.asString
-            existing.isOffLabel = r.fields["isOffLabel"]?.asBool ?? existing.isOffLabel
-            existing.isCompounded = r.fields["isCompounded"]?.asBool ?? existing.isCompounded
-            applyEnvelope(r, to: existing)
-        } else {
-            let m = Medication(
-                id: id, name: r.fields["name"]?.asString ?? "",
-                dosage: r.fields["dosage"]?.asString ?? "",
-                timing: r.fields["timing"]?.asString ?? "",
-                isActive: r.fields["isActive"]?.asBool ?? true,
-                catalogGroupID: r.fields["catalogGroupID"]?.asString,
-                date: r.fields["date"]?.asDate ?? r.fields["startDate"]?.asDate,
-                doseChangedAt: r.fields["doseChangedAt"]?.asDate,
-                note: r.fields["note"]?.asString,
-                isOffLabel: r.fields["isOffLabel"]?.asBool ?? false,
-                isCompounded: r.fields["isCompounded"]?.asBool ?? false,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            m.methodRaw = r.fields["methodRaw"]?.asString
-            m.kindRaw = r.fields["kindRaw"]?.asString ?? TreatmentKind.supplement.rawValue
-            m.frequencyRaw = r.fields["frequencyRaw"]?.asString
-            m.scheduleKindRaw = r.fields["scheduleKindRaw"]?.asString
-            m.weekdaysMask = r.fields["weekdaysMask"]?.asInt ?? 0
-            m.cycleLength = r.fields["cycleLength"]?.asInt ?? 28
-            m.cyclePauseDays = r.fields["cyclePauseDays"]?.asInt ?? 7
-            m.cycleAnchor = r.fields["cycleAnchor"]?.asDate
-            m.doseTime = r.fields["doseTime"]?.asDate
-            m.doseTimesJSON = r.fields["doseTimesJSON"]?.asString
-            m.doseAmount = r.fields["doseAmount"]?.asDouble
-            m.doseUnitRaw = r.fields["doseUnitRaw"]?.asString
-            m.timeOfDayRaw = r.fields["timeOfDayRaw"]?.asString
-            context.insert(m)
+    private func applyMedication(_ r: RemoteRecord) -> Bool {
+        upsert(r, Medication.self, make: { Medication(id: r.id, name: "", dosage: "", timing: "", ownerID: r.ownerID) }) { m in
+            let f = r.fields
+            m.name = f["name"]?.asString ?? ""
+            m.dosage = f["dosage"]?.asString ?? ""
+            m.doseAmount = f["dose_amount"]?.asDouble
+            m.doseUnitRaw = f["dose_unit_raw"]?.asString
+            m.timing = f["timing"]?.asString ?? ""
+            m.methodRaw = f["method_raw"]?.asString
+            m.isActive = f["is_active"]?.asBool ?? true
+            m.isTracked = f["is_tracked"]?.asBool ?? true
+            m.autoLogDoses = f["auto_log_doses"]?.asBool ?? false
+            m.scheduleKindRaw = f["schedule_kind_raw"]?.asString
+            m.weekdaysMask = f["weekdays_mask"]?.asInt ?? 0
+            m.cycleLength = f["cycle_length"]?.asInt ?? 28
+            m.cyclePauseDays = f["cycle_pause_days"]?.asInt ?? 7
+            m.cycleAnchor = f["cycle_anchor"]?.asDate
+            m.doseTimesJSON = f["dose_times_json"]?.asString
+            m.doseTime = f["dose_time"]?.asDate
+            m.kindRaw = f["kind_raw"]?.asString ?? TreatmentKind.supplement.rawValue
+            m.catalogGroupID = f["catalog_group_id"]?.asString
+            m.frequencyRaw = f["frequency_raw"]?.asString
+            m.timeOfDayRaw = f["time_of_day_raw"]?.asString
+            m.date = f["date"]?.asDate
+            m.doseChangedAt = f["dose_changed_at"]?.asDate
+            m.stoppedAt = f["stopped_at"]?.asDate
+            m.note = f["note"]?.asString
+            m.isOffLabel = f["is_off_label"]?.asBool ?? false
+            m.isCompounded = f["is_compounded"]?.asBool ?? false
         }
     }
 
-    private func applyMedicationLog(_ r: RemoteRecord) {
-        let id = r.id
-        let med = r.fields["medicationID"]?.asUUID.flatMap { mid in
-            fetchByID(FetchDescriptor<Medication>(predicate: #Predicate { $0.id == mid }))
+    private func applyMedicationLog(_ r: RemoteRecord, _ outcome: inout Outcome) -> Bool {
+        let medicationID = r.fields["medication_id"]?.asUUID
+        let medication = medicationID.flatMap { mid in
+            (try? context.fetch(FetchDescriptor<Medication>(predicate: #Predicate { $0.id == mid })))?.first
         }
-        let (day, date) = dayAndDate(r)
-        if let existing = fetchByID(FetchDescriptor<MedicationLog>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            if let date { existing.date = date }
-            if let day { existing.day = day }
-            existing.taken = r.fields["taken"]?.asBool ?? existing.taken
-            existing.slot = r.fields["slot"]?.asString
-            existing.medication = med
-            applyEnvelope(r, to: existing)
-        } else {
-            let log = MedicationLog(
-                id: id, date: date ?? r.createdAt, day: day,
-                slot: r.fields["slot"]?.asString,
-                taken: r.fields["taken"]?.asBool ?? false, medication: med,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            context.insert(log)
+        let changed = upsert(r, MedicationLog.self, make: { MedicationLog(id: r.id, date: r.createdAt, taken: false, medication: nil, ownerID: r.ownerID) }) { log in
+            let (day, date) = dayAndDate(r)
+            log.day = day
+            log.date = date
+            log.slot = r.fields["slot"]?.asString
+            log.taken = r.fields["taken"]?.asBool ?? false
+            log.medication = medication
         }
+        if changed, r.deletedAt == nil, medicationID != nil, medication == nil { outcome.unlinked += 1 }
+        return changed
     }
 
-    private func applyInsight(_ r: RemoteRecord) {
-        let id = r.id
-        let accent = InsightAccent(rawValue: r.fields["accentRaw"]?.asString ?? "") ?? .terracotta
-        if let existing = fetchByID(FetchDescriptor<Insight>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            existing.title = r.fields["title"]?.asString ?? existing.title
-            existing.detail = r.fields["detail"]?.asString ?? existing.detail
-            existing.timeframe = r.fields["timeframe"]?.asString ?? existing.timeframe
-            existing.iconKey = r.fields["iconKey"]?.asString ?? existing.iconKey
-            existing.accentRaw = accent.rawValue
-            if let d = r.fields["generatedAt"]?.asDate { existing.generatedAt = d }
-            applyEnvelope(r, to: existing)
-        } else {
-            let i = Insight(
-                id: id, title: r.fields["title"]?.asString ?? "",
-                detail: r.fields["detail"]?.asString ?? "",
-                timeframe: r.fields["timeframe"]?.asString ?? "",
-                iconKey: r.fields["iconKey"]?.asString ?? "sparkles",
-                accent: accent, generatedAt: r.fields["generatedAt"]?.asDate ?? r.createdAt,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            context.insert(i)
+    private func applyActivityLog(_ r: RemoteRecord) -> Bool {
+        upsert(r, ActivityLog.self, make: { ActivityLog(id: r.id, date: r.createdAt, activityID: "", amount: 0, ownerID: r.ownerID) }) { a in
+            let (day, date) = dayAndDate(r)
+            a.day = day
+            a.date = date
+            a.activityID = r.fields["activity_id"]?.asString ?? ""
+            a.amount = r.fields["amount"]?.asDouble ?? 0
+            a.sourceRaw = r.fields["source_raw"]?.asString ?? DataSource.manual.rawValue
         }
     }
-
-    private func applyActivityLog(_ r: RemoteRecord) {
-        let id = r.id
-        let (day, pulledDate) = dayAndDate(r)
-        let date = pulledDate ?? r.createdAt
-        let activityID = r.fields["activityID"]?.asString ?? ""
-        let amount = r.fields["amount"]?.asDouble ?? 0
-        let source = r.fields["sourceRaw"]?.asString.flatMap(DataSource.init(rawValue:)) ?? .manual
-        if let existing = fetchByID(FetchDescriptor<ActivityLog>(predicate: #Predicate { $0.id == id })) {
-            guard !isStale(existing, r) else { return }
-            existing.date = date
-            if let day { existing.day = day }
-            existing.activityID = activityID
-            existing.amount = amount
-            existing.source = source
-            applyEnvelope(r, to: existing)
-        } else {
-            let m = ActivityLog(
-                id: id, date: date, day: day, activityID: activityID, amount: amount, source: source,
-                ownerID: r.ownerID, createdAt: r.createdAt, updatedAt: r.updatedAt,
-                deletedAt: r.deletedAt, syncStatus: .synced
-            )
-            context.insert(m)
-        }
-    }
-
 }

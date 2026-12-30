@@ -19,6 +19,9 @@ final class HealthSample: Syncable {
     var typeID: String = ""
     /// The calendar day this value is for (start of day).
     var day: Date = Date.now
+    /// The same day as yyyy-MM-dd, fixed when it was imported, so it stays the same day wherever
+    /// the phone goes (as P1e's records do). Part of its key on the server (plan §10).
+    var dayKey: String = ""
     /// The aggregated value (average for vitals, sum for workload, severity 1–3
     /// for a symptom occurrence).
     var value: Double = 0
@@ -50,6 +53,7 @@ final class HealthSample: Syncable {
         self.id = id
         self.typeID = typeID
         self.day = day.startOfDay
+        self.dayKey = NaturalKeys.dayKey(day)
         self.value = value
         self.unit = unit
         self.sourceRaw = source.rawValue

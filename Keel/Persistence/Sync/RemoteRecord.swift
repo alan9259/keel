@@ -1,8 +1,6 @@
 import Foundation
 
-/// A single primitive value in a synced record. The cases are deliberately the
-/// intersection of what CloudKit `CKRecord` fields and Postgres columns can both
-/// hold, so the same DTO maps to either backend.
+/// A single value in a synced record.
 enum RemoteValue: Equatable {
     case string(String)
     case int(Int)
@@ -11,8 +9,7 @@ enum RemoteValue: Equatable {
     case date(Date)
     case uuid(UUID)
 
-    // Tolerant accessors — backends coerce types (e.g. CloudKit has no Bool/UUID),
-    // so decoding reads through whatever representation came back.
+    // Tolerant accessors: read through whatever representation came back.
     var asString: String? {
         switch self {
         case .string(let v): v
@@ -61,16 +58,19 @@ enum RemoteValue: Equatable {
     }
 }
 
-/// Backend-neutral representation of one persisted row. `SyncProvider`
-/// implementations translate this to/from their native record type; nothing
-/// above the provider ever sees a `CKRecord` or a Postgres row.
+/// One row of a server table, backend-neutral: the envelope, then the table's own columns by
+/// their server names (`SyncTables`). `SyncWire` turns it into the JSON the Data API takes and
+/// back; nothing above the provider sees a server row.
 struct RemoteRecord: Equatable {
+    /// The server table (`SyncTables`).
     let recordType: String
     let id: UUID
     var ownerID: String
     var createdAt: Date
     var updatedAt: Date
     var deletedAt: Date?
-    /// Entity-specific columns (the sync envelope above is handled separately).
+    /// The table's own columns by server name; a column with no value is left out.
     var fields: [String: RemoteValue]
+    /// The server's change cursor for this row, on rows it returns (her entries only).
+    var serverSeq: Int64? = nil
 }

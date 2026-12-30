@@ -70,11 +70,10 @@ final class HealthIngestor {
         for entry in cycles where entry.source == .healthKit { context.delete(entry); removed += 1 }
 
         let samples = (try? context.fetch(FetchDescriptor<HealthSample>())) ?? []
-        for sample in samples where sample.typeID.hasPrefix("symptom.") { context.delete(sample); removed += 1 }
-        // Types no longer read (A3: never shown in Keel): drop what was imported earlier.
-        for sample in samples where Self.discontinuedVitalTypeIDs.contains(sample.typeID) {
-            context.delete(sample); removed += 1
-        }
+        // Symptom occurrences, and types no longer read (A3: never shown in Keel).
+        let dropped = samples.filter { $0.typeID.hasPrefix("symptom.") || Self.discontinuedVitalTypeIDs.contains($0.typeID) }
+        HealthUploadQueue.noteRemoved(dropped, in: context)
+        for sample in dropped { context.delete(sample); removed += 1 }
 
         // Legacy imported activity moves out of ActivityLog into HealthActivitySample.
         let activity = (try? context.fetch(FetchDescriptor<ActivityLog>())) ?? []
@@ -82,8 +81,10 @@ final class HealthIngestor {
 
         // Mindful minutes are no longer imported: drop any imported "meditation" rows.
         // Only the imported copy (HealthActivitySample) — never her own manual entries.
-        let imported = (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? []
-        for sample in imported where sample.activityID == "meditation" { context.delete(sample); removed += 1 }
+        let meditation = ((try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? [])
+            .filter { $0.activityID == "meditation" }
+        HealthUploadQueue.noteRemoved(meditation, in: context)
+        for sample in meditation { context.delete(sample); removed += 1 }
 
         if removed > 0 { try? context.save() }
         return removed
@@ -95,9 +96,16 @@ final class HealthIngestor {
     @discardableResult
     func purgeAllImportedHealthData() -> Int {
         var removed = 0
-        for row in (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? [] { context.delete(row); removed += 1 }
-        for row in (try? context.fetch(FetchDescriptor<HealthSample>())) ?? [] { context.delete(row); removed += 1 }
-        for row in (try? context.fetch(FetchDescriptor<HealthFlowSample>())) ?? [] { context.delete(row); removed += 1 }
+        let activity = (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? []
+        let vitals = (try? context.fetch(FetchDescriptor<HealthSample>())) ?? []
+        let flow = (try? context.fetch(FetchDescriptor<HealthFlowSample>())) ?? []
+        // If she backs them up, the server's copies go too.
+        HealthUploadQueue.noteRemoved(activity, in: context)
+        HealthUploadQueue.noteRemoved(vitals, in: context)
+        HealthUploadQueue.noteRemoved(flow, in: context)
+        for row in activity { context.delete(row); removed += 1 }
+        for row in vitals { context.delete(row); removed += 1 }
+        for row in flow { context.delete(row); removed += 1 }
         if removed > 0 { try? context.save() }
         return removed
     }
@@ -109,18 +117,20 @@ final class HealthIngestor {
         // Imported activity lives in the local-only health store (`HealthActivitySample`),
         // kept separate from her manual `ActivityLog` entries; readers merge the two,
         // with her manual value winning for a day. One fetch for the whole type, indexed
-        // by day (per-day fetches over a year froze the UI).
+        // by day (per-day fetches over a year froze the UI). A row's day is its day text, fixed
+        // when it was imported, so a new time zone doesn't make a second row for a day (P3a).
         let descriptor = FetchDescriptor<HealthActivitySample>(
             predicate: #Predicate { $0.deletedAt == nil && $0.activityID == activityID }
         )
         let existingByDay = Dictionary(
-            ((try? context.fetch(descriptor)) ?? []).map { ($0.date.startOfDay, $0) },
+            ((try? context.fetch(descriptor)) ?? []).map { ($0.dayKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         for (rawDay, rawValue) in byDay where rawValue > 0 {
             let day = rawDay.startOfDay
+            let dayKey = NaturalKeys.dayKey(day)
             let value = (rawValue * 10).rounded() / 10
-            if let existing = existingByDay[day] {
+            if let existing = existingByDay[dayKey] {
                 // Health-authored: refresh to the latest (Apple revises recent days).
                 if existing.amount != value {
                     existing.amount = value
@@ -128,8 +138,10 @@ final class HealthIngestor {
                     wrote += 1
                 }
             } else {
-                context.insert(HealthActivitySample(date: day, activityID: activityID, amount: value,
-                                                    ownerID: ownerID()))
+                let made = HealthActivitySample(id: NaturalKeys.healthActivitySampleID(activityID: activityID, day: dayKey),
+                                                date: day, activityID: activityID, amount: value, ownerID: ownerID())
+                made.syncStatus = .pendingUpload   // uploads if she backs up her Apple Health imports
+                context.insert(made)
                 wrote += 1
             }
         }
@@ -147,18 +159,20 @@ final class HealthIngestor {
             predicate: #Predicate { $0.deletedAt == nil && $0.typeID == typeID }
         )
         let existingByDay = Dictionary(
-            ((try? context.fetch(descriptor)) ?? []).map { ($0.day.startOfDay, $0) },
+            ((try? context.fetch(descriptor)) ?? []).map { ($0.dayKey, $0) },
             uniquingKeysWith: { first, _ in first }
         )
         for (rawDay, rawValue) in series.byDay {
             let day = rawDay.startOfDay
+            let dayKey = NaturalKeys.dayKey(day)
             let value = (rawValue * 10).rounded() / 10
-            if let existing = existingByDay[day] {
+            if let existing = existingByDay[dayKey] {
                 // Vitals (heart rate, HRV, …) are Health-authored; refresh to the latest.
                 if existing.value != value { existing.value = value; existing.touch(); wrote += 1 }
             } else {
-                context.insert(HealthSample(typeID: typeID, day: day, value: value,
-                                            unit: series.unit, ownerID: ownerID()))
+                context.insert(HealthSample(id: NaturalKeys.healthSampleID(typeID: typeID, day: dayKey),
+                                            typeID: typeID, day: day, value: value, unit: series.unit,
+                                            ownerID: ownerID(), syncStatus: .pendingUpload))
                 wrote += 1
             }
         }
@@ -174,23 +188,29 @@ final class HealthIngestor {
         var wrote = 0
         let existing = (try? context.fetch(FetchDescriptor<HealthFlowSample>(
             predicate: #Predicate { $0.deletedAt == nil }))) ?? []
-        let healthDays = Set(byDay.keys.map(\.startOfDay))
+        let healthDays = Set(byDay.keys.map { NaturalKeys.dayKey($0.startOfDay) })
         if let start = windowStart?.startOfDay {
-            for row in existing where row.date.startOfDay >= start && !healthDays.contains(row.date.startOfDay) {
+            let gone = existing.filter { $0.date.startOfDay >= start && !healthDays.contains($0.dayKey) }
+            HealthUploadQueue.noteRemoved(gone, in: context)
+            for row in gone {
                 context.delete(row)
                 wrote += 1
             }
         }
         guard !byDay.isEmpty else { return wrote }
         let existingByDay = Dictionary(
-            existing.map { ($0.date.startOfDay, $0) },   // removed rows are never looked up again
+            existing.map { ($0.dayKey, $0) },   // removed rows are never looked up again
             uniquingKeysWith: { first, _ in first })
         for (rawDay, level) in byDay {
             let day = rawDay.startOfDay
-            if let existing = existingByDay[day] {
+            let dayKey = NaturalKeys.dayKey(day)
+            if let existing = existingByDay[dayKey] {
                 if existing.flowLevel != level { existing.flowLevel = level; existing.touch(); wrote += 1 }
             } else {
-                context.insert(HealthFlowSample(date: day, flowLevel: level, ownerID: ownerID()))
+                let made = HealthFlowSample(id: NaturalKeys.healthFlowSampleID(day: dayKey), date: day,
+                                            flowLevel: level, ownerID: ownerID())
+                made.syncStatus = .pendingUpload
+                context.insert(made)
                 wrote += 1
             }
         }

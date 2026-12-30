@@ -54,7 +54,7 @@ final class AppLaunch {
         switch KeelSchema.openStores(in: folder) {
         case .opened(let container, _):
             failure = nil
-            env = AppEnvironment(container: container, provider: AppEnvironment.makeProvider())
+            env = AppEnvironment(container: container)
         case .failed(let failure):
             self.failure = failure
         }

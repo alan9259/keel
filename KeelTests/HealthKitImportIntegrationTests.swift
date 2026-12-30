@@ -11,7 +11,7 @@ import SwiftData
 final class HealthKitImportIntegrationTests: XCTestCase {
 
     private func makeEnv() -> AppEnvironment {
-        AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
+        AppEnvironment(container: KeelSchema.makeInMemoryContainer())
     }
 
     private func count<T: PersistentModel>(_ type: T.Type, in env: AppEnvironment) -> Int {

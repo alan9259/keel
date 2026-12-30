@@ -218,6 +218,44 @@ enum BackupService {
         try restore(from: decode(data), into: context)
     }
 
+    /// Restore while she syncs (D11, S15): merge, never replace. Each record in the archive is
+    /// added if this phone doesn't have it, and replaces hers only if it's newer (newest wins,
+    /// owner 31 Dec 2026); nothing is deleted, here or on her other phones. What changes is
+    /// queued to upload under her account.
+    ///
+    /// The archive is restored into a scratch store first, exactly as a local-only restore does
+    /// it (built-in ids, her chip choices, each record's day and key), then its records are
+    /// merged with the mapping a pull uses. Apple Health imports in the archive aren't merged:
+    /// Apple Health brings them back. All or nothing.
+    @discardableResult
+    static func merge(from backup: KeelBackup, into context: ModelContext, account: String) throws -> Summary {
+        guard backup.version <= currentVersion else {
+            throw BackupError.unsupportedVersion(backup.version)
+        }
+        let scratch = KeelSchema.makeInMemoryContainer()
+        let restored = scratch.mainContext
+        let summary = try replaceAll(with: backup, in: restored)
+        func records<T: PersistentModel & RemoteMappable>(_ type: T.Type, _ isHers: (T) -> Bool = { _ in true }) throws -> [RemoteRecord] {
+            try restored.fetch(FetchDescriptor<T>()).filter(isHers).map { $0.toRemoteRecord() }
+        }
+        var all: [RemoteRecord] = []
+        all += try records(UserProfile.self)
+        all += try records(Symptom.self) { $0.isCustom }   // built-ins are each phone's own
+        all += try records(SymptomChoice.self)
+        all += try records(Medication.self)
+        all += try records(CheckIn.self)
+        all += try records(CheckInSymptom.self)
+        all += try records(CycleEntry.self)
+        all += try records(MedicationLog.self)
+        all += try records(ActivityLog.self)
+        try context.save()
+        return try allOrNothing(context) {
+            RemoteApplier(context: context, mode: .restore(account: account)).apply(all)
+            try context.save()
+            return summary
+        }
+    }
+
     // MARK: - Helpers
 
     /// Hard-delete every row of every model type. Deletes objects individually

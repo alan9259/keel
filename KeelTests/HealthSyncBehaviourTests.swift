@@ -46,7 +46,7 @@ final class HealthSyncBehaviourTests: XCTestCase {
     override func setUp() async throws {
         fake = FakeHealthSource()
         env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
-                             provider: NoopSyncProvider(), health: fake)
+                             health: fake)
         env.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
     }
 

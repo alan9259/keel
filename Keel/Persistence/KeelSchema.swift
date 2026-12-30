@@ -27,8 +27,9 @@ enum KeelSchema {
         DeviceState.self,
     ]
 
-    /// Apple Health imports. These live in a separate, local-only store and are NOT
-    /// `RemoteMappable`, so they are structurally excluded from any sync (5.1.3(ii)).
+    /// Apple Health imports, in a separate store. Not `RemoteMappable`, so her entries' sync
+    /// can't carry them; they back up only through their own path, with her consent
+    /// (`HealthUploadable`, plan D2), and never to iCloud (5.1.3(ii)).
     static let healthModels: [any PersistentModel.Type] = [
         HealthSample.self,
         HealthActivitySample.self,
@@ -37,7 +38,7 @@ enum KeelSchema {
 
     static let models: [any PersistentModel.Type] = mainModels + healthModels
 
-    static var schema: Schema { Schema(versionedSchema: KeelSchemaV2.self) }
+    static var schema: Schema { Schema(versionedSchema: KeelSchemaV3.self) }
 
     /// An in-memory container for tests and previews. The app itself opens its stores
     /// with `openStores()`.
@@ -219,33 +220,33 @@ enum StoreOpening {
     }
 }
 
-/// The schema 1.1.0 ships: builds 53 to 61's models (`KeelSchemaV1`) plus her chip choices
-/// (`SymptomChoice`, plan P1b) and this phone's own state (`DeviceState`, P1d). The profile's
-/// Health connection and onboarding date are renamed to their legacy names (moved into
-/// `DeviceState` after the open), and the phone details it stored are gone. These are the live
-/// model classes.
+/// The live models: 1.1.0's (`KeelSchemaV2`, frozen) plus what sync keeps on the phone (plan P3a):
+/// this phone's sync mode, account and cursors on `DeviceState`, and each health row's day.
 ///
 /// Never change a model inside a version that has reached a phone, not even by one optional
 /// field: with more than one version, SwiftData opens a store only if it matches one version's
 /// shape exactly (shown with a probe on 21 Dec 2026; anything else fails with
 /// `unknownDataStoreSchema` and she sees `StoreRecoveryView`). `SchemaVersionTests` fails on an
-/// in-place change. V2 is still open while P1 is built (no build with it has gone to TestFlight or
-/// the App Store); P1's later slices change it and re-record `fixtures/schema/ios/2.0.0.txt`. Once
-/// a build carries it, freeze it like V1 and add V3 for the next change.
-enum KeelSchemaV2: VersionedSchema {
-    static var versionIdentifier = Schema.Version(2, 0, 0)
+/// in-place change. V3 is open while P3 is built (no build with it has gone to TestFlight or the
+/// App Store); a change to it re-records `fixtures/schema/ios/3.0.0.txt`. Once a build carries it,
+/// freeze it like V2 and add V4 for the next change.
+enum KeelSchemaV3: VersionedSchema {
+    static var versionIdentifier = Schema.Version(3, 0, 0)
     static var models: [any PersistentModel.Type] { KeelSchema.models }
 }
 
-/// Every shape a phone can hold, oldest first, and the stages between them. Both stages are
+/// Every shape a phone can hold, oldest first, and the stages between them. Every stage is
 /// lightweight (fields and models added, two fields renamed with `originalName`, the profile's
 /// phone details dropped); data work happens in app code after the open.
 /// `UpgradeFixtureTests` opens a store from every shipped build through them.
 enum KeelMigrationPlan: SchemaMigrationPlan {
-    static var schemas: [any VersionedSchema.Type] { [KeelSchemaV0.self, KeelSchemaV1.self, KeelSchemaV2.self] }
+    static var schemas: [any VersionedSchema.Type] {
+        [KeelSchemaV0.self, KeelSchemaV1.self, KeelSchemaV2.self, KeelSchemaV3.self]
+    }
     static var stages: [MigrationStage] {
         [.lightweight(fromVersion: KeelSchemaV0.self, toVersion: KeelSchemaV1.self),
-         .lightweight(fromVersion: KeelSchemaV1.self, toVersion: KeelSchemaV2.self)]
+         .lightweight(fromVersion: KeelSchemaV1.self, toVersion: KeelSchemaV2.self),
+         .lightweight(fromVersion: KeelSchemaV2.self, toVersion: KeelSchemaV3.self)]
     }
 }
 

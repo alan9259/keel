@@ -57,6 +57,22 @@ enum NaturalKeys {
     /// Her profile (plan R12, P1d): one per account, so its key has nothing in it. Every phone
     /// gives it this id, and sync makes the profiles of all her phones one record.
     static let profileID = NameBasedUUID.make(namespace: namespace, name: "user-profile")
+
+    /// Apple Health imports (plan §10, P3a): one per measure, day and platform, so two iPhones
+    /// share one row on the server and an iPhone and an Android phone keep one each.
+    static let applePlatform = "appleHealth"
+
+    static func healthSampleID(typeID: String, day: String, platform: String = applePlatform) -> UUID {
+        NameBasedUUID.make(namespace: namespace, name: "health-sample|\(typeID)|\(day)|\(platform)")
+    }
+
+    static func healthActivitySampleID(activityID: String, day: String, platform: String = applePlatform) -> UUID {
+        NameBasedUUID.make(namespace: namespace, name: "health-activity|\(activityID)|\(day)|\(platform)")
+    }
+
+    static func healthFlowSampleID(day: String, platform: String = applePlatform) -> UUID {
+        NameBasedUUID.make(namespace: namespace, name: "health-flow|\(day)|\(platform)")
+    }
 }
 
 extension NaturalKeys {

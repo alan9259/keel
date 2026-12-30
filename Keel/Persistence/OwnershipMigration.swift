@@ -1,48 +1,51 @@
 import Foundation
 import SwiftData
 
-/// Moves every locally-owned row from one `ownerID` to another. Used when she
-/// upgrades a "continue on this device" identity to a real Sign in with Apple
-/// account: her existing data must follow the new owner id so it uploads under that
-/// account once server sync is live.
+/// Moves her rows to her account when she signs in to back up and sync (plan §5 step 3), so they
+/// upload under it. Local reads don't filter by owner, so nothing she sees changes.
 ///
-/// Extracted from `AppEnvironment` as a pure store operation so it can be tested on
-/// an in-memory context. Built-in reference rows (global `ownerID == ""`) never
-/// match a `local-…` owner, so they stay shared as intended.
+/// Each row keeps its `updatedAt` (R9): a second phone, or the same backup restored on two phones,
+/// then merges by when things were really edited, not by when she signed in. Every row of hers is
+/// queued for upload whatever its status says (R14: phones up to 1.1.0 marked rows synced that
+/// never left the phone). Built-in symptoms are reference data (`ownerID == ""`) and stay as they
+/// are; every other row is hers, whichever owner it had (a `local-…` id, or an Apple id from an
+/// early TestFlight build, plan §5 group B). One save, so it can't half happen.
 enum OwnershipMigration {
-    /// Every owned model type. New `Syncable` `@Model`s must be added here so an
-    /// account upgrade carries them too.
+    /// Returns how many rows it moved or queued.
     @MainActor
     @discardableResult
-    static func reassign(in context: ModelContext, from old: String, to new: String) -> Int {
-        guard !old.isEmpty, old != new else { return 0 }
+    static func adopt(account: String, in context: ModelContext) -> Int {
+        guard !account.isEmpty else { return 0 }
         var moved = 0
-        moved += restamp(CheckIn.self, in: context, from: old, to: new)
-        moved += restamp(CheckInSymptom.self, in: context, from: old, to: new)
-        moved += restamp(Symptom.self, in: context, from: old, to: new)
-        moved += restamp(SymptomChoice.self, in: context, from: old, to: new)
-        moved += restamp(ActivityLog.self, in: context, from: old, to: new)
-        moved += restamp(HealthSample.self, in: context, from: old, to: new)
-        moved += restamp(HealthActivitySample.self, in: context, from: old, to: new)
-        moved += restamp(CycleEntry.self, in: context, from: old, to: new)
-        moved += restamp(Medication.self, in: context, from: old, to: new)
-        moved += restamp(MedicationLog.self, in: context, from: old, to: new)
-        moved += restamp(DailySummary.self, in: context, from: old, to: new)
-        moved += restamp(Insight.self, in: context, from: old, to: new)
-        moved += restamp(ChatMessage.self, in: context, from: old, to: new)
-        moved += restamp(UserProfile.self, in: context, from: old, to: new)
+        moved += restamp(UserProfile.self, in: context, to: account)
+        moved += restamp(CheckIn.self, in: context, to: account)
+        moved += restamp(Symptom.self, in: context, to: account) { $0.isCustom }
+        moved += restamp(SymptomChoice.self, in: context, to: account)
+        moved += restamp(CheckInSymptom.self, in: context, to: account)
+        moved += restamp(CycleEntry.self, in: context, to: account)
+        moved += restamp(Medication.self, in: context, to: account)
+        moved += restamp(MedicationLog.self, in: context, to: account)
+        moved += restamp(ActivityLog.self, in: context, to: account)
+        moved += restamp(HealthSample.self, in: context, to: account)
+        moved += restamp(HealthActivitySample.self, in: context, to: account)
+        moved += restamp(HealthFlowSample.self, in: context, to: account)
+        // Kept on the phone only, but stamped too so every row has one owner.
+        moved += restamp(Insight.self, in: context, to: account)
+        moved += restamp(DailySummary.self, in: context, to: account)
+        moved += restamp(ChatMessage.self, in: context, to: account)
         try? context.save()
         return moved
     }
 
     @MainActor
-    private static func restamp<T>(_ type: T.Type, in context: ModelContext, from old: String, to new: String) -> Int
-        where T: PersistentModel, T: Syncable {
+    private static func restamp<T: PersistentModel & Syncable>(
+        _ type: T.Type, in context: ModelContext, to account: String, isHers: (T) -> Bool = { _ in true }
+    ) -> Int {
         let rows = (try? context.fetch(FetchDescriptor<T>())) ?? []
         var moved = 0
-        for row in rows where row.ownerID == old {
-            row.ownerID = new
-            row.touch() // queue it for the next sync pass under the new owner
+        for row in rows where isHers(row) {
+            row.ownerID = account
+            row.syncStatus = .pendingUpload   // queued, with her edit time kept (R9)
             moved += 1
         }
         return moved

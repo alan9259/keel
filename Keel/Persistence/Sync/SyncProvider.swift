@@ -1,40 +1,55 @@
 import Foundation
 
-/// The single seam that makes the backend swappable. `CloudKitSyncProvider`
-/// implements it today; a `SupabaseSyncProvider` implementing the *same*
-/// protocol is all that's needed to migrate — no repository, view, or model
-/// changes. The `SyncEngine` only ever talks to this.
-protocol SyncProvider: Sendable {
-    /// Upload local changes (creates, updates, and tombstones).
-    func push(_ records: [RemoteRecord]) async throws
+/// The one seam to a sync backend (docs/supabase-migration-plan.md §10). `SyncEngine` talks only
+/// to this; `FakeSyncProvider` (tests and the simulator probe) and, from P3c, a Supabase provider
+/// implement it. A provider is built only once she has chosen to sync, never in local-only mode
+/// (S17), and it acts as her account: the server only ever shows it her rows.
+@MainActor
+protocol SyncProvider: AnyObject {
+    /// `app_config`: the kill switch and the lowest app version allowed to sync.
+    func config() async throws -> SyncConfig
 
-    /// Fetch remote changes since the opaque `cursor` (nil = full/initial pull).
-    /// The cursor is provider-defined (a CloudKit change token or a Supabase
-    /// `updated_at` high-water mark) and is persisted by the engine between runs.
-    func pull(since cursor: Data?) async throws -> SyncPullResult
+    /// Upserts her rows into one table. Returns the rows the server stored, as stored (its time
+    /// if her clock was far ahead, and its `server_seq`). A row it dropped because it holds a
+    /// newer one isn't returned.
+    func push(_ table: String, _ records: [RemoteRecord]) async throws -> [RemoteRecord]
+
+    /// A pull page: her rows in one table after the cursor, in `server_seq` order, at most `limit`.
+    func pull(_ table: String, after cursor: Int64, limit: Int) async throws -> [RemoteRecord]
+
+    /// Her rows with these ids, as the server holds them.
+    func fetch(_ table: String, ids: [UUID]) async throws -> [RemoteRecord]
+
+    /// `sync_counts()`: her live rows and tombstones in each table.
+    func counts() async throws -> [String: SyncCount]
+
+    /// Apple Health imports: upsert, delete, and delete every one (her consent turned off).
+    func pushHealth(_ table: String, _ records: [RemoteRecord]) async throws
+    func deleteHealth(_ table: String, ids: [UUID]) async throws
+    func deleteAllHealth() async throws
+
+    /// The `delete-account` function: her account and everything on the server.
+    func deleteAccount() async throws
 }
 
-struct SyncPullResult {
-    var records: [RemoteRecord]
-    /// Opaque cursor to persist and pass to the next `pull`.
-    var cursor: Data?
-}
+struct SyncConfig: Equatable {
+    var syncEnabled: Bool
+    var minAppVersion: String
 
-enum SyncError: Error {
-    case notAuthenticated
-    case backendUnavailable(String)
-}
-
-/// A timestamp high-water-mark cursor, shared by the CloudKit and (future)
-/// Supabase providers so both express "give me everything changed after T".
-enum TimestampCursor {
-    static func encode(_ date: Date) -> Data {
-        withUnsafeBytes(of: date.timeIntervalSince1970) { Data($0) }
+    /// Whether this app version may sync: the kill switch is off and it's at least the minimum.
+    func allows(appVersion: String) -> Bool {
+        syncEnabled && appVersion.compare(minAppVersion, options: .numeric) != .orderedAscending
     }
+}
 
-    static func decode(_ data: Data?) -> Date? {
-        guard let data, data.count == MemoryLayout<Double>.size else { return nil }
-        let interval = data.withUnsafeBytes { $0.load(as: Double.self) }
-        return Date(timeIntervalSince1970: interval)
-    }
+struct SyncCount: Equatable {
+    var live: Int
+    var tombstones: Int
+}
+
+enum SyncError: Error, Equatable {
+    /// No connection, or the server didn't answer.
+    case offline
+    /// The server refused the request.
+    case refused(String)
 }

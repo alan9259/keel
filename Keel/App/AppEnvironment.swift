@@ -56,8 +56,11 @@ final class AppEnvironment {
                          cycle: cycle, users: users)
     }
 
-    /// `health` is injectable for tests; the app always uses the real `HealthKitService`.
-    init(container: ModelContainer, provider: SyncProvider, health: HealthDataSource? = nil) {
+    /// `syncProvider` builds the sync backend for her account once she's signed in (tests and the
+    /// simulator probe pass a fake). Nil, as in every build until P3c, means local-only: nothing
+    /// that could reach a server is ever built (plan §11, S17). `health` is injectable for tests;
+    /// the app always uses the real `HealthKitService`.
+    init(container: ModelContainer, syncProvider: ((String) -> SyncProvider)? = nil, health: HealthDataSource? = nil) {
         self.container = container
         let context = container.mainContext
 
@@ -66,7 +69,14 @@ final class AppEnvironment {
         Self.clearKeychainLeftByAnEarlierInstall(context: context)
         let auth = AuthService()
         self.auth = auth
-        let ownerID: OwnerIDProvider = { [weak auth] in auth?.ownerID ?? "" }
+        #if DEBUG
+        let sync = SyncEngine(context: context, makeProvider: syncProvider ?? DebugSync.providerFromEnvironment())
+        #else
+        let sync = SyncEngine(context: context, makeProvider: syncProvider)
+        #endif
+        self.sync = sync
+        // While she syncs, what she adds belongs to her account (plan §5); otherwise this phone's id.
+        let ownerID: OwnerIDProvider = { [weak auth, weak sync] in sync?.accountID ?? auth?.ownerID ?? "" }
 
         self.users = UserRepository(context: context, ownerID: ownerID)
         self.symptoms = SymptomRepository(context: context, ownerID: ownerID)
@@ -75,7 +85,6 @@ final class AppEnvironment {
         self.medications = MedicationRepository(context: context, ownerID: ownerID)
         self.insights = InsightRepository(context: context, ownerID: ownerID)
 
-        self.sync = SyncEngine(context: context, provider: provider)
         self.health = health ?? HealthKitService()
         self.healthIngestor = HealthIngestor(context: context, ownerID: ownerID, symptoms: symptoms)
         self.notifications = NotificationService()
@@ -94,6 +103,17 @@ final class AppEnvironment {
         // buttons and route them (and the plain tap) to the handlers below.
         notifications.registerCategories()
         notificationCoordinator.env = self
+        // Her records changed on another phone: reschedule this phone's reminders (S6, S18) and
+        // work out her insights again.
+        sync.afterPull = { [weak self] outcome in
+            guard let self else { return }
+            if !outcome.endedMedicines.isEmpty {
+                let ended = outcome.endedMedicines
+                Task { for id in ended { await self.notifications.cancelMedicationReminders(medicationID: id) } }
+            }
+            if outcome.medicinesChanged { self.refreshMedicationReminders() }
+            self.insights.refreshDerived()
+        }
         notifications.setDelegate(notificationCoordinator)
         // Builds up to 61 kept this phone's onboarding date and Health connection on her
         // profile: move them to this phone's own record before anything reads them (plan R5).
@@ -106,6 +126,11 @@ final class AppEnvironment {
             users.markOnboardingCompleted(at: profile.createdAt)
         }
         hasCompletedOnboarding = users.onboardingCompletedAt != nil
+        #if DEBUG
+        // Last: signing in writes this phone's record, which must already hold what an earlier
+        // build kept on her profile (`adoptDeviceState` adopts only into an empty store).
+        DebugSync.attachForTheSuite(sync)
+        #endif
         // Her phone's time zone changed while Keel is open: keep every entry on its day (P1e).
         NotificationCenter.default.addObserver(forName: .NSSystemTimeZoneDidChange, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.keepEntriesOnTheirDays() }
@@ -140,16 +165,13 @@ final class AppEnvironment {
 
     /// Seed reference data on launch.
     func bootstrap() {
-        #if DEBUG
-        // Console tracing (KEEL_CLOUDKIT) so a signed run shows whether SwiftData's
-        // CloudKit mirroring is active and syncing.
-        CloudKitDebugProbe.start()
-        #endif
         symptoms.syncBuiltIns()
         // Doses, activities and period days from earlier builds get their day (P1e), then their
         // key's id, and two for one key become one (P1c). Before anything reads them.
         keepEntriesOnTheirDays()
         if (try? NaturalKeys.giveRecordsTheirIDs(in: context)) == true { try? context.save() }
+        // Apple Health imports from earlier builds get their day and key's id (P3a).
+        if (try? HealthKeys.giveRowsTheirKeys(in: context)) == true { try? context.save() }
         // Backup exports and GP summary PDFs are copies of her data in the temp folder;
         // none is being shared at launch, so clear any left from last time.
         BackupService.removeExports()
@@ -612,8 +634,10 @@ final class AppEnvironment {
         requestSync()
     }
 
-    /// Fire-and-forget sync (offline-friendly; failures are logged, not fatal).
+    /// Fire-and-forget sync (offline-friendly; failures are logged, not fatal). Does nothing in
+    /// local-only mode.
     func requestSync() {
+        guard sync.mode.isSignedIn else { return }
         Task { await sync.syncNow() }
     }
 
@@ -639,22 +663,6 @@ final class AppEnvironment {
         settings.reviewAskedVersion = DeviceContext.shortVersion
     }
 
-    /// Move every locally-owned row from one `ownerID` to another when she upgrades a
-    /// "continue on this device" identity to a real Sign in with Apple account, so her
-    /// existing data follows the new owner id. Local queries don't filter by owner, so
-    /// nothing she sees changes; this only keeps ownership consistent for sync. See
-    /// `OwnershipMigration` (extracted so it's testable on an in-memory store).
-    @discardableResult
-    func reassignOwnership(from old: String, to new: String) -> Int {
-        OwnershipMigration.reassign(in: context, from: old, to: new)
-    }
-
-    /// Keel is local-only: nothing syncs off the device (no CloudKit mirroring, no
-    /// iCloud entitlement). The `SyncProvider` seam stays wired for a future backend,
-    /// but a no-op provider means `SyncEngine`/`requestSync()` do nothing today.
-    static func makeProvider() -> SyncProvider {
-        NoopSyncProvider()
-    }
 
     // iCloud backup was removed: personal health information must not be stored in
     // iCloud (App Store Guideline 5.1.3(ii)). Backups are on-device files only (see

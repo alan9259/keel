@@ -2,105 +2,413 @@ import Foundation
 import SwiftData
 import OSLog
 
-/// Orchestrates local ⇄ remote sync. It knows nothing about CloudKit or
-/// Supabase — it collects `pendingUpload` rows, pushes them through the injected
-/// `SyncProvider`, then pulls and applies remote changes. Swapping the provider
-/// swaps the backend.
+/// Sync between this phone's store and her account (docs/supabase-migration-plan.md §5, §10,
+/// P3a). It knows nothing of the backend: it pushes her changed rows through a `SyncProvider`,
+/// pulls everyone else's, and checks the server's counts. Screens and repositories never wait on
+/// it: they read and write the local store as in local-only mode.
+///
+/// In local-only mode it does nothing and builds nothing: no provider, no request (S17, §11).
+/// Signed in, one `syncNow()`:
+/// 1. reads `app_config`: with the kill switch on, or this version below the minimum, it pauses,
+///    sends nothing and deletes nothing, and keeps the queue (S11);
+/// 2. pushes her pending rows table by table in upload order, in batches, saving after each batch,
+///    so a killed app or lost signal resumes where it stopped (S2). A row she changed while its
+///    batch was on its way stays pending (R8, S4). A row the server dropped for a newer copy
+///    brings that copy back;
+/// 3. pulls every table after its cursor (`server_seq`, R3), a page at a time, children before
+///    parents so a link's check-in or medicine always comes with it, and applies them by last
+///    write wins (`RemoteApplier`); then reminders and insights refresh (S6, S18);
+/// 4. backs up her Apple Health imports if she chose to, and deletes the ones she removed (S14);
+/// 5. while uploading, compares the server's counts with hers, and only on a match is she
+///    backed up (§5 step 6).
 @MainActor
 @Observable
 final class SyncEngine {
     private let context: ModelContext
-    private let provider: SyncProvider
-    private let cursorKey = "keel.sync.cursor"
+    private let makeProvider: ((String) -> SyncProvider)?
+    /// The backend, once a signed-in pass needed it.
+    @ObservationIgnored private(set) var provider: SyncProvider?
+    private let appVersion: String
+    private let now: () -> Date
     private let logger = Logger(subsystem: "com.therecalibrationyears.keel", category: "sync")
 
-    private(set) var isSyncing = false
-    private(set) var lastSyncedAt: Date?
+    /// After a pull changed her records: reminders and insights (plan §10).
+    @ObservationIgnored var afterPull: (RemoteApplier.Outcome) -> Void = { _ in }
+    /// Rows per push request.
+    @ObservationIgnored var batchSize = 200
+    /// Rows per pull page: the Data API's max rows, so a shorter page is the last (P2).
+    @ObservationIgnored var pageSize = 1000
 
-    init(context: ModelContext, provider: SyncProvider) {
+    private(set) var isSyncing = false
+    private(set) var lastReport: SyncReport?
+    /// Providers built so far. Local-only mode never builds one (S17).
+    private(set) var providersBuilt = 0
+
+    /// `makeProvider` builds the backend for her account, the first time a signed-in sync needs it.
+    /// Nil means this build has none (local-only, as every release build is until P3c).
+    init(context: ModelContext, makeProvider: ((String) -> SyncProvider)?,
+         appVersion: String = DeviceContext.shortVersion, now: @escaping () -> Date = { Date() }) {
         self.context = context
-        self.provider = provider
+        self.makeProvider = makeProvider
+        self.appVersion = appVersion
+        self.now = now
     }
 
-    /// Push local changes, then pull remote ones. Safe to call on app-active,
-    /// after a check-in, etc. Failures are logged, not fatal (offline-friendly).
-    func syncNow() async {
-        guard !isSyncing else { return }
+    // MARK: State
+
+    private var state: DeviceState {
+        if let existing = try? context.fetch(FetchDescriptor<DeviceState>()).first { return existing }
+        let created = DeviceState()
+        context.insert(created)
+        return created
+    }
+
+    private var savedState: DeviceState? { try? context.fetch(FetchDescriptor<DeviceState>()).first }
+
+    var mode: SyncMode { savedState.flatMap { SyncMode(rawValue: $0.syncModeRaw) } ?? .localOnly }
+
+    /// Her account while she's signed in; the owner new rows get (`AppEnvironment`).
+    var accountID: String? { mode.isSignedIn ? savedState?.accountID : nil }
+
+    var healthUploadOn: Bool { savedState?.healthUploadOn ?? false }
+
+    private func move(_ event: SyncMode.Event) {
+        guard let next = mode.after(event) else { return }
+        state.syncModeRaw = next.rawValue
+    }
+
+    // MARK: Her choices
+
+    /// She chose Back up and sync (§5 step 1); she signs in next.
+    func chooseToSync() {
+        move(.chooseToSync)
+        try? context.save()
+    }
+
+    func cancelConnecting() {
+        guard mode == .connecting else { return }
+        move(.cancel)
+        try? context.save()
+    }
+
+    /// She signed in (§5 steps 2 and 3): her rows move to her account, keeping their edit times
+    /// (R9), all queued for upload (R14), and the pull starts from the beginning. One save.
+    func signedIn(account: String) {
+        guard mode == .connecting, !account.isEmpty else { return }
+        let state = self.state
+        state.accountID = account
+        state.syncCursorsJSON = nil
+        state.lastSyncedAt = nil
+        move(.signedIn)
+        OwnershipMigration.adopt(account: account, in: context)   // saves
+    }
+
+    /// Her Apple Health imports back up from this phone, or stop (plan §6, S14). Turned on, every
+    /// one is queued; turned off, nothing more is sent and the server's copies are deleted on the
+    /// next sync (all of them, from every phone: the consent is hers).
+    func setHealthUpload(_ on: Bool) {
+        let state = self.state
+        guard state.healthUploadOn != on else { return }
+        state.healthUploadOn = on
+        var queue = HealthUploadQueue(json: state.healthDeletionsJSON)
+        if on {
+            queue.deleteAll = false
+            queue.ids = [:]
+            for row in (try? context.fetch(FetchDescriptor<HealthSample>())) ?? [] { row.syncStatus = .pendingUpload }
+            for row in (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? [] { row.syncStatus = .pendingUpload }
+            for row in (try? context.fetch(FetchDescriptor<HealthFlowSample>())) ?? [] { row.syncStatus = .pendingUpload }
+        } else {
+            queue.deleteAll = true
+            queue.ids = [:]
+        }
+        state.healthDeletionsJSON = queue.json
+        try? context.save()
+    }
+
+    /// Her rows not yet on the server: what sign-out would lose (D5, S12).
+    var unsentCount: Int {
+        guard let account = savedState?.accountID else { return 0 }
+        var count = SyncModels.entries.reduce(0) { $0 + $1.pending(context, account).count }
+        if healthUploadOn { count += SyncModels.health.reduce(0) { $0 + $1.pending(context, account).count } }
+        return count
+    }
+
+    enum SignOutResult: Equatable {
+        case signedOut
+        /// Rows haven't reached the server; she confirms losing them, or waits (D5, S12).
+        case unsentRows(Int)
+    }
+
+    /// Sign out (D5): her data leaves this phone (it's safe on the server), after a warning when
+    /// something hasn't uploaded. `erase` clears the phone, as Delete all my data does.
+    func signOut(confirmingLoss: Bool, erase: () -> Void) -> SignOutResult {
+        let unsent = unsentCount
+        if unsent > 0 && !confirmingLoss { return .unsentRows(unsent) }
+        erase()
+        leaveLocally()
+        return .signedOut
+    }
+
+    /// Stop syncing (D10, S16): the account and the server copy go, this phone keeps everything
+    /// and is local-only again. Needs the server; offline it throws and changes nothing.
+    func stopSyncing() async throws {
+        try await signedInProvider().deleteAccount()
+        leaveLocally()
+    }
+
+    /// Delete account (D14, S13): the account, the server copy, then this phone's data, back to
+    /// onboarding. Offline it throws and deletes nothing.
+    func deleteAccount(erase: () -> Void) async throws {
+        try await signedInProvider().deleteAccount()
+        erase()
+        leaveLocally()
+    }
+
+    private func signedInProvider() throws -> SyncProvider {
+        guard mode.isSignedIn, let account = savedState?.accountID, let provider = provider(for: account) else {
+            throw SyncError.refused("not signed in")
+        }
+        return provider
+    }
+
+    /// Back to local-only. Her rows keep their owner and are queued, so if she signs in again they
+    /// all upload (R14).
+    private func leaveLocally() {
+        let state = self.state
+        if mode != .localOnly { state.syncModeRaw = SyncMode.localOnly.rawValue }
+        state.accountID = nil
+        state.syncCursorsJSON = nil
+        state.lastSyncedAt = nil
+        state.healthUploadOn = false
+        state.healthDeletionsJSON = nil
+        provider = nil
+        try? context.save()
+    }
+
+    private func provider(for account: String) -> SyncProvider? {
+        if let provider { return provider }
+        guard let makeProvider else { return nil }
+        providersBuilt += 1
+        let made = makeProvider(account)
+        provider = made
+        return made
+    }
+
+    // MARK: Sync
+
+    /// One pass (see the type's comment). Nil when it didn't run: local-only, connecting, no
+    /// backend in this build, or a pass already running. Failures are logged, never thrown:
+    /// whatever wasn't sent stays queued for the next pass.
+    @discardableResult
+    func syncNow() async -> SyncReport? {
+        guard !isSyncing, mode.isSignedIn, let account = savedState?.accountID,
+              let provider = provider(for: account) else { return nil }
         isSyncing = true
         defer { isSyncing = false }
-        await pushPending()
-        await pull()
-        lastSyncedAt = .now
-    }
-
-    // MARK: Push
-
-    private func pushPending() async {
-        let pending = pendingModels()
-        guard !pending.isEmpty else { return }
-        let records = pending.map { $0.toRemoteRecord() }
+        var report = SyncReport()
         do {
-            try await provider.push(records)
-            for model in pending { model.syncStatus = .synced }
-            try? context.save()
-            logger.info("Pushed \(records.count) record(s).")
-        } catch {
-            logger.error("Push failed: \(error.localizedDescription)")
-        }
-    }
-
-    private func pendingModels() -> [any RemoteMappable] {
-        var out: [any RemoteMappable] = []
-        out += fetchPending(UserProfile.self)
-        out += fetchPending(CheckIn.self)
-        out += fetchPending(Symptom.self)
-        out += fetchPending(CheckInSymptom.self)
-        out += fetchPending(CycleEntry.self)
-        out += fetchPending(Medication.self)
-        out += fetchPending(MedicationLog.self)
-        out += fetchPending(Insight.self)
-        out += fetchPending(ActivityLog.self)
-        return out
-    }
-
-    private func fetchPending<T: PersistentModel & RemoteMappable>(_ type: T.Type) -> [T] {
-        // A `#Predicate` over a GENERIC model type builds a key path (`\T.syncStatusRaw`)
-        // that SwiftData can't resolve to a column in optimized Release builds — it
-        // traps in `graph_keyPathToString` (only worked in Debug on the simulator).
-        // Fetch the type's rows unfiltered and filter in memory; per-user volume is
-        // tiny. Reproduce/verify with a RELEASE build (Debug hides this): `xcodebuild
-        // -configuration Release -sdk iphonesimulator`.
-        let pending = SyncStatus.pendingUpload.rawValue
-        let rows = (try? context.fetch(FetchDescriptor<T>())) ?? []
-        return rows.filter { $0.syncStatusRaw == pending }
-    }
-
-    // MARK: Pull
-
-    private func pull() async {
-        do {
-            let result = try await provider.pull(since: loadCursor())
-            if !result.records.isEmpty {
-                RemoteApplier(context: context).apply(result.records)
-                logger.info("Applied \(result.records.count) remote record(s).")
+            let config = try await provider.config()
+            guard config.allows(appVersion: appVersion) else {
+                move(.killSwitchOn)
+                try context.save()
+                report.mode = mode
+                lastReport = report
+                logger.info("Sync paused by the server (kill switch or minimum version).")
+                return report
             }
-            saveCursor(result.cursor)
+            if mode == .paused { move(.killSwitchOff) }
+            try await push(provider, account, &report)
+            try await pull(provider, &report)
+            try await syncHealth(provider, account, &report)
+            if mode == .uploading {
+                report.verified = try await countsMatch(provider, account)
+                if report.verified == true { move(.countsMatched) }
+            }
+            state.lastSyncedAt = now()
+            try context.save()
         } catch {
-            logger.error("Pull failed: \(error.localizedDescription)")
+            report.failure = String(describing: error)
+            logger.error("Sync stopped: \(String(describing: error), privacy: .public)")
+        }
+        report.mode = mode
+        lastReport = report
+        return report
+    }
+
+    private func push(_ provider: SyncProvider, _ account: String, _ report: inout SyncReport) async throws {
+        var dropped: [String: [UUID]] = [:]
+        for model in SyncModels.entries {
+            let rows = model.pending(context, account)
+            for start in stride(from: 0, to: rows.count, by: batchSize) {
+                let batch = Array(rows[start..<min(start + batchSize, rows.count)])
+                let sent = batch.map(\.record)
+                let stored = Dictionary(try await provider.push(model.table, sent).map { ($0.id, $0) },
+                                        uniquingKeysWith: { first, _ in first })
+                for (row, record) in zip(batch, sent) {
+                    // R8: a row she changed while it was on its way stays queued with her change.
+                    guard SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) else { continue }
+                    if let kept = stored[record.id] {
+                        // The server's time if her clock was far ahead (plan §10).
+                        row.syncable.updatedAt = kept.updatedAt
+                        report.pushed += 1
+                    } else {
+                        dropped[model.table, default: []].append(record.id)
+                        report.dropped += 1
+                    }
+                    row.syncable.syncStatus = .synced
+                }
+                try context.save()   // the checkpoint: this batch is done
+            }
+        }
+        // The server kept a newer copy than hers: bring it here, so the two agree.
+        for (table, ids) in dropped {
+            let newer = try await provider.fetch(table, ids: ids)
+            let outcome = RemoteApplier(context: context).apply(newer)
+            report.applied += outcome.applied
+            if outcome.applied > 0 { afterPull(outcome) }
         }
     }
 
-    private func loadCursor() -> Data? {
-        UserDefaults.standard.data(forKey: cursorKey)
+    private func pull(_ provider: SyncProvider, _ report: inout SyncReport) async throws {
+        var cursors = SyncCursors(json: state.syncCursorsJSON)
+        var pulled: [RemoteRecord] = []
+        // Children first: a link's check-in or medicine commits before the link on the phone
+        // that wrote them, so pulling parents last brings every parent a pulled link points at.
+        for table in SyncTables.entries.reversed() {
+            var cursor = cursors[table.name]
+            while true {
+                let page = try await provider.pull(table.name, after: cursor, limit: pageSize)
+                pulled += page
+                if let last = page.compactMap(\.serverSeq).max() { cursor = max(cursor, last) }
+                if page.count < pageSize { break }
+            }
+            cursors[table.name] = cursor
+        }
+        report.pulled = pulled.count
+        // The cursors go in the same save as the rows they cover.
+        state.syncCursorsJSON = cursors.json
+        let outcome = RemoteApplier(context: context).apply(pulled)
+        report.applied += outcome.applied
+        report.unlinked += outcome.unlinked
+        if outcome.unlinked > 0 { logger.error("Pulled \(outcome.unlinked) link(s) whose check-in, symptom or medicine isn't here.") }
+        if outcome.applied > 0 { afterPull(outcome) }
     }
 
-    private func saveCursor(_ data: Data?) {
-        if let data {
-            UserDefaults.standard.set(data, forKey: cursorKey)
+    private func syncHealth(_ provider: SyncProvider, _ account: String, _ report: inout SyncReport) async throws {
+        var queue = HealthUploadQueue(json: state.healthDeletionsJSON)
+        if queue.deleteAll {
+            try await provider.deleteAllHealth()
+            report.healthDeletedAll = true
+            queue.deleteAll = false
         }
+        for (table, ids) in queue.ids where !ids.isEmpty {
+            try await provider.deleteHealth(table, ids: ids)
+            report.healthDeleted += ids.count
+            queue.ids[table] = nil
+        }
+        state.healthDeletionsJSON = queue.json
+        try context.save()
+        guard state.healthUploadOn else { return }
+        for model in SyncModels.health {
+            let rows = model.pending(context, account)
+            for start in stride(from: 0, to: rows.count, by: batchSize) {
+                let batch = Array(rows[start..<min(start + batchSize, rows.count)])
+                let sent = batch.map(\.record)
+                try await provider.pushHealth(model.table, sent)
+                for (row, record) in zip(batch, sent)
+                where SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) {
+                    row.syncable.syncStatus = .synced
+                    report.healthPushed += 1
+                }
+                try context.save()
+            }
+        }
+    }
+
+    /// §5 step 6: the server's live rows and tombstones per table against hers.
+    private func countsMatch(_ provider: SyncProvider, _ account: String) async throws -> Bool {
+        let server = try await provider.counts()
+        for model in SyncModels.entries {
+            let mine = model.count(context, account)
+            let theirs = server[model.table] ?? SyncCount(live: 0, tombstones: 0)
+            if mine != theirs {
+                logger.error("Counts differ for \(model.table, privacy: .public): phone \(mine.live)+\(mine.tombstones), server \(theirs.live)+\(theirs.tombstones)")
+                return false
+            }
+        }
+        return true
     }
 }
 
-extension RemoteMappable {
-    func toRemoteRecord() -> RemoteRecord { makeRemoteRecord(self) }
+/// What one pass did.
+struct SyncReport: Equatable {
+    var pushed = 0
+    /// Rows the server already had a newer copy of.
+    var dropped = 0
+    var pulled = 0
+    /// Pulled rows that changed this phone.
+    var applied = 0
+    var unlinked = 0
+    var healthPushed = 0
+    var healthDeleted = 0
+    var healthDeletedAll = false
+    /// Whether the counts matched, when they were checked (while uploading).
+    var verified: Bool?
+    var failure: String?
+    var mode: SyncMode = .localOnly
+}
+
+/// Each synced model with its table: its pending rows and its counts, for one account.
+@MainActor
+struct SyncModels {
+    /// A row on its way, with the record sent for it.
+    struct Row {
+        let syncable: any Syncable
+        let record: RemoteRecord
+    }
+
+    let table: String
+    let pending: (ModelContext, String) -> [Row]
+    let count: (ModelContext, String) -> SyncCount
+
+    /// Her entries in upload order (`SyncTables.entries`).
+    static let entries: [SyncModels] = [
+        entry(UserProfile.self), entry(Symptom.self), entry(SymptomChoice.self), entry(Medication.self),
+        entry(CheckIn.self), entry(CheckInSymptom.self), entry(CycleEntry.self), entry(MedicationLog.self),
+        entry(ActivityLog.self),
+    ]
+
+    static let health: [SyncModels] = [
+        health(HealthSample.self), health(HealthActivitySample.self), health(HealthFlowSample.self),
+    ]
+
+    private static func rows<T: PersistentModel & Syncable>(_ type: T.Type, _ context: ModelContext, _ account: String) -> [T] {
+        // A `#Predicate` over a generic model type traps in optimized builds (seen in Release on
+        // the simulator), so fetch the type and filter here; one person's rows are few.
+        ((try? context.fetch(FetchDescriptor<T>())) ?? []).filter { $0.ownerID == account }
+    }
+
+    private static func entry<T: PersistentModel & RemoteMappable>(_ type: T.Type) -> SyncModels {
+        SyncModels(
+            table: T.recordType,
+            pending: { context, account in
+                rows(T.self, context, account).filter { $0.syncStatus == .pendingUpload }
+                    .map { Row(syncable: $0, record: $0.toRemoteRecord()) }
+            },
+            count: { context, account in
+                let mine = rows(T.self, context, account)
+                let tombstones = mine.filter { $0.deletedAt != nil }.count
+                return SyncCount(live: mine.count - tombstones, tombstones: tombstones)
+            })
+    }
+
+    private static func health<T: PersistentModel & HealthUploadable>(_ type: T.Type) -> SyncModels {
+        SyncModels(
+            table: T.recordType,
+            pending: { context, account in
+                rows(T.self, context, account).filter { $0.syncStatus == .pendingUpload && $0.deletedAt == nil }
+                    .map { Row(syncable: $0, record: $0.toHealthRecord()) }
+            },
+            count: { context, account in SyncCount(live: rows(T.self, context, account).count, tombstones: 0) })
+    }
 }

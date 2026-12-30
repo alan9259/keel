@@ -63,39 +63,59 @@ final class ProfileTests: XCTestCase {
         XCTAssertEqual(repo.currentProfile()?.firstName, "Mischa")
     }
 
-    // MARK: Ownership re-stamp (local → Apple upgrade)
+    // MARK: Ownership re-stamp (signing in to back up and sync, plan §5 step 3)
 
-    func testReassignOwnershipMovesOwnedRowsAndLeavesGlobalsAlone() {
+    func testSigningInMovesHerRowsAndLeavesBuiltInsAlone() {
         let ctx = TestStore.makeContext()
-        let old = "local-abc", new = "apple-xyz"
+        let account = "6f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c00"
 
-        ctx.insert(CheckIn(date: now, mood: .okay, energy: 50, ownerID: old))
-        ctx.insert(ActivityLog(date: now, activityID: "sleep", amount: 7, ownerID: old))
-        ctx.insert(HealthSample(typeID: "restingHeartRate", day: now, value: 60, unit: "bpm", ownerID: old))
-        ctx.insert(UserProfile(firstName: "Mischa", ownerID: old))
-        // A global built-in symptom (empty ownerID) must NOT be swept up.
+        ctx.insert(CheckIn(date: now, mood: .okay, energy: 50, ownerID: "local-abc"))
+        ctx.insert(ActivityLog(date: now, activityID: "sleep", amount: 7, ownerID: "local-abc"))
+        ctx.insert(HealthSample(typeID: "restingHeartRate", day: now, value: 60, unit: "bpm", ownerID: "local-abc"))
+        // An early TestFlight build's Apple id is hers too (plan §5, group B).
+        ctx.insert(UserProfile(firstName: "Mischa", ownerID: "001234.abcdef.0001"))
+        // A built-in symptom (empty ownerID) is reference data and isn't swept up.
         ctx.insert(Symptom(name: "Hot flushes", category: .body, isCustom: false, ownerID: ""))
         try? ctx.save()
 
-        let moved = OwnershipMigration.reassign(in: ctx, from: old, to: new)
-        XCTAssertEqual(moved, 4) // check-in, activity, sample, profile — not the global symptom
+        XCTAssertEqual(OwnershipMigration.adopt(account: account, in: ctx), 4)
 
         let checkIns = (try? ctx.fetch(FetchDescriptor<CheckIn>())) ?? []
-        XCTAssertTrue(checkIns.allSatisfy { $0.ownerID == new })
-        let profiles = (try? ctx.fetch(FetchDescriptor<UserProfile>())) ?? []
-        XCTAssertEqual(profiles.first?.ownerID, new)
-        let symptoms = (try? ctx.fetch(FetchDescriptor<Symptom>())) ?? []
-        XCTAssertEqual(symptoms.first?.ownerID, "") // untouched
-
-        // Moved rows are queued for the next sync pass under the new owner.
+        XCTAssertTrue(checkIns.allSatisfy { $0.ownerID == account })
+        XCTAssertEqual((try? ctx.fetch(FetchDescriptor<UserProfile>()))?.first?.ownerID, account)
+        XCTAssertEqual((try? ctx.fetch(FetchDescriptor<Symptom>()))?.first?.ownerID, "")
         XCTAssertTrue(checkIns.allSatisfy { $0.syncStatus == .pendingUpload })
     }
 
-    func testReassignOwnershipIsANoOpForSameOrEmptyOwner() {
+    /// R9: signing in keeps each row's edit time, so a second phone merges by when things were
+    /// really edited. Builds up to 1.1.0 set every row's time to the moment she signed in.
+    func testSigningInKeepsWhenEachRowWasEdited() {
+        let ctx = TestStore.makeContext()
+        let edited = now.addingTimeInterval(-86_400 * 30)
+        ctx.insert(CheckIn(date: edited, mood: .okay, energy: 50, ownerID: "local-abc", createdAt: edited, updatedAt: edited))
+        try? ctx.save()
+
+        OwnershipMigration.adopt(account: "6f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c00", in: ctx)
+
+        XCTAssertEqual((try? ctx.fetch(FetchDescriptor<CheckIn>()))?.first?.updatedAt, edited)
+    }
+
+    /// R14: rows every iPhone marked "synced" although nothing was ever sent are queued anyway.
+    func testSigningInQueuesRowsAlreadyMarkedSynced() {
+        let ctx = TestStore.makeContext()
+        ctx.insert(CheckIn(date: now, mood: .okay, energy: 50, ownerID: "local-abc", syncStatus: .synced))
+        try? ctx.save()
+
+        OwnershipMigration.adopt(account: "6f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c00", in: ctx)
+
+        XCTAssertEqual((try? ctx.fetch(FetchDescriptor<CheckIn>()))?.first?.syncStatus, .pendingUpload)
+    }
+
+    func testSigningInWithNoAccountChangesNothing() {
         let ctx = TestStore.makeContext()
         ctx.insert(CheckIn(date: now, mood: .okay, energy: 50, ownerID: "local-abc"))
         try? ctx.save()
-        XCTAssertEqual(OwnershipMigration.reassign(in: ctx, from: "apple-x", to: "apple-x"), 0)
-        XCTAssertEqual(OwnershipMigration.reassign(in: ctx, from: "", to: "apple-x"), 0)
+        XCTAssertEqual(OwnershipMigration.adopt(account: "", in: ctx), 0)
+        XCTAssertEqual((try? ctx.fetch(FetchDescriptor<CheckIn>()))?.first?.ownerID, "local-abc")
     }
 }

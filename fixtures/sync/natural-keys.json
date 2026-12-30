@@ -68,5 +68,58 @@
   "profile": {
     "key": "user-profile",
     "id": "EBF2B264-E3CC-5287-889D-12958B9F09E8"
-  }
+  },
+  "healthSamples": [
+    {
+      "typeID": "restingHeartRate",
+      "day": "2026-10-03",
+      "platform": "appleHealth",
+      "key": "health-sample|restingHeartRate|2026-10-03|appleHealth",
+      "id": "4F7297EC-3089-5878-8685-ED3429900B35"
+    },
+    {
+      "typeID": "restingHeartRate",
+      "day": "2026-10-03",
+      "platform": "healthConnect",
+      "key": "health-sample|restingHeartRate|2026-10-03|healthConnect",
+      "id": "5BD0268B-28FF-50A1-99A3-4D030B96A347"
+    },
+    {
+      "typeID": "hrv",
+      "day": "2026-10-04",
+      "platform": "appleHealth",
+      "key": "health-sample|hrv|2026-10-04|appleHealth",
+      "id": "296B3415-9B15-5609-9EE2-786EBD7DA7B8"
+    }
+  ],
+  "healthActivitySamples": [
+    {
+      "activityID": "steps",
+      "day": "2026-10-03",
+      "platform": "appleHealth",
+      "key": "health-activity|steps|2026-10-03|appleHealth",
+      "id": "B8331020-6B69-563C-B76D-00722BC08243"
+    },
+    {
+      "activityID": "sleep",
+      "day": "2026-10-03",
+      "platform": "healthConnect",
+      "key": "health-activity|sleep|2026-10-03|healthConnect",
+      "id": "951DF05E-FE74-5D20-A6C8-F8421782086E"
+    }
+  ],
+  "healthFlowSamples": [
+    {
+      "day": "2026-10-03",
+      "platform": "appleHealth",
+      "key": "health-flow|2026-10-03|appleHealth",
+      "id": "ACE6675B-310C-5A07-9F5E-5D5A663FB987"
+    },
+    {
+      "day": "2026-10-03",
+      "platform": "healthConnect",
+      "key": "health-flow|2026-10-03|healthConnect",
+      "id": "78977200-CBFE-53A7-ADCC-22F6E250F78A"
+    }
+  ]
 }

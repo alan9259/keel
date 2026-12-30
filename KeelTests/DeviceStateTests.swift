@@ -22,7 +22,7 @@ final class DeviceStateTests: XCTestCase {
     }
 
     private func makeEnv(_ container: ModelContainer) -> AppEnvironment {
-        let env = AppEnvironment(container: container, provider: NoopSyncProvider())
+        let env = AppEnvironment(container: container)
         environments.append(env)
         return env
     }
@@ -136,10 +136,11 @@ final class DeviceStateTests: XCTestCase {
         let fields = Set(profile.toRemoteRecord().fields.keys)
         for phoneField in ["healthKitAuthorized", "onboardingCompletedAt", "legacyHealthKitAuthorized",
                            "legacyOnboardingCompletedAt", "localeID", "timeZoneID", "appVersion",
-                           "deviceModel", "osVersion"] {
+                           "deviceModel", "osVersion", "health_kit_authorized", "onboarding_completed_at",
+                           "apple_user_id", "appleUserID"] {
             XCTAssertFalse(fields.contains(phoneField), phoneField)
         }
-        XCTAssertTrue(fields.isSuperset(of: ["firstName", "pathwayRaw", "region", "trackingStartDate"]))
+        XCTAssertTrue(fields.isSuperset(of: ["first_name", "pathway_raw", "region", "tracking_start_date"]))
     }
 
     /// The R5 case: her profile arrives on a new phone (as a pull will bring it). The new phone

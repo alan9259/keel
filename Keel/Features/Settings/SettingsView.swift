@@ -53,7 +53,11 @@ struct SettingsView: View {
                         .buttonStyle(.plain)
                 }
 
-                accountGroup
+                // Only in local-only mode: while she syncs, Settings offers Delete account,
+                // Stop syncing and Sign out instead (D12, S21; those screens come with P3c).
+                if env.sync.mode.dataOptions.contains(.deleteAllMyData) {
+                    accountGroup
+                }
             }
             .padding(.horizontal, 20).padding(.vertical, 12)
         }

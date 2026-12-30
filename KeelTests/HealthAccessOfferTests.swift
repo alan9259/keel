@@ -35,7 +35,7 @@ final class HealthAccessOfferTests: XCTestCase {
         clearOfferDefaults()
         source = Source()
         env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
-                             provider: NoopSyncProvider(), health: source)
+                             health: source)
         env.markOnboarded()                                        // a returning user
         env.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
     }
@@ -114,7 +114,7 @@ final class HealthAccessOfferTests: XCTestCase {
     /// onboards again and connects there.
     func testNothingOfferedBeforeOnboardingWhichHasItsOwnConnectStep() async {
         let notOnboarded = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
-                                          provider: NoopSyncProvider(), health: source)
+                                          health: source)
         source.status = .shouldRequest
         let offer5 = await notOnboarded.checkHealthAccessOnLaunch()
         XCTAssertEqual(offer5, .none)

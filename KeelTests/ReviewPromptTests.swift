@@ -78,7 +78,7 @@ final class ReviewPromptEnvironmentTests: XCTestCase {
     override func tearDown() { keys.forEach(UserDefaults.standard.removeObject(forKey:)) }
 
     private func makeEnv(onboardedDaysAgo: Int?, checkInDays: Int) -> AppEnvironment {
-        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer())
         env.users.upsertProfile(firstName: "there", email: nil, appleUserID: nil)
         if let days = onboardedDaysAgo { env.users.markOnboardingCompleted(at: Date.now.adding(days: -days)) }
         for offset in 0..<checkInDays {

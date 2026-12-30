@@ -1,0 +1,773 @@
+import XCTest
+import SwiftData
+@testable import Keel
+
+/// The sync scenarios (docs/supabase-migration-plan.md §12.2, L4; P3a), against `FakeSyncServer`,
+/// which `SyncContractTests` holds to the server's own contract cases. Each phone is an in-memory
+/// store with its own engine and repositories, signed in to one account on one server. Android
+/// runs the same scenarios by name (P3b, `android/docs/test-parity.md`).
+@MainActor
+final class SyncScenarioTests: XCTestCase {
+
+    private let account = "6f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c00"
+    private var server: FakeSyncServer!
+    private var zoneBefore: TimeZone!
+
+    override func setUp() {
+        super.setUp()
+        server = FakeSyncServer()
+        zoneBefore = NSTimeZone.default
+    }
+
+    override func tearDown() {
+        NSTimeZone.default = zoneBefore
+        super.tearDown()
+    }
+
+    /// One phone: a store, its engine on the shared server, and the repositories the app uses.
+    @MainActor
+    final class Phone {
+        let context = TestStore.makeContext()
+        let provider: FakeSyncProvider
+        let engine: SyncEngine
+        private(set) var outcomes: [RemoteApplier.Outcome] = []
+
+        init(server: FakeSyncServer, account: String) {
+            let provider = FakeSyncProvider(server: server, account: account)
+            self.provider = provider
+            engine = SyncEngine(context: context, makeProvider: { _ in provider }, appVersion: "1.1.0")
+            engine.afterPull = { [unowned self] in self.outcomes.append($0) }
+            symptoms.syncBuiltIns()
+        }
+
+        /// What the app stamps on new rows: her account while she syncs, else this phone's id.
+        var owner: OwnerIDProvider { { [unowned self] in self.engine.accountID ?? "local-phone" } }
+        var checkIns: CheckInRepository { CheckInRepository(context: context, ownerID: owner) }
+        var medications: MedicationRepository { MedicationRepository(context: context, ownerID: owner) }
+        var symptoms: SymptomRepository { SymptomRepository(context: context, ownerID: owner) }
+        var users: UserRepository { UserRepository(context: context, ownerID: owner) }
+        var cycle: CycleRepository { CycleRepository(context: context, ownerID: owner) }
+
+        func signIn(_ account: String) {
+            engine.chooseToSync()
+            engine.signedIn(account: account)
+        }
+
+        @discardableResult
+        func sync() async -> SyncReport? { await engine.syncNow() }
+
+        /// A pass that ran, with its report.
+        func synced() async throws -> SyncReport {
+            let report = await engine.syncNow()
+            return try XCTUnwrap(report)
+        }
+
+        func all<T: PersistentModel>(_ type: T.Type) -> [T] { (try? context.fetch(FetchDescriptor<T>())) ?? [] }
+
+        func one<T: PersistentModel & Syncable>(_ type: T.Type, _ id: UUID) -> T? { all(type).first { $0.id == id } }
+
+        /// Her rows of every table, live and tombstones, as the counts check sees them.
+        func counts(_ account: String) -> [String: SyncCount] {
+            Dictionary(uniqueKeysWithValues: SyncModels.entries.map { ($0.table, $0.count(context, account)) })
+        }
+    }
+
+    private func phone() -> Phone { Phone(server: server, account: account) }
+
+    private func serverCounts() -> [String: SyncCount] {
+        Dictionary(uniqueKeysWithValues: server.counts(as: account).map { ($0.table, SyncCount(live: $0.live, tombstones: $0.tombstones)) })
+    }
+
+    private struct Seeded {
+        let checkIn: CheckIn
+        let deleted: CheckIn
+        let medicine: Medication
+        let custom: Symptom
+        let builtIn: Symptom
+    }
+
+    /// A store like a real one: a profile, her own symptom and a moved built-in, a medicine and a
+    /// dose, check-ins linked to both kinds of symptom, a deleted check-in, a period day and an
+    /// activity.
+    @discardableResult
+    private func seed(_ p: Phone, day: Date = Date(timeIntervalSince1970: 1_798_588_800)) -> Seeded {
+        p.users.upsertProfile(firstName: "Mischa", email: nil, appleUserID: nil)
+        let custom = p.symptoms.findOrCreateCustom(name: "Restless arms", category: .body)
+        let builtIn = try! XCTUnwrap(p.all(Symptom.self).first { !$0.isCustom && $0.name == "Hot flushes" })
+        p.symptoms.move(builtIn, toCategoryRaw: SymptomCategory.sleep.rawValue)
+        let medicine = p.medications.add(name: "Estradiol gel", dosage: "2 pumps", timing: "Morning", method: nil)
+        p.medications.setTaken(medicine, on: day, slot: nil, taken: true)
+        let checkIn = p.checkIns.create(mood: .good, energy: 70, notes: "Slept well",
+                                        symptoms: [(custom, 2), (builtIn, 3)], date: day)
+        let deleted = p.checkIns.create(mood: .low, energy: 20, notes: nil, symptoms: [], date: day)
+        p.checkIns.delete(deleted)
+        p.cycle.setFlow(.medium, on: day)
+        ActivityLogs.setAmount(4, for: "water", on: day, ownerID: p.owner(), in: p.context)
+        return Seeded(checkIn: checkIn, deleted: deleted, medicine: medicine, custom: custom, builtIn: builtIn)
+    }
+
+    /// Every row of hers marked synced, as every iPhone up to 1.1.0 marked them (R14).
+    private func markEverythingSynced(_ p: Phone) {
+        func mark<T: PersistentModel & Syncable>(_ type: T.Type) { for row in p.all(type) { row.syncStatus = .synced } }
+        mark(UserProfile.self); mark(CheckIn.self); mark(Symptom.self); mark(SymptomChoice.self)
+        mark(CheckInSymptom.self); mark(CycleEntry.self); mark(Medication.self); mark(MedicationLog.self)
+        mark(ActivityLog.self)
+        try? p.context.save()
+    }
+
+    // MARK: S1, S2, S3
+
+    /// S1: the first upload of a full store, every row marked synced as on every iPhone today
+    /// (R14). Everything arrives, built-ins stay on the phone, and the counts match.
+    func testS1_FirstUploadOfAFullStoreThatSaysItIsSynced() async throws {
+        let a = phone()
+        seed(a)
+        markEverythingSynced(a)
+
+        a.signIn(account)
+        let report = try await a.synced()
+
+        XCTAssertNil(report.failure)
+        XCTAssertEqual(report.verified, true)
+        XCTAssertEqual(a.engine.mode, .syncing)
+        XCTAssertEqual(serverCounts().filter { $0.value != SyncCount(live: 0, tombstones: 0) }, a.counts(account)
+            .filter { $0.value != SyncCount(live: 0, tombstones: 0) })
+        XCTAssertEqual(serverCounts()[RecordType.checkIn], SyncCount(live: 1, tombstones: 1))
+        XCTAssertEqual(serverCounts()[RecordType.symptom], SyncCount(live: 1, tombstones: 0), "built-ins stay on the phone")
+        XCTAssertEqual(serverCounts()[RecordType.symptomChoice], SyncCount(live: 1, tombstones: 0))
+        XCTAssertEqual(serverCounts()[RecordType.profile], SyncCount(live: 1, tombstones: 0))
+        XCTAssertTrue(a.all(CheckIn.self).allSatisfy { $0.syncStatus == .synced && $0.ownerID == account })
+    }
+
+    /// S2: the app killed (or the signal lost) part way through the upload resumes where it
+    /// stopped, with nothing doubled.
+    func testS2_AnUploadCutOffPartWayResumesWithNoDuplicates() async throws {
+        let a = phone()
+        for n in 0..<7 { a.checkIns.create(mood: .okay, energy: n * 10, notes: nil, symptoms: [], date: .now) }
+        a.engine.batchSize = 2
+        a.signIn(account)
+        a.provider.requestsLeft = 4   // config, then three pushes: the profile-less store's first batches
+
+        let cut = try await a.synced()
+        XCTAssertNotNil(cut.failure)
+        let sentBefore = a.all(CheckIn.self).filter { $0.syncStatus == .synced }.count
+        XCTAssertGreaterThan(sentBefore, 0, "the batches before the cut were saved as sent")
+        XCTAssertLessThan(sentBefore, 7)
+
+        a.provider.requestsLeft = nil
+        let resumed = try await a.synced()
+        XCTAssertNil(resumed.failure)
+        XCTAssertEqual(resumed.pushed, 7 - sentBefore, "only what hadn't gone")
+        XCTAssertEqual(serverCounts()[RecordType.checkIn], SyncCount(live: 7, tombstones: 0))
+        XCTAssertEqual(resumed.verified, true)
+    }
+
+    /// S3: what she logs offline uploads once she's back.
+    func testS3_OfflineEditsUploadLater() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.offline = true
+        a.checkIns.create(mood: .good, energy: 60, notes: "On the plane", symptoms: [], date: .now)
+
+        let offline = try await a.synced()
+        XCTAssertEqual(offline.failure, String(describing: SyncError.offline))
+        XCTAssertEqual(a.engine.unsentCount, 1)
+
+        a.provider.offline = false
+        await a.sync()
+        XCTAssertEqual(a.engine.unsentCount, 0)
+        XCTAssertEqual(serverCounts()[RecordType.checkIn], SyncCount(live: 1, tombstones: 0))
+    }
+
+    // MARK: S4, S5
+
+    /// S4 (R8): an edit she makes while its row is on its way isn't lost. Up to 1.1.0 the engine
+    /// marked every row it had sent as synced, the edit included, so it never uploaded.
+    func testS4_AnEditMadeDuringAPushIsNotLost() async throws {
+        let a = phone()
+        a.signIn(account)
+        let entry = a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        var edited = false
+        a.provider.duringPush = { [unowned a] in
+            guard !edited else { return }
+            edited = true
+            a.checkIns.update(entry, mood: .great, energy: 90, notes: "Changed while sending", symptoms: [])
+        }
+
+        await a.sync()
+        XCTAssertEqual(entry.syncStatus, .pendingUpload, "her edit is still to go")
+        await a.sync()
+        let stored = try XCTUnwrap(server.stored(RecordType.checkIn, owner: account, id: entry.id))
+        XCTAssertEqual(stored["energy"], .int(90))
+        XCTAssertEqual(stored["notes"], .string("Changed while sending"))
+        XCTAssertEqual(entry.syncStatus, .synced)
+    }
+
+    /// S5: the same entry edited on two phones: the later edit wins on both, whichever syncs first.
+    func testS5_TheLaterEditWinsOnBothPhones() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let entry = a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        let onB = try XCTUnwrap(b.one(CheckIn.self, entry.id))
+
+        // A's edit is earlier; B's later. B syncs first, then A, whose older edit is dropped.
+        let now = Date()
+        entry.energy = 30
+        entry.touch(now.addingTimeInterval(10))
+        onB.energy = 80
+        onB.touch(now.addingTimeInterval(20))
+        try a.context.save(); try b.context.save()
+        await b.sync()
+        let report = try await a.synced()
+        XCTAssertEqual(report.dropped, 1, "the server kept B's later edit")
+
+        XCTAssertEqual(entry.energy, 80, "and A takes it")
+        XCTAssertEqual(onB.energy, 80)
+        XCTAssertEqual(server.stored(RecordType.checkIn, owner: account, id: entry.id)?["energy"], .int(80))
+    }
+
+    /// S5 after signing in (R9): the same backup restored on two phones, and an entry edited on
+    /// one of them since. The other phone signs in later; its older copy must not win. Up to
+    /// 1.1.0 signing in set every row's time to that moment, so the older copy won everywhere.
+    func testS5_AfterSigningInAnOlderCopyDoesNotWin() async throws {
+        let id = UUID()
+        let backupTime = Date().addingTimeInterval(-86_400 * 30)
+        let b = phone()
+        b.context.insert(CheckIn(id: id, date: backupTime, mood: .okay, energy: 20, ownerID: "local-b",
+                                 createdAt: backupTime, updatedAt: Date().addingTimeInterval(-86_400)))
+        try b.context.save()
+        b.one(CheckIn.self, id)?.energy = 70
+        b.signIn(account)
+        await b.sync()
+
+        let a = phone()
+        a.context.insert(CheckIn(id: id, date: backupTime, mood: .okay, energy: 20, ownerID: "local-a",
+                                 createdAt: backupTime, updatedAt: backupTime))
+        try a.context.save()
+        a.signIn(account)
+        await a.sync()
+
+        XCTAssertEqual(a.one(CheckIn.self, id)?.energy, 70)
+        XCTAssertEqual(server.stored(RecordType.checkIn, owner: account, id: id)?["energy"], .int(70))
+    }
+
+    // MARK: S6, S7, S8, S9, S10
+
+    /// S6: a deletion reaches the other phone, and a medicine stopped there loses its reminders here.
+    func testS6_ADeleteReachesTheOtherPhoneAndEndsItsReminders() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let entry = a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        let medicine = a.medications.add(name: "Magnesium", dosage: "300 mg", timing: "Evening", method: nil)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        XCTAssertEqual(b.checkIns.all().map(\.id), [entry.id])
+        XCTAssertEqual(b.medications.active().map(\.id), [medicine.id])
+
+        a.checkIns.delete(entry)
+        a.medications.archive(medicine)
+        await a.sync()
+        await b.sync()
+
+        XCTAssertTrue(b.checkIns.all().isEmpty)
+        XCTAssertNotNil(b.one(CheckIn.self, entry.id)?.deletedAt, "a tombstone, as on the server")
+        XCTAssertTrue(b.medications.active().isEmpty)
+        XCTAssertTrue(b.outcomes.last?.endedMedicines.contains(medicine.id) == true)
+    }
+
+    /// S7 (R4): the same dose logged on two phones is one row.
+    func testS7_TheSameDoseFromTwoPhonesIsOneRow() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let medicine = a.medications.add(name: "Estradiol gel", dosage: "2 pumps", timing: "Morning", method: nil)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        let onB = try XCTUnwrap(b.one(Medication.self, medicine.id))
+        let day = Date()
+
+        a.medications.setTaken(medicine, on: day, slot: nil, taken: true)
+        b.medications.setTaken(onB, on: day, slot: nil, taken: true)
+        await a.sync()
+        await b.sync()
+        await a.sync()
+
+        XCTAssertEqual(serverCounts()[RecordType.medicationLog], SyncCount(live: 1, tombstones: 0))
+        XCTAssertEqual(a.all(MedicationLog.self).count, 1)
+        XCTAssertEqual(b.all(MedicationLog.self).count, 1)
+    }
+
+    /// S8: a new phone signing in to an account with data gets her records, keeps this phone's own
+    /// questions (onboarding, Apple Health) unanswered, and has one profile. (That onboarding then
+    /// skips her profile is P3c's screens.)
+    func testS8_ANewPhoneGetsHerRecordsAndStillAsksItsOwnQuestions() async throws {
+        let a = phone()
+        seed(a)
+        a.users.setHealthKitAuthorized(true)
+        a.users.markOnboardingCompleted(at: .now)
+        a.signIn(account)
+        await a.sync()
+
+        let b = phone()
+        b.signIn(account)
+        let report = try await b.synced()
+
+        XCTAssertEqual(report.verified, true)
+        XCTAssertEqual(b.users.currentProfile()?.firstName, "Mischa")
+        XCTAssertEqual(b.all(UserProfile.self).count, 1)
+        XCTAssertEqual(b.checkIns.all().count, 1)
+        XCTAssertNil(b.users.onboardingCompletedAt)
+        XCTAssertFalse(b.users.healthKitAuthorized)
+        XCTAssertEqual(b.counts(account), a.counts(account))
+    }
+
+    /// S9 (R3): a phone whose clock is a day behind still gets everything. Up to 1.1.0 the cursor
+    /// was the latest edit time seen, so its rows fell behind the other phone's cursor for ever.
+    func testS9_APhoneWhoseClockIsADayBehindStillGetsEverything() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+
+        let late = b.checkIns.create(mood: .low, energy: 10, notes: "Clock behind", symptoms: [], date: .now)
+        late.touch(Date().addingTimeInterval(-86_400))
+        try b.context.save()
+        await b.sync()
+        await a.sync()
+
+        XCTAssertNotNil(a.one(CheckIn.self, late.id))
+        XCTAssertEqual(a.checkIns.all().count, 2)
+    }
+
+    /// S10 (R6): phones in different time zones agree on the day of a dose, a period day and an
+    /// activity: the day she logged it for.
+    func testS10_PhonesInDifferentZonesAgreeOnDays() async throws {
+        NSTimeZone.default = TimeZone(identifier: "Australia/Sydney")!
+        let a = phone()
+        a.signIn(account)
+        let monday = EntryDays.start(of: "2026-03-02")!
+        let medicine = a.medications.add(name: "Magnesium", dosage: "300 mg", timing: "Evening", method: nil)
+        a.medications.setTaken(medicine, on: monday, slot: nil, taken: true)
+        a.cycle.setFlow(.light, on: monday)
+        ActivityLogs.setAmount(2, for: "water", on: monday, ownerID: a.owner(), in: a.context)
+        await a.sync()
+
+        NSTimeZone.default = TimeZone(identifier: "America/Los_Angeles")!
+        let b = phone()
+        b.signIn(account)
+        await b.sync()
+
+        let losAngelesMonday = EntryDays.start(of: "2026-03-02")!
+        XCTAssertEqual(b.all(MedicationLog.self).map(\.day), ["2026-03-02"])
+        XCTAssertEqual(b.all(MedicationLog.self).map(\.date), [losAngelesMonday])
+        XCTAssertEqual(b.all(CycleEntry.self).map(\.day), ["2026-03-02"])
+        XCTAssertEqual(b.all(ActivityLog.self).map(\.day), ["2026-03-02"])
+        XCTAssertTrue(b.medications.isTaken(try XCTUnwrap(b.one(Medication.self, medicine.id)), on: losAngelesMonday, slot: nil))
+    }
+
+    // MARK: S11, S12, S13
+
+    /// S11: with the kill switch on, nothing is sent and nothing deleted, and the queue waits.
+    func testS11_TheKillSwitchSendsNothingAndKeepsTheQueue() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        server.syncEnabled = false
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        let requestsBefore = a.provider.requests.count
+
+        let paused = try await a.synced()
+        XCTAssertEqual(paused.mode, .paused)
+        XCTAssertEqual(Array(a.provider.requests.dropFirst(requestsBefore)), ["config"])
+        XCTAssertEqual(a.engine.unsentCount, 1)
+        XCTAssertEqual(a.checkIns.all().count, 1)
+
+        server.syncEnabled = true
+        let resumed = try await a.synced()
+        XCTAssertEqual(resumed.mode, .syncing)
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// S11 too: an app below the server's minimum version pauses the same way.
+    func testS11_AnAppBelowTheMinimumVersionPauses() async throws {
+        let a = phone()
+        a.signIn(account)
+        server.minAppVersion = "1.2.0"
+        let below = try await a.synced()
+        XCTAssertEqual(below.mode, .paused)
+        server.minAppVersion = "1.1.0"
+        let atIt = try await a.synced()
+        XCTAssertEqual(atIt.mode, .syncing)
+    }
+
+    /// S12 (D5): signing out with rows not yet sent waits for her to confirm losing them.
+    func testS12_SigningOutWithUnsentRowsNeedsHerConfirmation() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.offline = true
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        var erased = 0
+
+        let warned = a.engine.signOut(confirmingLoss: false) { erased += 1 }
+        XCTAssertEqual(warned, .unsentRows(1))
+        XCTAssertEqual(erased, 0)
+        XCTAssertEqual(a.engine.mode, .syncing)
+
+        let confirmed = a.engine.signOut(confirmingLoss: true) { erased += 1 }
+        XCTAssertEqual(confirmed, .signedOut)
+        XCTAssertEqual(erased, 1)
+        XCTAssertEqual(a.engine.mode, .localOnly)
+    }
+
+    func testS12_SigningOutWithEverythingSentNeedsNoConfirmation() async throws {
+        let a = phone()
+        a.signIn(account)
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        var erased = false
+        let result = a.engine.signOut(confirmingLoss: false) { erased = true }
+        XCTAssertEqual(result, .signedOut)
+        XCTAssertTrue(erased)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.checkIn }?.live, 1, "safe on the server")
+    }
+
+    /// S13 (D14): deleting the account leaves nothing on the server and nothing on the phone, and
+    /// she's back at onboarding. Offline it deletes nothing.
+    func testS13_DeletingTheAccountClearsServerAndPhone() async throws {
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
+                                 syncProvider: { [server] in FakeSyncProvider(server: server!, account: $0) })
+        env.markOnboarded()
+        if env.sync.mode == .localOnly {
+            env.sync.chooseToSync()
+            env.sync.signedIn(account: account)
+        }
+        let acct = try XCTUnwrap(env.sync.accountID)   // the suite's own when it runs with the fake attached
+        env.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await env.sync.syncNow()
+        XCTAssertEqual(server.counts(as: acct).first { $0.table == RecordType.checkIn }?.live, 1)
+
+        // Offline: the server can't be reached, so nothing is deleted anywhere.
+        let provider = try XCTUnwrap(env.sync.provider as? FakeSyncProvider)
+        provider.offline = true
+        do {
+            try await env.sync.deleteAccount(erase: env.eraseAllData)
+            XCTFail("needs a connection")
+        } catch {}
+        XCTAssertEqual(env.checkIns.all().count, 1)
+        XCTAssertTrue(env.hasCompletedOnboarding)
+        XCTAssertEqual(server.counts(as: acct).first { $0.table == RecordType.checkIn }?.live, 1)
+
+        provider.offline = false
+        try await env.sync.deleteAccount(erase: env.eraseAllData)
+        XCTAssertTrue(server.counts(as: acct).allSatisfy { $0.live == 0 && $0.tombstones == 0 })
+        XCTAssertEqual(env.checkIns.all().count, 0)
+        XCTAssertFalse(env.hasCompletedOnboarding)
+        XCTAssertEqual(env.sync.mode, .localOnly)
+    }
+
+    // MARK: S14, S15, S16, S17
+
+    /// S14: her Apple Health imports go up only once she says so, and turning that off deletes
+    /// the server's copies.
+    func testS14_HealthBacksUpOnlyWithHerConsentAndLeavesWhenSheWithdrawsIt() async throws {
+        let a = phone()
+        a.signIn(account)
+        let day = Date()
+        a.context.insert(HealthSample(id: NaturalKeys.healthSampleID(typeID: "hrv", day: NaturalKeys.dayKey(day)),
+                                      typeID: "hrv", day: day, value: 41, unit: "ms", ownerID: account, syncStatus: .pendingUpload))
+        let steps = HealthActivitySample(id: NaturalKeys.healthActivitySampleID(activityID: "steps", day: NaturalKeys.dayKey(day)),
+                                         date: day, activityID: "steps", amount: 8000, ownerID: account)
+        steps.syncStatus = .pendingUpload
+        a.context.insert(steps)
+        try a.context.save()
+
+        await a.sync()
+        XCTAssertTrue(server.counts(as: account).filter { $0.table.hasPrefix("health") }.allSatisfy { $0.live == 0 },
+                      "nothing without her consent")
+
+        a.engine.setHealthUpload(true)
+        await a.sync()
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthSample }?.live, 1)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 1)
+        XCTAssertEqual(server.stored(RecordType.healthSample, owner: account, id: NaturalKeys.healthSampleID(typeID: "hrv", day: NaturalKeys.dayKey(day)))?["platform"],
+                       .string("appleHealth"))
+
+        // A row removed on the phone leaves the server too.
+        HealthUploadQueue.noteRemoved([steps], in: a.context)
+        a.context.delete(steps)
+        try a.context.save()
+        await a.sync()
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 0)
+
+        a.engine.setHealthUpload(false)
+        let off = try await a.synced()
+        XCTAssertTrue(off.healthDeletedAll)
+        XCTAssertTrue(server.counts(as: account).filter { $0.table.hasPrefix("health") }.allSatisfy { $0.live == 0 })
+        XCTAssertEqual(a.all(HealthSample.self).count, 1, "the phone keeps its imports")
+    }
+
+    /// S15 (D11, newest wins, owner 31 Dec 2026): a backup restored while she syncs adds what's
+    /// missing and replaces only what's older; nothing is deleted, here or elsewhere.
+    func testS15_ARestoreWhileSyncingMergesNewestWins() async throws {
+        // The backup, made a while ago on another phone.
+        let old = TestStore.makeContext()
+        let kept = UUID(), added = UUID(), replaced = UUID()
+        let then = Date().addingTimeInterval(-86_400 * 10)
+        old.insert(CheckIn(id: kept, date: then, mood: .low, energy: 20, ownerID: "local-old", createdAt: then, updatedAt: then))
+        old.insert(CheckIn(id: added, date: then, mood: .okay, energy: 40, ownerID: "local-old", createdAt: then, updatedAt: then))
+        old.insert(CheckIn(id: replaced, date: then, mood: .great, energy: 95, ownerID: "local-old", createdAt: then,
+                           updatedAt: Date().addingTimeInterval(-60)))
+        try old.save()
+        let backup = try BackupService.export(context: old)
+
+        let a = phone()
+        a.signIn(account)
+        a.context.insert(CheckIn(id: kept, date: then, mood: .good, energy: 70, ownerID: account, createdAt: then,
+                                 updatedAt: Date().addingTimeInterval(-3_600)))
+        a.context.insert(CheckIn(id: replaced, date: then, mood: .okay, energy: 50, ownerID: account, createdAt: then,
+                                 updatedAt: Date().addingTimeInterval(-3_600)))
+        let onlyHere = a.checkIns.create(mood: .okay, energy: 55, notes: nil, symptoms: [], date: .now)
+        try a.context.save()
+        await a.sync()
+
+        try BackupService.merge(from: backup, into: a.context, account: account)
+        await a.sync()
+
+        XCTAssertEqual(a.one(CheckIn.self, kept)?.energy, 70, "hers is newer than the file's")
+        XCTAssertEqual(a.one(CheckIn.self, replaced)?.energy, 95, "the file's is newer")
+        XCTAssertEqual(a.one(CheckIn.self, added)?.energy, 40, "missing here, so added")
+        XCTAssertNotNil(a.one(CheckIn.self, onlyHere.id), "nothing deleted")
+        XCTAssertEqual(server.stored(RecordType.checkIn, owner: account, id: added)?["energy"], .int(40))
+        XCTAssertEqual(server.stored(RecordType.checkIn, owner: account, id: replaced)?["energy"], .int(95))
+        XCTAssertEqual(server.stored(RecordType.checkIn, owner: account, id: kept)?["energy"], .int(70))
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// S16 (D10): stopping sync deletes the account and the server copy and keeps everything here.
+    func testS16_StoppingSyncKeepsHerDataOnThePhone() async throws {
+        let a = phone()
+        seed(a)
+        a.signIn(account)
+        await a.sync()
+        let before = a.counts(account)
+
+        try await a.engine.stopSyncing()
+
+        XCTAssertTrue(server.counts(as: account).allSatisfy { $0.live == 0 && $0.tombstones == 0 })
+        XCTAssertEqual(a.counts(account), before)
+        XCTAssertEqual(a.engine.mode, .localOnly)
+        XCTAssertNil(a.engine.accountID)
+        let requests = a.provider.requests.count
+        let after = await a.sync()
+        XCTAssertNil(after)
+        XCTAssertEqual(a.provider.requests.count, requests, "local-only again: no requests")
+    }
+
+    /// S17: in local-only mode nothing that could reach a server is ever built.
+    func testS17_LocalOnlyBuildsNoProviderAndMakesNoRequests() async throws {
+        var built = 0
+        let context = TestStore.makeContext()
+        let engine = SyncEngine(context: context, makeProvider: { [server] in
+            built += 1
+            return FakeSyncProvider(server: server!, account: $0)
+        })
+        CheckInRepository(context: context, ownerID: { "local-phone" }).create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+
+        let localOnly = await engine.syncNow()
+        engine.chooseToSync()   // still connecting: nothing yet
+        let connecting = await engine.syncNow()
+        engine.cancelConnecting()
+        let cancelled = await engine.syncNow()
+        XCTAssertNil(localOnly)
+        XCTAssertNil(connecting)
+        XCTAssertNil(cancelled)
+        XCTAssertEqual(built, 0)
+        XCTAssertEqual(engine.providersBuilt, 0)
+    }
+
+    /// S17 for the app: an environment in local-only mode builds no provider, whatever it's asked.
+    func testS17_TheAppInLocalOnlyModeBuildsNoProvider() async throws {
+        var built = 0
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
+                                 syncProvider: { [server] in built += 1; return FakeSyncProvider(server: server!, account: $0) })
+        guard env.sync.mode == .localOnly else { throw XCTSkip("the suite runs with the fake attached (KEEL_SYNC_FAKE)") }
+        env.bootstrap()
+        env.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        env.requestSync()
+        await env.sync.syncNow()
+        XCTAssertEqual(built, 0)
+        XCTAssertEqual(env.sync.providersBuilt, 0)
+    }
+
+    // MARK: S18, S19, S20, S21
+
+    /// S18: a medicine changed on the other phone reschedules reminders here.
+    func testS18_AMedicineChangedElsewhereReschedulesRemindersHere() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let medicine = a.medications.add(name: "Magnesium", dosage: "300 mg", timing: "Evening", method: nil)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        XCTAssertEqual(b.outcomes.last?.medicinesChanged, true)
+
+        medicine.doseTimesJSON = #"[{"hour":21,"minute":0}]"#
+        medicine.touch()
+        try a.context.save()
+        await a.sync()
+        let pullsBefore = b.outcomes.count
+        await b.sync()
+
+        XCTAssertEqual(b.outcomes.count, pullsBefore + 1)
+        XCTAssertEqual(b.outcomes.last?.medicinesChanged, true)
+        XCTAssertEqual(b.one(Medication.self, medicine.id)?.doseTimesJSON, #"[{"hour":21,"minute":0}]"#)
+    }
+
+    /// S19 (R2): a check-in's link to a built-in symptom points at the same built-in on the other
+    /// phone (Android derives the same ids: `fixtures/sync/builtin-symptom-ids.json`).
+    func testS19_BuiltInSymptomLinksResolveOnTheOtherPhone() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let hotFlushes = try XCTUnwrap(a.all(Symptom.self).first { !$0.isCustom && $0.name == "Hot flushes" })
+        XCTAssertEqual(hotFlushes.id, SymptomCatalog.builtInID(for: "Hot flushes"))
+        let entry = a.checkIns.create(mood: .low, energy: 30, notes: nil, symptoms: [(hotFlushes, 3)], date: .now)
+        await a.sync()
+        b.signIn(account)
+        let report = try await b.synced()
+
+        XCTAssertEqual(report.unlinked, 0)
+        let link = try XCTUnwrap(b.all(CheckInSymptom.self).first)
+        XCTAssertEqual(link.checkIn?.id, entry.id)
+        XCTAssertEqual(link.symptom?.name, "Hot flushes")
+        XCTAssertFalse(link.symptom?.isCustom ?? true)
+    }
+
+    /// Her chip choices reach the other phone's built-ins (D6).
+    func testAChipMovedOnOnePhoneMovesOnTheOther() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let builtIn = try XCTUnwrap(a.all(Symptom.self).first { !$0.isCustom && $0.name == "Hot flushes" })
+        a.symptoms.move(builtIn, toCategoryRaw: SymptomCategory.sleep.rawValue)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        let onB = try XCTUnwrap(b.one(Symptom.self, builtIn.id))
+        XCTAssertEqual(onB.categoryRaw, SymptomCategory.sleep.rawValue)
+        XCTAssertEqual(onB.syncStatus, .synced, "a built-in never uploads")
+    }
+
+    /// S20: signing in on a phone with its own data, to an account with data, keeps both, and a
+    /// day both logged is one record with the later value.
+    func testS20_HerAccountAndThisPhoneMergeWithNothingLost() async throws {
+        let b = phone()
+        b.signIn(account)
+        let onAccount = b.checkIns.create(mood: .okay, energy: 50, notes: "From the other phone", symptoms: [], date: .now)
+        let day = EntryDays.start(of: "2026-03-02")!
+        ActivityLogs.setAmount(2, for: "water", on: day, ownerID: b.owner(), in: b.context)
+        await b.sync()
+
+        let a = phone()
+        let here = a.checkIns.create(mood: .good, energy: 80, notes: "This phone", symptoms: [], date: .now)
+        ActivityLogs.setAmount(6, for: "water", on: day, ownerID: a.owner(), in: a.context)   // later
+        a.signIn(account)
+        let report = try await a.synced()
+        await b.sync()
+
+        XCTAssertEqual(report.verified, true)
+        XCTAssertEqual(Set(a.checkIns.all().map(\.id)), [onAccount.id, here.id])
+        XCTAssertEqual(Set(b.checkIns.all().map(\.id)), [onAccount.id, here.id])
+        XCTAssertEqual(a.all(ActivityLog.self).map(\.amount), [6])
+        XCTAssertEqual(b.all(ActivityLog.self).map(\.amount), [6])
+        XCTAssertEqual(serverCounts()[RecordType.activityLog], SyncCount(live: 1, tombstones: 0))
+    }
+
+    /// S21 (D12): Settings offers Delete all my data only in local-only mode, and Delete account,
+    /// Stop syncing and Sign out only while she syncs.
+    func testS21_SettingsOffersTheRightDataOptionsInEachMode() {
+        XCTAssertEqual(SyncMode.localOnly.dataOptions, [.deleteAllMyData])
+        XCTAssertEqual(SyncMode.connecting.dataOptions, [.deleteAllMyData])
+        for mode in [SyncMode.uploading, .syncing, .paused] {
+            XCTAssertEqual(mode.dataOptions, [.deleteAccount, .stopSyncing, .signOut], "\(mode)")
+        }
+    }
+
+    // MARK: The engine's own rules
+
+    func testTheModeMovesOnlyAlongItsPaths() {
+        XCTAssertEqual(SyncMode.localOnly.after(.chooseToSync), .connecting)
+        XCTAssertEqual(SyncMode.connecting.after(.signedIn), .uploading)
+        XCTAssertEqual(SyncMode.connecting.after(.cancel), .localOnly)
+        XCTAssertEqual(SyncMode.uploading.after(.countsMatched), .syncing)
+        XCTAssertEqual(SyncMode.syncing.after(.killSwitchOn), .paused)
+        XCTAssertEqual(SyncMode.paused.after(.killSwitchOff), .uploading)
+        for mode in [SyncMode.connecting, .uploading, .syncing, .paused] { XCTAssertEqual(mode.after(.leave), .localOnly) }
+        XCTAssertNil(SyncMode.localOnly.after(.signedIn))
+        XCTAssertNil(SyncMode.localOnly.after(.countsMatched))
+        XCTAssertNil(SyncMode.syncing.after(.countsMatched))
+        XCTAssertNil(SyncMode.localOnly.after(.leave))
+    }
+
+    /// A pull is paged at the server's max rows and gets every row.
+    func testAPullIsPagedAndGetsEverything() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        for n in 0..<11 { a.checkIns.create(mood: .okay, energy: n, notes: nil, symptoms: [], date: .now) }
+        await a.sync()
+        server.maxRows = 3
+        b.engine.pageSize = 3
+        b.signIn(account)
+        await b.sync()
+        XCTAssertEqual(b.checkIns.all().count, 11)
+        XCTAssertEqual(b.provider.requests.filter { $0 == "pull check_ins" }.count, 4)
+    }
+
+    /// Links are pulled before what they link: when another phone uploads a check-in and its
+    /// symptom while this phone is between table pulls, the two arrive together, never the link
+    /// alone. Pulling in upload order would bring the link now and its check-in only next time.
+    func testAPullNeverBringsALinkWithoutItsCheckIn() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let custom = a.symptoms.findOrCreateCustom(name: "Restless arms", category: .body)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        var written = false
+        b.provider.afterPullPage = { [unowned a, server, account] table in
+            guard table == RecordType.checkIn, !written else { return }
+            written = true
+            // Another phone uploads a check-in, then its link, as its engine sends them.
+            let entry = a.checkIns.create(mood: .low, energy: 20, notes: nil, symptoms: [(custom, 2)], date: .now)
+            let link = a.all(CheckInSymptom.self).first { $0.checkIn?.id == entry.id }!
+            _ = try? server!.upsert(RecordType.checkIn, [SyncWire.row(for: entry.toRemoteRecord())], as: account)
+            _ = try? server!.upsert(RecordType.checkInSymptom, [SyncWire.row(for: link.toRemoteRecord())], as: account)
+        }
+
+        let during = try await b.synced()
+        XCTAssertTrue(written)
+        XCTAssertEqual(during.unlinked, 0, "no link without its check-in")
+        let next = try await b.synced()
+        XCTAssertEqual(next.unlinked, 0)
+        XCTAssertEqual(b.all(CheckInSymptom.self).count, 1)
+        XCTAssertTrue(b.all(CheckInSymptom.self).allSatisfy { $0.checkIn != nil && $0.symptom != nil })
+    }
+
+    /// A phone whose clock is far ahead doesn't win for ever: it takes the server's time.
+    func testAClockFarAheadTakesTheServersTime() async throws {
+        let a = phone()
+        a.signIn(account)
+        let entry = a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        entry.touch(Date().addingTimeInterval(86_400))
+        try a.context.save()
+        await a.sync()
+        XCTAssertLessThan(entry.updatedAt, Date().addingTimeInterval(60))
+        XCTAssertEqual(entry.syncStatus, .synced)
+    }
+}

@@ -6,16 +6,14 @@ enum SyncStatus: String, Codable {
     case synced
 }
 
-/// Every persisted entity conforms to `Syncable`. These fields are exactly what a
-/// backend-agnostic sync layer needs, and they map 1:1 onto both a CloudKit
-/// `CKRecord` and a Postgres row — which is what makes the eventual Supabase
-/// migration a drop-in swap rather than a rewrite:
+/// Every persisted entity conforms to `Syncable`: the envelope sync needs, which maps 1:1 onto a
+/// row of the server's table (docs/supabase-migration-plan.md §10):
 ///
-/// - `id`            → CKRecord.ID name  /  Postgres `uuid` primary key
-/// - `ownerID`       → record owner scope /  Postgres `owner_id` (RLS: `= auth.uid()`)
-/// - `createdAt/updatedAt` → last-write-wins conflict resolution + delta sync cursor
-/// - `deletedAt`     → soft-delete tombstone (hard deletes don't propagate cleanly)
-/// - `syncStatus`    → local-only bookkeeping (never written to the remote)
+/// - `id`            → `id uuid`, with her account in the primary key `(owner_id, id)`
+/// - `ownerID`       → `owner_id` (row-level security: `= auth.uid()`)
+/// - `createdAt/updatedAt` → `created_at` / `updated_at`; last write wins on `updated_at`
+/// - `deletedAt`     → `deleted_at`, a tombstone (a delete has to reach her other phones)
+/// - `syncStatus`    → this phone's own bookkeeping, never sent
 protocol Syncable: AnyObject {
     var id: UUID { get }
     var ownerID: String { get set }

@@ -73,7 +73,7 @@ final class HealthSyncCatalogTests: XCTestCase {
 
     @MainActor
     func testDisabledItemIsNotIngestedButEnabledIs() {
-        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer())
         let filtered = HealthSyncCatalog.filter(sampleSnapshot(), disabled: ["exercise"])
         env.ingestHealthSnapshot(filtered)
 

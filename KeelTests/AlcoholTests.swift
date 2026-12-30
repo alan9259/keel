@@ -139,9 +139,9 @@ final class AlcoholTests: XCTestCase {
 
     func testRemoteFieldsCarryAlcoholOnlyWhenRecorded() {
         let c = repo.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: now)
-        XCTAssertNil(c.remoteFields()["alcoholCount"])
+        XCTAssertNil(c.remoteFields()["alcohol_count"])
         repo.setAlcohol(c, count: 0)
-        XCTAssertEqual(c.remoteFields()["alcoholCount"]?.asInt, 0)
+        XCTAssertEqual(c.remoteFields()["alcohol_count"]?.asInt, 0)
     }
 }
 

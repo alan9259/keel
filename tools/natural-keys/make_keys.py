@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes fixtures/sync/natural-keys.json (docs/supabase-migration-plan.md, P1c and P1d).
+"""Writes fixtures/sync/natural-keys.json (docs/supabase-migration-plan.md, P1c, P1d and P3a).
 
 A per-day record's id is a name-based UUID (version 5, RFC 4122) of its natural key, so two phones
 logging the same dose, activity or period day give it the same id and sync makes it one record:
@@ -14,6 +14,15 @@ signing in never changes an id; the server keys rows by owner and id.
 Her profile is one per account, so its key has no fields (P1d, R12):
 
     user-profile
+
+An Apple Health or Health Connect import is one per measure, day and platform (plan §10, P3a), so
+two iPhones share one and an iPhone and an Android phone keep one each:
+
+    health-sample|<measure>|<day>|<platform>
+    health-activity|<activity id>|<day>|<platform>
+    health-flow|<day>|<platform>
+
+<platform> is appleHealth or healthConnect.
 
 Python's own uuid5 makes the fixture, so neither app's code checks itself: both suites derive every
 id from these fields and must match it exactly. Run it after changing the keys:
@@ -45,6 +54,20 @@ cycle = [
     {"type": "flow", "day": "2026-10-03"},
 ]
 
+health_samples = [
+    {"typeID": "restingHeartRate", "day": "2026-10-03", "platform": "appleHealth"},
+    {"typeID": "restingHeartRate", "day": "2026-10-03", "platform": "healthConnect"},
+    {"typeID": "hrv", "day": "2026-10-04", "platform": "appleHealth"},
+]
+health_activity = [
+    {"activityID": "steps", "day": "2026-10-03", "platform": "appleHealth"},
+    {"activityID": "sleep", "day": "2026-10-03", "platform": "healthConnect"},
+]
+health_flow = [
+    {"day": "2026-10-03", "platform": "appleHealth"},
+    {"day": "2026-10-03", "platform": "healthConnect"},
+]
+
 
 def entry(fields, key):
     return {**fields, "key": key, "id": str(uuid.uuid5(NAMESPACE, key)).upper()}
@@ -58,6 +81,10 @@ fixture = {
     "activityLogs": [entry(a, f"activity-log|{a['activityID']}|{a['day']}") for a in activities],
     "cycleEntries": [entry(c, f"cycle-entry|{c['type']}|{c['day']}") for c in cycle],
     "profile": entry({}, "user-profile"),
+    "healthSamples": [entry(h, f"health-sample|{h['typeID']}|{h['day']}|{h['platform']}") for h in health_samples],
+    "healthActivitySamples": [entry(h, f"health-activity|{h['activityID']}|{h['day']}|{h['platform']}")
+                              for h in health_activity],
+    "healthFlowSamples": [entry(h, f"health-flow|{h['day']}|{h['platform']}") for h in health_flow],
 }
 repo = pathlib.Path(__file__).resolve().parents[2]
 out = repo / "fixtures/sync/natural-keys.json"

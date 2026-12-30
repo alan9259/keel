@@ -20,11 +20,17 @@ final class NaturalKeyTests: XCTestCase {
         struct Activity: Decodable { let activityID: String; let day: String; let id: UUID }
         struct Cycle: Decodable { let type: String; let day: String; let id: UUID }
         struct Profile: Decodable { let key: String; let id: UUID }
+        struct HealthSampleKey: Decodable { let typeID: String; let day: String; let platform: String; let id: UUID }
+        struct HealthActivityKey: Decodable { let activityID: String; let day: String; let platform: String; let id: UUID }
+        struct HealthFlowKey: Decodable { let day: String; let platform: String; let id: UUID }
         let namespace: UUID
         let medicationLogs: [Dose]
         let activityLogs: [Activity]
         let cycleEntries: [Cycle]
         let profile: Profile
+        let healthSamples: [HealthSampleKey]
+        let healthActivitySamples: [HealthActivityKey]
+        let healthFlowSamples: [HealthFlowKey]
     }
 
     func testEveryIDMatchesTheSharedFixture() throws {
@@ -38,6 +44,17 @@ final class NaturalKeyTests: XCTestCase {
         for c in f.cycleEntries { XCTAssertEqual(NaturalKeys.cycleEntryID(typeRaw: c.type, day: c.day), c.id) }
         XCTAssertEqual(f.profile.key, "user-profile")   // her profile (P1d, R12)
         XCTAssertEqual(NaturalKeys.profileID, f.profile.id)
+        // Apple Health and Health Connect imports: one per measure, day and platform (P3a).
+        for h in f.healthSamples {
+            XCTAssertEqual(NaturalKeys.healthSampleID(typeID: h.typeID, day: h.day, platform: h.platform), h.id)
+        }
+        for h in f.healthActivitySamples {
+            XCTAssertEqual(NaturalKeys.healthActivitySampleID(activityID: h.activityID, day: h.day, platform: h.platform), h.id)
+        }
+        for h in f.healthFlowSamples {
+            XCTAssertEqual(NaturalKeys.healthFlowSampleID(day: h.day, platform: h.platform), h.id)
+        }
+        XCTAssertEqual(f.healthSamples.count, 3)
     }
 
     /// The day as the phone reads it: a Sydney midnight is that day in Sydney, the day before in Perth.

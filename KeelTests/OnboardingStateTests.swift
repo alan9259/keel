@@ -12,7 +12,7 @@ final class OnboardingStateTests: XCTestCase {
     private let legacyKey = "keel.hasOnboarded"
 
     private func makeEnv(_ container: ModelContainer) -> AppEnvironment {
-        AppEnvironment(container: container, provider: NoopSyncProvider())
+        AppEnvironment(container: container)
     }
 
     override func tearDown() {

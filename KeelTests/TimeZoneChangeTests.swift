@@ -158,7 +158,7 @@ final class TimeZoneChangeTests: XCTestCase {
 
     /// The phone's time zone changes while Keel is open: the app moves her entries straight away.
     func testTheAppMovesEntriesWhenTheTimeZoneChangesWhileItsOpen() throws {
-        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer())
         env.keepEntriesOnTheirDays()   // as at launch
         let med = try medicine(in: env.context)
         env.medications.setTaken(med, on: mondayInSydney, taken: true)
@@ -172,7 +172,7 @@ final class TimeZoneChangeTests: XCTestCase {
 
     /// She comes back to the app in another zone (it changed while Keel was in the background).
     func testComingBackToTheAppInAnotherZoneMovesEntries() throws {
-        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(), provider: NoopSyncProvider())
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer())
         env.keepEntriesOnTheirDays()
         let cycle = env.cycle
         cycle.togglePeriodDay(mondayInSydney.startOfDay)
@@ -191,7 +191,7 @@ final class TimeZoneChangeTests: XCTestCase {
             .autoLogTodaysDueDoses(now: mondayInSydney).count, 1)
 
         moveTo("Australia/Perth")
-        let env = AppEnvironment(container: container, provider: NoopSyncProvider())
+        let env = AppEnvironment(container: container)
         env.bootstrap()
         let slot = med.schedule.slots.first?.id.uuidString
         XCTAssertTrue(env.medications.isTaken(med, on: mondayInPerth, slot: slot))
