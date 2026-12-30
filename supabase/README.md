@@ -23,7 +23,7 @@ Set in the dashboard, not in migrations. Check each on a new project.
 
 | Setting | Where | Value | Why |
 |---|---|---|---|
-| Confirm email | Authentication, Sign In / Providers, Email | On (the default) | An email account confirms its address before the first upload (D3, changed 28 Dec 2026) |
+| Confirm email | Authentication, Sign In / Providers, Email | On (the default; owner checked dev, 31 Dec 2026) | An email account confirms its address before the first upload (D3, changed 28 Dec 2026) |
 | JWT signing keys | Settings, JWT Keys | Asymmetric (ES256), as new projects have | `delete-account` verifies her session with the project's public key |
 | Data API schemas | Integrations, Data API | `public` only | The write trigger lives in `private`, which the Data API must not expose |
 | Max rows | Integrations, Data API | 1000 (the default) | A pull page is at most 1,000 rows, and both apps page to it |

@@ -1213,7 +1213,7 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
   - TLS 1.3 from the Mac to the pooler, with the certificate checked against Supabase's published
     root CA (`prod-ca-2021.crt`, committed beside the script).
 - **Tests:** iOS 505 and Android 888 pass; Android `check` passes.
-- **Still open:** the owner's check that Confirm email is on.
+- **Confirm email:** on; the owner checked the dashboard on 31 Dec 2026.
 - **Not verified:** real phones reaching dev (P3c).
 
 **P1: migration-ready release (no networking; ships as a normal update on both platforms)**
@@ -1384,15 +1384,15 @@ first change lands.
   - Not covered: iOS builds before 50, which belonged to the old developer account's app ID and
     can't update into this app.
 
-**P2: backend (no app changes): built and passing on dev, 30 Dec 2026 (outcome below); waits on
-the owner's Confirm email check**
+**P2: backend (no app changes): DONE 31 Dec 2026 (built and passing on dev 30 Dec, bc49fc6;
+Confirm email checked 31 Dec; outcome below)**
 - Doesn't ship on its own (owner, 28 Dec 2026): nothing uses the server until P3c, and nobody
   but testers until P5.
 - The `supabase/` project; migrations for §3's tables, the health tables included (§10); RLS,
   grants, triggers, the counts function, `app_config`, `delete-account` without the Apple
   token step (that comes in P3c).
-- Auth settings: Confirm email on (D3), which is the hosted default. The owner confirms it in the
-  dashboard, and `supabase/README.md` records it.
+- Auth settings: Confirm email on (D3), which is the hosted default. The owner confirmed it in the
+  dashboard on 31 Dec 2026, and `supabase/README.md` records it.
 - pgTAP tests (L5), and contract fixtures in `fixtures/sync/contract/` (rows in, server state
   out).
 - Built directly on the Keel dev project (`fvhivsajpszuoxhatquy`). `supabase/migrations/` holds
@@ -1471,13 +1471,13 @@ the owner's Confirm email check**
   (`supabase/tests/node/pgtap.mjs`), which refuses any script that doesn't roll back. The
   Supabase connection asks the owner to confirm each test run, because the tests check that some
   deletes are refused. Test accounts are made already confirmed, by SQL, and deleted after.
+- **Confirm email:** on; the owner checked the dashboard on 31 Dec 2026.
 - **For P3** (from the contract fixtures and the HTTP checks): an app sends whole rows, with
   timestamps in UTC to three decimals; uuid columns come back in lower case, and text that holds
   an id (a dose's `slot`) exactly as sent; a 200 with nothing means the server kept a newer row.
 - **Not verified:**
   - The cursor test wasn't seen failing: running it against a trigger without the lock would
     mean changing dev's live trigger. Its first check fails without the lock by construction.
-  - Confirm email: the owner's dashboard check is still to do (it's the default).
   - Prod: nothing there until P5.
 
 **P3a: iOS sync engine (no network)**
