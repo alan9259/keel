@@ -66,6 +66,7 @@ import com.therecalibrationyears.keel.domain.LockState
 import com.therecalibrationyears.keel.settings.AppLockActions
 import com.therecalibrationyears.keel.settings.HealthConnectActions
 import com.therecalibrationyears.keel.domain.HealthAvailability
+import com.therecalibrationyears.keel.domain.HealthImportReport
 import com.therecalibrationyears.keel.domain.HealthOffer
 import kotlinx.coroutines.flow.filterNotNull
 import com.therecalibrationyears.keel.data.backup.BackupService
@@ -229,6 +230,7 @@ class KeelAppController(
         override val connected: Flow<Boolean> = users.observeHealthConnected()
         override val hasImportedData: Flow<Boolean> = health.hasImportedData
         override val disabledItems: Flow<Set<String>> = settings.disabledHealthItemIds
+        override val lastImport: Flow<HealthImportReport?> = health.lastImport
         override suspend fun availability(): HealthAvailability = health.availability()
         override suspend fun connect(): Boolean = health.connect()
         override fun syncNow() = health.sync(force = true)

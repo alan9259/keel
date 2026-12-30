@@ -30,7 +30,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -48,8 +51,11 @@ import com.therecalibrationyears.keel.designsystem.Radius
 import com.therecalibrationyears.keel.designsystem.components.KeelPrimaryButton
 import com.therecalibrationyears.keel.designsystem.components.KeelScreen
 import com.therecalibrationyears.keel.designsystem.components.KeelToggleRow
+import com.therecalibrationyears.keel.designsystem.KeelDateFormats
 import com.therecalibrationyears.keel.domain.HealthAvailability
+import com.therecalibrationyears.keel.domain.HealthImportReport
 import com.therecalibrationyears.keel.domain.HealthSyncCatalog
+import java.time.ZoneId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
@@ -61,6 +67,8 @@ interface HealthConnectActions {
     val hasImportedData: Flow<Boolean>
     /** Items she has switched off (`keel.disabledHealthItems`). */
     val disabledItems: Flow<Set<String>>
+    /** What the last import read and kept (null until one has run). */
+    val lastImport: Flow<HealthImportReport?>
     /** Whether Health Connect is on this phone and up to date; read again each time the screen shows. */
     suspend fun availability(): HealthAvailability
     /** Health Connect asks; returns whether she's now connected. */
@@ -93,6 +101,7 @@ fun HealthConnectScreen(actions: HealthConnectActions, onBack: () -> Unit) {
     val connected by actions.connected.collectAsStateWithLifecycle(null)
     val hasImportedData by actions.hasImportedData.collectAsStateWithLifecycle(true)
     val disabled by actions.disabledItems.collectAsStateWithLifecycle(emptySet())
+    val lastImport by actions.lastImport.collectAsStateWithLifecycle(null)
     var availability by remember { mutableStateOf<HealthAvailability?>(null) }
     var connecting by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -113,6 +122,7 @@ fun HealthConnectScreen(actions: HealthConnectActions, onBack: () -> Unit) {
         )
         if (isConnected) {
             if (!hasImportedData) NoDataNote(onManageAccess = actions::manageAccess)
+            lastImport?.let { LastImportSection(it) }
             PermissionsSection(
                 disabled = disabled,
                 onToggle = { id, on -> scope.launch { actions.setSyncing(id, on) } },
@@ -258,6 +268,56 @@ private fun PermissionsSection(disabled: Set<String>, onToggle: (String, Boolean
             contentAlignment = Alignment.Center,
         ) { Text("Remove imported Health Connect data", style = KeelFont.sans(13.sp, FontWeight.Medium), color = theme.attention) }
         if (removeStatus != null) Text(removeStatus, Modifier.padding(horizontal = 4.dp), style = KeelFont.caption, color = theme.muted)
+    }
+}
+
+/**
+ * The last import, one line per item (Android-only, for owner sign-off): so a screen with no data
+ * says why, and a tester's screenshot shows what Keel read.
+ */
+@Composable
+private fun LastImportSection(report: HealthImportReport) {
+    val theme = LocalKeelTheme.current
+    val context = LocalContext.current
+    val formats = remember { KeelDateFormats(context, zone = ZoneId.systemDefault()) }
+    val shape = RoundedCornerShape(Radius.card)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(verticalAlignment = Alignment.Bottom) {
+            SectionHeading("Last import", Modifier.weight(1f))
+            Text(formats.dateAndTime(report.at), style = KeelFont.caption, color = theme.muted)
+        }
+        Column(Modifier.fillMaxWidth().clip(shape).background(theme.card).border(1.dp, theme.border, shape).padding(horizontal = 14.dp, vertical = 6.dp)) {
+            report.items.forEach { item ->
+                val words = HealthImportWords.outcome(item.id, item.outcome)
+                val warn = item.outcome is HealthImportReport.Outcome.Failed || item.outcome is HealthImportReport.Outcome.NotAllowed
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 6.dp).clearAndSetSemantics { contentDescription = "${item.label}: $words" },
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(item.label, Modifier.weight(1f), style = KeelFont.caption, color = theme.text)
+                    Text(words, style = KeelFont.caption, color = if (warn) theme.attention else theme.muted)
+                }
+            }
+        }
+        if (report.saveFailed) {
+            Text(HealthImportWords.SAVE_FAILED, Modifier.padding(horizontal = 4.dp), style = KeelFont.caption, color = theme.attention)
+        }
+    }
+}
+
+/** The import report's words for each outcome. */
+internal object HealthImportWords {
+    const val SAVE_FAILED = "Keel couldn't save what it read. It will try again next time."
+
+    fun outcome(itemId: String, outcome: HealthImportReport.Outcome): String = when (outcome) {
+        is HealthImportReport.Outcome.Read -> when {
+            outcome.days == 0 -> "Nothing found"
+            itemId == "sleep" -> if (outcome.days == 1) "1 night" else "${outcome.days} nights"
+            else -> if (outcome.days == 1) "1 day" else "${outcome.days} days"
+        }
+        HealthImportReport.Outcome.NotAllowed -> "Not allowed in Health Connect"
+        HealthImportReport.Outcome.SwitchedOff -> "Switched off"
+        is HealthImportReport.Outcome.Failed -> "Couldn't read (${outcome.reason})"
     }
 }
 

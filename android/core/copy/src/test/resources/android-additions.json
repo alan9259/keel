@@ -63,5 +63,40 @@
     "android": "cycle entries",
     "approvedByOwner": false,
     "note": "Backup & Restore. iOS says \"This restores {} check-ins, {} symptoms and {} medications from a backup made {}.\" and \"{} check-ins · {} meds · {} cycle entries\": always plural (\"1 check-ins\"), and the symptoms figure is the whole symptom list, not what she logged. Android counts check-ins, medications and cycle entries, with singular forms. Plural, as in \"7 cycle entries\" (iOS has it only inside the longer sentence)."
+  },
+  {
+    "android": "Last import",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. Section heading, beside the import's date and time."
+  },
+  {
+    "android": "Nothing found",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. An item Keel may read, read, where Health Connect had no data."
+  },
+  {
+    "android": "1 night",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. Sleep: nights with data in the import (\"{} nights\" for more)."
+  },
+  {
+    "android": "Not allowed in Health Connect",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. An item she hasn't allowed Keel to read in Health Connect."
+  },
+  {
+    "android": "Switched off",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. An item she switched off in Keel's What to sync list."
+  },
+  {
+    "android": "Couldn't read ({})",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. A read that failed; the brackets hold what Health Connect threw (e.g. SecurityException), for a tester's screenshot."
+  },
+  {
+    "android": "Keel couldn't save what it read. It will try again next time.",
+    "approvedByOwner": false,
+    "note": "Android only, for now (30 Dec 2026): the Health Connect screen's \"Last import\" section, one line per item, so a screen with no data says why and a tester's screenshot shows what Keel read. Added for a Samsung tester whose data reached Health Connect but never showed in Keel. Below the list when saving the import failed."
   }
 ]

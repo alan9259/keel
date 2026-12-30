@@ -2,6 +2,7 @@ package com.therecalibrationyears.keel
 
 import android.app.Application
 import com.therecalibrationyears.keel.data.db.HealthSampleEntity
+import com.therecalibrationyears.keel.domain.HealthImportReport
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -21,6 +22,7 @@ import org.robolectric.annotation.Config
  * Port of KeelTests/HealthSyncBehaviourTests.swift: the real sync driven against a fake Health
  * Connect. Nothing is asked before Connect, a Disconnect mid-read doesn't import, a forced sync
  * during another is queued (not dropped), and an empty read doesn't use up the 30-minute wait.
+ * Android-only additions at the end: the import report, and a failed save.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -131,5 +133,51 @@ class HealthSyncBehaviourTests {
             listOf(HealthSampleEntity("S1", "restingHeartRate", day, 60.0, "bpm", ownerID = "o", createdAt = bed.now, updatedAt = bed.now, deletedAt = bed.now)),
         )
         assertFalse(health.hasImportedData())
+    }
+
+    /** Android-only: each import leaves a report of what it read, for the Health Connect screen. */
+    @Test fun aSyncReportsWhatItRead() = runBlocking {
+        bed.users.setHealthConnected(true)
+        bed.settings.setDisabledHealthItemIds(setOf("bodyWeight"))
+        fake.snapshotToReturn = bed.someData().copy(readFailures = mapOf("sleep" to "SecurityException"), notAllowed = setOf("periods"))
+
+        health.runSync(force = true)
+
+        val report = health.lastImport.value!!
+        val outcomes = report.items.associate { it.id to it.outcome }
+        assertEquals(bed.now, report.at)
+        assertEquals(HealthImportReport.Outcome.Read(1), outcomes["steps"])
+        assertEquals(HealthImportReport.Outcome.Failed("SecurityException"), outcomes["sleep"])
+        assertEquals(HealthImportReport.Outcome.NotAllowed, outcomes["periods"])
+        assertEquals(HealthImportReport.Outcome.SwitchedOff, outcomes["bodyWeight"])
+        assertFalse(report.saveFailed)
+    }
+
+    /**
+     * Android-only: a save that fails is reported, not left to stop the app, and doesn't start
+     * the 30-minute wait, so the next sync tries again.
+     */
+    @Test fun aFailedSaveIsReportedAndTriedAgain() = runBlocking {
+        bed.users.setHealthConnected(true)
+        fake.snapshotToReturn = bed.someData()
+        // A store that's been damaged: the save hits a real database error, not a cancellation.
+        bed.healthDb.openHelper.writableDatabase.execSQL("DROP TABLE health_activity_sample") // not-copy: SQL
+
+        health.runSync(force = false)
+
+        assertTrue(health.lastImport.value!!.saveFailed)
+        health.runSync(force = false) // not throttled: nothing was kept
+        assertEquals(2, fake.snapshotReads.get())
+    }
+
+    @Test fun disconnectingClearsTheReport() = runBlocking {
+        bed.users.setHealthConnected(true)
+        fake.snapshotToReturn = bed.someData()
+        health.runSync(force = true)
+        assertTrue(health.lastImport.value != null)
+
+        health.disconnect()
+
+        assertEquals(null, health.lastImport.value)
     }
 }

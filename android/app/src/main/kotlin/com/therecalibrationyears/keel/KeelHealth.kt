@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel
 
+import android.util.Log
 import com.therecalibrationyears.keel.data.HealthIngestor
 import com.therecalibrationyears.keel.data.HealthRepository
 import com.therecalibrationyears.keel.data.SettingsStore
@@ -7,6 +8,7 @@ import com.therecalibrationyears.keel.data.UserRepository
 import com.therecalibrationyears.keel.domain.HealthAvailability
 import com.therecalibrationyears.keel.domain.HealthDataSource
 import com.therecalibrationyears.keel.domain.HealthFlow
+import com.therecalibrationyears.keel.domain.HealthImportReport
 import com.therecalibrationyears.keel.domain.HealthOffer
 import com.therecalibrationyears.keel.domain.HealthPermissionRequesting
 import com.therecalibrationyears.keel.domain.HealthRequestStatus
@@ -19,7 +21,11 @@ import java.time.Instant
 import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,6 +60,13 @@ class KeelHealth(
 
     /** True while a sync is reading or importing. For tests, which wait for it. */
     val isSyncInFlight: Boolean get() = syncing
+
+    private val lastImportState = MutableStateFlow<HealthImportReport?>(null)
+    /**
+     * What the last import read and kept, for the Health Connect screen (null until one has run
+     * in this session; opening the screen runs one).
+     */
+    val lastImport: StateFlow<HealthImportReport?> = lastImportState.asStateFlow()
 
     /** Whether she has connected (this phone's flag, plan R5), re-read at each step so a Disconnect mid-sync counts. */
     suspend fun isConnected(): Boolean = users.healthConnected()
@@ -113,6 +126,7 @@ class KeelHealth(
         users.setHealthConnected(false)
         source.revokeAll()
         settings.clearHealthFirstMenstruationGrantDay()
+        lastImportState.value = null
     }
 
     /** The launch offer (iOS `checkHealthAccessOnLaunch`): only after onboarding, once each. */
@@ -156,6 +170,7 @@ class KeelHealth(
     suspend fun resetSyncState() {
         state.withLock { lastSyncAt = null; pendingForced = false }
         settings.setDisabledHealthItemIds(emptySet())
+        lastImportState.value = null
     }
 
     /** Revoke Keel's access, for "Delete all my data" (plan D4). */
@@ -197,9 +212,20 @@ class KeelHealth(
         val snapshot = source.snapshot(HealthSync.IMPORT_DAYS, window)
         // The year-long read takes a while: if she disconnected meanwhile, keep none of it.
         if (!isConnected()) return
-        ingestor.ingest(HealthSyncCatalog.filter(snapshot, settings.disabledHealthItemIds.first()))
-        // Only a read that brought something starts the 30-minute wait.
-        if (!snapshot.isEmpty) state.withLock { lastSyncAt = clock.now() }
+        val disabled = settings.disabledHealthItemIds.first()
+        // A save that fails is reported on the Health Connect screen, not left to stop the app.
+        val saved = try {
+            ingestor.ingest(HealthSyncCatalog.filter(snapshot, disabled))
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "import: save failed", e) // not-copy: log
+            false
+        }
+        lastImportState.value = HealthImportReport.of(snapshot, disabled, clock.now(), saveFailed = !saved)
+        // Only a read that brought something, and was kept, starts the 30-minute wait.
+        if (saved && !snapshot.isEmpty) state.withLock { lastSyncAt = clock.now() }
     }
 
     private fun today(): LocalDate = clock.now().atZone(clock.zone()).toLocalDate()
@@ -208,6 +234,10 @@ class KeelHealth(
         today(), historyGranted = HealthConnectReads.HISTORY in granted,
         firstMenstruationGrant = settings.healthFirstMenstruationGrantDay.first()?.let(LocalDate::ofEpochDay),
     )
+
+    private companion object {
+        const val TAG = "KeelHealth" // not-copy: log tag
+    }
 
     /** Without the history permission, Health Connect reads back to 30 days before periods were first allowed. */
     private suspend fun noteMenstruationGrant(granted: Set<String>) {

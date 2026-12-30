@@ -38,7 +38,10 @@ import com.therecalibrationyears.keel.domain.KeelClock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.Period
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.reflect.KClass
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * What Keel reads from Health Connect (plan §3.2): the iOS metric ids, kept, and the Health
@@ -73,6 +76,20 @@ object HealthConnectReads {
         WEIGHT, BODY_TEMPERATURE, SKIN_TEMPERATURE, ACTIVE_ENERGY, FLOORS, DISTANCE, MENSTRUATION, HISTORY,
     )
 
+    /** The permissions behind each item on Keel's Health Connect list ([HealthSyncCatalog]), in its order. */
+    val itemPermissions: Map<String, List<String>> = linkedMapOf(
+        "steps" to listOf(STEPS),
+        "exercise" to listOf(EXERCISE),
+        "activeEnergy" to listOf(ACTIVE_ENERGY),
+        "distance" to listOf(DISTANCE),
+        "flights" to listOf(FLOORS),
+        "sleep" to listOf(SLEEP),
+        "heartVitals" to listOf(HEART_RATE, RESTING_HEART_RATE, HRV, RESPIRATORY_RATE, OXYGEN, BLOOD_PRESSURE),
+        "bodyTemperature" to listOf(BODY_TEMPERATURE, SKIN_TEMPERATURE),
+        "bodyWeight" to listOf(WEIGHT),
+        "periods" to listOf(MENSTRUATION),
+    )
+
     /** The vital ids Keel reads (iOS `readVitalTypeIDs`, with RMSSD for HRV, plan D13). */
     val vitalTypeIds = listOf(
         "heartRate", "restingHeartRate", "hrvRmssd", "bloodPressureSystolic", "bloodPressureDiastolic", "respiratoryRate",
@@ -99,6 +116,12 @@ class HealthConnectSource internal constructor(
     )
 
     private val client: HealthConnectClient by lazy(clientFactory)
+
+    /** One snapshot at a time, so [currentItem] and [failures] belong to it. */
+    private val reading = Mutex()
+    /** The item being read, and what failed so far, while a snapshot is taken. */
+    private var currentItem: String? = null
+    private var failures: MutableMap<String, String>? = null
 
     override suspend fun availability(): HealthAvailability = when (sdkStatus()) {
         HealthConnectClient.SDK_AVAILABLE -> HealthAvailability.AVAILABLE
@@ -133,10 +156,23 @@ class HealthConnectSource internal constructor(
         safely("revoke", Unit) { client.permissionController.revokeAllPermissions() }
     }
 
-    override suspend fun snapshot(lastDays: Int, flowWindowStart: LocalDate?): HealthSnapshot {
-        if (availability() != HealthAvailability.AVAILABLE) return HealthSnapshot()
+    override suspend fun snapshot(lastDays: Int, flowWindowStart: LocalDate?): HealthSnapshot = reading.withLock {
+        if (availability() != HealthAvailability.AVAILABLE) return@withLock HealthSnapshot()
         val granted = grantedPermissions()
-        if (granted.isEmpty()) return HealthSnapshot()
+        val notAllowed = HealthConnectReads.itemPermissions.filterValues { reads -> reads.none { it in granted } }.keys
+        if (granted.isEmpty()) return@withLock HealthSnapshot(notAllowed = notAllowed)
+        val failed = linkedMapOf<String, String>()
+        failures = failed
+        try {
+            read(lastDays, flowWindowStart, granted).copy(readFailures = failed.toMap(), notAllowed = notAllowed)
+        } finally {
+            failures = null
+            currentItem = null
+        }
+    }
+
+    /** Every item she allowed, each read on its own: one that fails is noted and reads as empty, and the rest still come in. */
+    private suspend fun read(lastDays: Int, flowWindowStart: LocalDate?, granted: Set<String>): HealthSnapshot {
         val zone = clock.zone()
         val today = clock.now().atZone(zone).toLocalDate()
         val firstDay = today.minusDays(maxOf(lastDays, 1).toLong())
@@ -150,38 +186,38 @@ class HealthConnectSource internal constructor(
             if (byDay.isNotEmpty()) vitals += HealthSnapshot.VitalSeries(typeId, unit, byDay)
         }
 
-        if (has(HealthConnectReads.STEPS)) {
+        if (has(HealthConnectReads.STEPS)) item("steps") {
             daily(firstDay, today, StepsRecord.COUNT_TOTAL) { it.toDouble() }.takeIf { it.isNotEmpty() }?.let { activity["steps"] = it }
         }
-        if (has(HealthConnectReads.EXERCISE)) {
+        if (has(HealthConnectReads.EXERCISE)) item("exercise") {
             daily(firstDay, today, ExerciseSessionRecord.EXERCISE_DURATION_TOTAL) { it.toMillis() / 60_000.0 }
                 .takeIf { it.isNotEmpty() }?.let { activity["exercise"] = it }
         }
-        if (has(HealthConnectReads.HEART_RATE)) vital("heartRate", "bpm", daily(firstDay, today, HeartRateRecord.BPM_AVG) { it.toDouble() })
-        if (has(HealthConnectReads.RESTING_HEART_RATE)) vital("restingHeartRate", "bpm", daily(firstDay, today, RestingHeartRateRecord.BPM_AVG) { it.toDouble() })
-        if (has(HealthConnectReads.BLOOD_PRESSURE)) {
+        if (has(HealthConnectReads.HEART_RATE)) item("heartVitals") { vital("heartRate", "bpm", daily(firstDay, today, HeartRateRecord.BPM_AVG) { it.toDouble() }) }
+        if (has(HealthConnectReads.RESTING_HEART_RATE)) item("heartVitals") { vital("restingHeartRate", "bpm", daily(firstDay, today, RestingHeartRateRecord.BPM_AVG) { it.toDouble() }) }
+        if (has(HealthConnectReads.BLOOD_PRESSURE)) item("heartVitals") {
             vital("bloodPressureSystolic", "mmHg", daily(firstDay, today, BloodPressureRecord.SYSTOLIC_AVG) { it.inMillimetersOfMercury })
             vital("bloodPressureDiastolic", "mmHg", daily(firstDay, today, BloodPressureRecord.DIASTOLIC_AVG) { it.inMillimetersOfMercury })
         }
-        if (has(HealthConnectReads.WEIGHT)) vital("bodyMass", "kg", daily(firstDay, today, WeightRecord.WEIGHT_AVG) { it.inKilograms })
-        if (has(HealthConnectReads.ACTIVE_ENERGY)) vital("activeEnergy", "kcal", daily(firstDay, today, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL) { it.inKilocalories })
-        if (has(HealthConnectReads.FLOORS)) vital("flights", "count", daily(firstDay, today, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL) { it })
-        if (has(HealthConnectReads.DISTANCE)) vital("distance", "km", daily(firstDay, today, DistanceRecord.DISTANCE_TOTAL) { it.inKilometers })
+        if (has(HealthConnectReads.WEIGHT)) item("bodyWeight") { vital("bodyMass", "kg", daily(firstDay, today, WeightRecord.WEIGHT_AVG) { it.inKilograms }) }
+        if (has(HealthConnectReads.ACTIVE_ENERGY)) item("activeEnergy") { vital("activeEnergy", "kcal", daily(firstDay, today, ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL) { it.inKilocalories }) }
+        if (has(HealthConnectReads.FLOORS)) item("flights") { vital("flights", "count", daily(firstDay, today, FloorsClimbedRecord.FLOORS_CLIMBED_TOTAL) { it }) }
+        if (has(HealthConnectReads.DISTANCE)) item("distance") { vital("distance", "km", daily(firstDay, today, DistanceRecord.DISTANCE_TOTAL) { it.inKilometers }) }
 
-        if (has(HealthConnectReads.HRV)) {
+        if (has(HealthConnectReads.HRV)) item("heartVitals") {
             vital("hrvRmssd", "ms", dailyMean(records(HeartRateVariabilityRmssdRecord::class, readFrom, now).map { it.time to it.heartRateVariabilityMillis }))
         }
-        if (has(HealthConnectReads.RESPIRATORY_RATE)) {
+        if (has(HealthConnectReads.RESPIRATORY_RATE)) item("heartVitals") {
             vital("respiratoryRate", "br/min", dailyMean(records(RespiratoryRateRecord::class, readFrom, now).map { it.time to it.rate }))
         }
-        if (has(HealthConnectReads.OXYGEN)) {
+        if (has(HealthConnectReads.OXYGEN)) item("heartVitals") {
             // Health Connect already gives a percentage (no x100, unlike HealthKit's fraction).
             vital("oxygenSaturation", "%", dailyMean(records(OxygenSaturationRecord::class, readFrom, now).map { it.time to it.percentage.value }))
         }
-        if (has(HealthConnectReads.BODY_TEMPERATURE)) {
+        if (has(HealthConnectReads.BODY_TEMPERATURE)) item("bodyTemperature") {
             vital("bodyTemperature", "°C", dailyMean(records(BodyTemperatureRecord::class, readFrom, now).map { it.time to it.temperature.inCelsius }))
         }
-        if (has(HealthConnectReads.SKIN_TEMPERATURE)) {
+        if (has(HealthConnectReads.SKIN_TEMPERATURE)) item("bodyTemperature") {
             // Only where Health Connect has a baseline: Keel never invents an absolute value.
             val nights = records(SkinTemperatureRecord::class, readFrom, now).mapNotNull { record ->
                 val baseline = record.baseline ?: return@mapNotNull null
@@ -191,10 +227,10 @@ class HealthConnectSource internal constructor(
             vital("wristTemperature", "°C", dailyMean(nights))
         }
 
-        val sleep = if (has(HealthConnectReads.SLEEP)) sleepByDay(readFrom, now, firstDay) else emptyMap()
+        val sleep = if (has(HealthConnectReads.SLEEP)) item("sleep", emptyMap()) { sleepByDay(readFrom, now, firstDay) } else emptyMap()
         // Null when the read failed (no access from the background, Health Connect's rate limit, a
         // dropped connection): that isn't "no periods", so nothing is reconciled against it.
-        val flow = if (has(HealthConnectReads.MENSTRUATION)) menstrualFlow(readFrom, now) else null
+        val flow = if (has(HealthConnectReads.MENSTRUATION)) item("periods", null) { menstrualFlow(readFrom, now) } else null
         return HealthSnapshot(
             sleepByDay = sleep,
             activityAmounts = activity,
@@ -270,21 +306,40 @@ class HealthConnectSource internal constructor(
         out
     }
 
-    /** A type she hasn't allowed, or a failed read, reads as empty: the sync then keeps trying later. */
+    /**
+     * A failed read (refused from the background, Health Connect's rate limit, a dropped
+     * connection, or anything else it throws) reads as empty, and is noted against the item being
+     * read for the import report: the sync then keeps trying later.
+     */
     private suspend fun <R> safely(what: String, fallback: R, block: suspend () -> R): R = try {
         block()
-    } catch (e: SecurityException) {
-        Log.w(TAG, "$what: not allowed", e) // not-copy: log
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        noteFailure(what, e)
         fallback
-    } catch (e: IllegalStateException) {
+    }
+
+    /** One item's reads; anything else that goes wrong in them (turning records into days) is noted the same way. */
+    private suspend fun <R> item(id: String, fallback: R, block: suspend () -> R): R {
+        currentItem = id
+        return try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            noteFailure(id, e)
+            fallback
+        } finally {
+            currentItem = null
+        }
+    }
+
+    private suspend fun item(id: String, block: suspend () -> Unit) = item(id, Unit, block)
+
+    private fun noteFailure(what: String, e: Exception) {
         Log.w(TAG, "$what: failed", e) // not-copy: log
-        fallback
-    } catch (e: java.io.IOException) {
-        Log.w(TAG, "$what: failed", e) // not-copy: log
-        fallback
-    } catch (e: android.os.RemoteException) {
-        Log.w(TAG, "$what: failed", e) // not-copy: log
-        fallback
+        currentItem?.let { failures?.putIfAbsent(it, e.javaClass.simpleName) }
     }
 
     companion object {

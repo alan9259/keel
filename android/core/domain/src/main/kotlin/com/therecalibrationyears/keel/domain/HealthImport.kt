@@ -25,6 +25,10 @@ data class HealthSnapshot(
      * or Keel can't read them yet, so an empty read can't be taken to mean none.
      */
     val flowWindowStart: LocalDate? = null,
+    /** Items ([HealthSyncCatalog] ids) whose read failed this time, with why; each reads as empty. */
+    val readFailures: Map<String, String> = emptyMap(),
+    /** Items she hasn't allowed in Health Connect, so nothing was read for them. */
+    val notAllowed: Set<String> = emptySet(),
 ) {
     data class VitalSeries(val typeId: String, val unit: String, val byDay: Map<LocalDate, Double>)
 
@@ -185,6 +189,51 @@ object HealthSyncCatalog {
             menstrualFlow = if (periodsOff) emptyMap() else snapshot.menstrualFlow,
             flowWindowStart = if (periodsOff) null else snapshot.flowWindowStart,
         )
+    }
+}
+
+/**
+ * What the last import read and kept, one line per [HealthSyncCatalog] item, for the Health
+ * Connect screen: so a screen with no data says why. Each item was switched off, not allowed in
+ * Health Connect, couldn't be read, or was read (with how many days had a value, which can be none).
+ */
+data class HealthImportReport(val at: Instant, val items: List<Item>, val saveFailed: Boolean = false) {
+    data class Item(val id: String, val label: String, val outcome: Outcome)
+
+    sealed interface Outcome {
+        /** Days with a value in what was read (nights, for sleep); 0 when Health Connect had none. */
+        data class Read(val days: Int) : Outcome
+        data object NotAllowed : Outcome
+        data object SwitchedOff : Outcome
+        /** The read failed; [reason] is what Health Connect threw, for a tester's screenshot. */
+        data class Failed(val reason: String) : Outcome
+    }
+
+    companion object {
+        fun of(snapshot: HealthSnapshot, disabled: Set<String>, at: Instant, saveFailed: Boolean = false) = HealthImportReport(
+            at,
+            HealthSyncCatalog.all.map { item ->
+                val outcome = when {
+                    item.id in disabled -> Outcome.SwitchedOff
+                    item.id in snapshot.notAllowed -> Outcome.NotAllowed
+                    item.id in snapshot.readFailures -> Outcome.Failed(snapshot.readFailures.getValue(item.id))
+                    else -> Outcome.Read(daysWithData(item, snapshot))
+                }
+                Item(item.id, item.label, outcome)
+            },
+            saveFailed,
+        )
+
+        private fun daysWithData(item: HealthSyncCatalog.Item, snapshot: HealthSnapshot): Int {
+            val days = mutableSetOf<LocalDate>()
+            for (id in item.activityIds) {
+                val byDay = if (id == "sleep") snapshot.sleepByDay else snapshot.activityAmounts[id].orEmpty()
+                days += byDay.filterValues { it > 0 }.keys
+            }
+            snapshot.vitals.filter { it.typeId in item.vitalTypeIds }.forEach { days += it.byDay.keys }
+            if (item.includesFlow) days += snapshot.menstrualFlow.keys
+            return days.size
+        }
     }
 }
 
