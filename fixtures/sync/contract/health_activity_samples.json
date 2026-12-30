@@ -1,0 +1,112 @@
+{
+  "about": "Rows a phone sends to health_activity_samples, in order, and the row the server keeps. Written by tools/sync/make_contract.py; never edit by hand. {owner} is her account id. The server also returns nothing else: no tombstones, no server_seq.",
+  "table": "health_activity_samples",
+  "kind": "health",
+  "cases": [
+    {
+      "name": "a new row comes back as sent",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000245401",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "activity_id": "steps",
+          "day": "2026-03-04",
+          "amount": 8123,
+          "platform": "healthConnect"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000245401",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "activity_id": "steps",
+        "day": "2026-03-04",
+        "amount": 8123,
+        "platform": "healthConnect"
+      }
+    },
+    {
+      "name": "a newer import wins and an older one is dropped",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000245402",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "activity_id": "steps",
+          "day": "2026-03-04",
+          "amount": 8123,
+          "platform": "healthConnect"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000245402",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "activity_id": "steps",
+          "day": "2026-03-04",
+          "amount": 9400,
+          "platform": "healthConnect"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000245402",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.000Z",
+          "activity_id": "steps",
+          "day": "2026-03-04",
+          "amount": 8123,
+          "platform": "healthConnect"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000245402",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "activity_id": "steps",
+        "day": "2026-03-04",
+        "amount": 9400,
+        "platform": "healthConnect"
+      }
+    },
+    {
+      "name": "an import at the same time is accepted (a retried upload)",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000245403",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "activity_id": "steps",
+          "day": "2026-03-04",
+          "amount": 8123,
+          "platform": "healthConnect"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000245403",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "activity_id": "steps",
+          "day": "2026-03-04",
+          "amount": 9400,
+          "platform": "healthConnect"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000245403",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "activity_id": "steps",
+        "day": "2026-03-04",
+        "amount": 9400,
+        "platform": "healthConnect"
+      }
+    }
+  ]
+}

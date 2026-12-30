@@ -1,0 +1,253 @@
+{
+  "about": "Rows a phone sends to cycle_entries, in order, and the row the server keeps. Written by tools/sync/make_contract.py; never edit by hand. {owner} is her account id. The server also returns server_seq, a number it assigns, which isn't compared.",
+  "table": "cycle_entries",
+  "kind": "entries",
+  "cases": [
+    {
+      "name": "a new row comes back as sent",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138501",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000138501",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": null,
+        "date": "2026-03-03T13:00:00+00:00",
+        "day": "2026-03-04",
+        "type_raw": "flow",
+        "flow_level_raw": "medium",
+        "source_raw": "manual"
+      }
+    },
+    {
+      "name": "a newer change wins and an older one is dropped",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138502",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138502",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": null,
+          "date": "2026-03-04T13:00:00.000Z",
+          "day": "2026-03-05",
+          "type_raw": "spotting",
+          "flow_level_raw": null,
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138502",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.000Z",
+          "deleted_at": null,
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000138502",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T13:00:00+00:00",
+        "day": "2026-03-05",
+        "type_raw": "spotting",
+        "flow_level_raw": null,
+        "source_raw": "manual"
+      }
+    },
+    {
+      "name": "a change at the same time is accepted (a retried upload)",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138503",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138503",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T13:00:00.000Z",
+          "day": "2026-03-05",
+          "type_raw": "spotting",
+          "flow_level_raw": null,
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000138503",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T13:00:00+00:00",
+        "day": "2026-03-05",
+        "type_raw": "spotting",
+        "flow_level_raw": null,
+        "source_raw": "manual"
+      }
+    },
+    {
+      "name": "a delete keeps the envelope and empties the rest",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138504",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138504",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": "2026-03-05T09:00:00.120Z",
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000138504",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "deleted_at": "2026-03-05T09:00:00.12+00:00",
+        "date": null,
+        "day": null,
+        "type_raw": null,
+        "flow_level_raw": null,
+        "source_raw": null
+      }
+    },
+    {
+      "name": "undoing a delete fills the row again",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138505",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138505",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": "2026-03-05T09:00:00.120Z",
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138505",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-06T23:59:59.999Z",
+          "deleted_at": null,
+          "date": "2026-03-04T13:00:00.000Z",
+          "day": "2026-03-05",
+          "type_raw": "spotting",
+          "flow_level_raw": null,
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000138505",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-06T23:59:59.999+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T13:00:00+00:00",
+        "day": "2026-03-05",
+        "type_raw": "spotting",
+        "flow_level_raw": null,
+        "source_raw": "manual"
+      }
+    },
+    {
+      "name": "a row deleted before it was ever uploaded arrives empty",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000138506",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": "2026-03-04T05:06:07.891Z",
+          "date": "2026-03-03T13:00:00.000Z",
+          "day": "2026-03-04",
+          "type_raw": "flow",
+          "flow_level_raw": "medium",
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000138506",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": "2026-03-04T05:06:07.891+00:00",
+        "date": null,
+        "day": null,
+        "type_raw": null,
+        "flow_level_raw": null,
+        "source_raw": null
+      }
+    }
+  ]
+}

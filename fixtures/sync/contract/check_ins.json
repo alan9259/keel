@@ -1,0 +1,253 @@
+{
+  "about": "Rows a phone sends to check_ins, in order, and the row the server keeps. Written by tools/sync/make_contract.py; never edit by hand. {owner} is her account id. The server also returns server_seq, a number it assigns, which isn't compared.",
+  "table": "check_ins",
+  "kind": "entries",
+  "cases": [
+    {
+      "name": "a new row comes back as sent",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093501",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000093501",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T05:06:07.891+00:00",
+        "mood_raw": "good",
+        "energy": 70,
+        "notes": "Slept well",
+        "alcohol_count": 1
+      }
+    },
+    {
+      "name": "a newer change wins and an older one is dropped",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093502",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093502",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": null,
+          "date": "2026-03-04T21:00:00.001Z",
+          "mood_raw": "low",
+          "energy": 20,
+          "notes": "Hot flushes overnight",
+          "alcohol_count": 0
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093502",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.000Z",
+          "deleted_at": null,
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000093502",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T21:00:00.001+00:00",
+        "mood_raw": "low",
+        "energy": 20,
+        "notes": "Hot flushes overnight",
+        "alcohol_count": 0
+      }
+    },
+    {
+      "name": "a change at the same time is accepted (a retried upload)",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093503",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093503",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T21:00:00.001Z",
+          "mood_raw": "low",
+          "energy": 20,
+          "notes": "Hot flushes overnight",
+          "alcohol_count": 0
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000093503",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T21:00:00.001+00:00",
+        "mood_raw": "low",
+        "energy": 20,
+        "notes": "Hot flushes overnight",
+        "alcohol_count": 0
+      }
+    },
+    {
+      "name": "a delete keeps the envelope and empties the rest",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093504",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093504",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": "2026-03-05T09:00:00.120Z",
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000093504",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "deleted_at": "2026-03-05T09:00:00.12+00:00",
+        "date": null,
+        "mood_raw": null,
+        "energy": null,
+        "notes": null,
+        "alcohol_count": null
+      }
+    },
+    {
+      "name": "undoing a delete fills the row again",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093505",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093505",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": "2026-03-05T09:00:00.120Z",
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093505",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-06T23:59:59.999Z",
+          "deleted_at": null,
+          "date": "2026-03-04T21:00:00.001Z",
+          "mood_raw": "low",
+          "energy": 20,
+          "notes": "Hot flushes overnight",
+          "alcohol_count": 0
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000093505",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-06T23:59:59.999+00:00",
+        "deleted_at": null,
+        "date": "2026-03-04T21:00:00.001+00:00",
+        "mood_raw": "low",
+        "energy": 20,
+        "notes": "Hot flushes overnight",
+        "alcohol_count": 0
+      }
+    },
+    {
+      "name": "a row deleted before it was ever uploaded arrives empty",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000093506",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": "2026-03-04T05:06:07.891Z",
+          "date": "2026-03-04T05:06:07.891Z",
+          "mood_raw": "good",
+          "energy": 70,
+          "notes": "Slept well",
+          "alcohol_count": 1
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000093506",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": "2026-03-04T05:06:07.891+00:00",
+        "date": null,
+        "mood_raw": null,
+        "energy": null,
+        "notes": null,
+        "alcohol_count": null
+      }
+    }
+  ]
+}

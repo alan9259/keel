@@ -1,0 +1,121 @@
+{
+  "about": "Rows a phone sends to health_samples, in order, and the row the server keeps. Written by tools/sync/make_contract.py; never edit by hand. {owner} is her account id. The server also returns nothing else: no tombstones, no server_seq.",
+  "table": "health_samples",
+  "kind": "health",
+  "cases": [
+    {
+      "name": "a new row comes back as sent",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000148201",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "type_id": "restingHeartRate",
+          "day": "2026-03-04",
+          "value": 61.5,
+          "unit": "bpm",
+          "platform": "appleHealth"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000148201",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "type_id": "restingHeartRate",
+        "day": "2026-03-04",
+        "value": 61.5,
+        "unit": "bpm",
+        "platform": "appleHealth"
+      }
+    },
+    {
+      "name": "a newer import wins and an older one is dropped",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000148202",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "type_id": "restingHeartRate",
+          "day": "2026-03-04",
+          "value": 61.5,
+          "unit": "bpm",
+          "platform": "appleHealth"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000148202",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "type_id": "restingHeartRate",
+          "day": "2026-03-04",
+          "value": 58,
+          "unit": "bpm",
+          "platform": "appleHealth"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000148202",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.000Z",
+          "type_id": "restingHeartRate",
+          "day": "2026-03-04",
+          "value": 61.5,
+          "unit": "bpm",
+          "platform": "appleHealth"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000148202",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "type_id": "restingHeartRate",
+        "day": "2026-03-04",
+        "value": 58,
+        "unit": "bpm",
+        "platform": "appleHealth"
+      }
+    },
+    {
+      "name": "an import at the same time is accepted (a retried upload)",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000148203",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "type_id": "restingHeartRate",
+          "day": "2026-03-04",
+          "value": 61.5,
+          "unit": "bpm",
+          "platform": "appleHealth"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000148203",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "type_id": "restingHeartRate",
+          "day": "2026-03-04",
+          "value": 58,
+          "unit": "bpm",
+          "platform": "appleHealth"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000148203",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "type_id": "restingHeartRate",
+        "day": "2026-03-04",
+        "value": 58,
+        "unit": "bpm",
+        "platform": "appleHealth"
+      }
+    }
+  ]
+}

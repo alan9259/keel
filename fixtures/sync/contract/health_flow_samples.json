@@ -1,0 +1,103 @@
+{
+  "about": "Rows a phone sends to health_flow_samples, in order, and the row the server keeps. Written by tools/sync/make_contract.py; never edit by hand. {owner} is her account id. The server also returns nothing else: no tombstones, no server_seq.",
+  "table": "health_flow_samples",
+  "kind": "health",
+  "cases": [
+    {
+      "name": "a new row comes back as sent",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000201701",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "day": "2026-03-04",
+          "flow_raw": "light",
+          "platform": "appleHealth"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000201701",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "day": "2026-03-04",
+        "flow_raw": "light",
+        "platform": "appleHealth"
+      }
+    },
+    {
+      "name": "a newer import wins and an older one is dropped",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000201702",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "day": "2026-03-04",
+          "flow_raw": "light",
+          "platform": "appleHealth"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000201702",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "day": "2026-03-04",
+          "flow_raw": "heavy",
+          "platform": "appleHealth"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000201702",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.000Z",
+          "day": "2026-03-04",
+          "flow_raw": "light",
+          "platform": "appleHealth"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000201702",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "day": "2026-03-04",
+        "flow_raw": "heavy",
+        "platform": "appleHealth"
+      }
+    },
+    {
+      "name": "an import at the same time is accepted (a retried upload)",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000201703",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "day": "2026-03-04",
+          "flow_raw": "light",
+          "platform": "appleHealth"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000201703",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "day": "2026-03-04",
+          "flow_raw": "heavy",
+          "platform": "appleHealth"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000201703",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "day": "2026-03-04",
+        "flow_raw": "heavy",
+        "platform": "appleHealth"
+      }
+    }
+  ]
+}

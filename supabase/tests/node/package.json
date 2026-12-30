@@ -1,0 +1,12 @@
+{
+  "name": "keel-supabase-tests",
+  "private": true,
+  "description": "Keel's Supabase test runners against the dev project: pgTAP over a direct connection, and the two-connection tests (docs/supabase-migration-plan.md, P0 and P2).",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "pg": "8.23.1"
+  }
+}

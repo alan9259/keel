@@ -20,3 +20,6 @@ Config/.secrets/
 # CloudKit management/user tokens
 *.token
 cloudkit/*.token
+
+# Node packages for the Supabase test scripts (supabase/tests/node)
+node_modules/

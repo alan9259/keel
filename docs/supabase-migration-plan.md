@@ -1141,7 +1141,7 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
 | Need | Today | Needed by |
 |---|---|---|
 | The Supabase connection (Management API) | Connected and limited to the dev project (checked 28 Dec 2026: `Keel`, running, Postgres 17). pgTAP 1.3.3 enabled on dev on 30 Dec 2026 (P0 spike). It applies migrations, runs SQL and the pgTAP tests, checks advisors and deploys Edge Functions, so no CLI is needed | P0 spike, P2 to P4 |
-| Where the tests run | **The hosted dev project, no local stack (owner, 28 Dec 2026)**: no container engine or CLI to install. The tests share the dev database, so each undoes its own changes (pgTAP runs in a transaction that rolls back) and uses test accounts only. The connection returns only a script's last result, and pgTAP 1.3.3 keeps only counts, so the tests are test functions run by `runtests()`, which returns every line in one result (P0 spike). The two-connection test needs a direct database connection: a Node script (Node 20 is installed) with the database password | P0 spike, P2 to P4 |
+| Where the tests run | **The hosted dev project, no local stack (owner, 28 Dec 2026)**: no container engine or CLI to install. The tests share the dev database, so each undoes its own changes (pgTAP runs in a transaction that rolls back) and uses test accounts only. The connection returns only a script's last result, and pgTAP 1.3.3 keeps only counts, so the tests are test functions run by `runtests()`, which returns every line in one result (P0 spike). Since 30 Dec 2026 the test scripts run over the direct connection (`supabase/tests/node/pgtap.mjs`, the owner's choice), which doesn't ask the owner to confirm each run The two-connection test needs a direct database connection: a Node script (Node 20 is installed) with the database password | P0 spike, P2 to P4 |
 | Stores from shipped builds (L3) | No git tags. Build-number commits: iOS 53 `72173df` to 61 `125b43d` (there was no 58); Android versionCode 2 `f6210c7` to 6 `2771810`. Android's Room schemas haven't changed since 23 Oct, before versionCode 2, so its fixtures differ in data, not schema. iOS has had `KeelSchemaV1` with an empty `KeelMigrationPlan` since the first commit. Old builds on both platforms have backup and restore, but no way to restore without tapping | P1h |
 | Apps reaching dev | HTTPS to the dev project's address, so no cleartext or App Transport Security exception. Android debug and internal builds need `INTERNET`; release builds don't get it until P5. Supabase's built-in email sender has tight limits, so test accounts are created already confirmed | P0 spike, P3c, P4 |
 | Real phones | An iPhone and an Android phone. Nothing on Android has been checked on a real phone yet (P1a was emulator only) | P1 exit, P3c, P4, P5 |
@@ -1166,8 +1166,7 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
     emulator (a debug build). The release bundle still has no `INTERNET`.
   - The two-connection script connects with the database password.
 
-**Tooling spike outcome (30 Dec 2026): four of the five pass; the two-connection script waits for
-the database password.**
+**Tooling spike outcome (30 Dec 2026): all five pass.**
 - **The connection** sees one project, `Keel` (Sydney, Postgres 17.12), so nothing it does can
   reach prod.
 - **pgTAP:**
@@ -1205,11 +1204,16 @@ the database password.**
     of type event_trigger"), and outside a `create table` it has nothing to act on.
   - For P2: revoke `EXECUTE` on it from `anon` and `authenticated`. Prod may not have it, so the
     migration checks first. P2's migrations switch RLS on themselves rather than relying on it.
+- **Two connections at once** (`supabase/tests/node/connect.mjs`, Node with `pg` 8.23.1
+  pinned): two separate database sessions open together, as `postgres`, with the password from
+  `~/.keel/supabase-dev.env` (owner-only, outside the repo; the script never prints it).
+  - Through Supabase's shared pooler in session mode, which keeps one database session per
+    connection. The direct address is IPv6 only on the Free plan, and this Mac has no IPv6
+    address.
+  - TLS 1.3 from the Mac to the pooler, with the certificate checked against Supabase's published
+    root CA (`prod-ca-2021.crt`, committed beside the script).
 - **Tests:** iOS 505 and Android 888 pass; Android `check` passes.
-- **Still open:**
-  - The two-connection script, once the database password is in `~/.keel/supabase-dev.env`,
-    outside the repo.
-  - The owner's check that Confirm email is on.
+- **Still open:** the owner's check that Confirm email is on.
 - **Not verified:** real phones reaching dev (P3c).
 
 **P1: migration-ready release (no networking; ships as a normal update on both platforms)**
@@ -1380,7 +1384,8 @@ first change lands.
   - Not covered: iOS builds before 50, which belonged to the old developer account's app ID and
     can't update into this app.
 
-**P2: backend (no app changes)**
+**P2: backend (no app changes): built and passing on dev, 30 Dec 2026 (outcome below); waits on
+the owner's Confirm email check**
 - Doesn't ship on its own (owner, 28 Dec 2026): nothing uses the server until P3c, and nobody
   but testers until P5.
 - The `supabase/` project; migrations for §3's tables, the health tables included (§10); RLS,
@@ -1421,6 +1426,59 @@ first change lands.
     advisors are clean (a warning that can't be fixed on the Free plan is written down, with
     why).
   - Both app suites are unchanged from the P1 baseline.
+
+**P2 outcome (30 Dec 2026).**
+- **What's on dev:** migration `20261230130012_sync_schema` (`supabase/migrations/`), applied
+  through the Supabase connection; dev's recorded copy has the same checksum as the file. The
+  `delete-account` function, deployed with `verify_jwt` on. pgTAP 1.3.3 (dev only, P0).
+- **Choices made while building it** (each in the migration's comments and `supabase/README.md`):
+  - Columns are the apps' field names in snake_case, so each app maps them with one rule.
+  - Every column but the envelope is nullable, and nothing checks enum-like values.
+  - No foreign keys between her tables: uploads come in any order, and a check-in's symptom can
+    be a built-in, which has no row.
+  - `app_config` starts with sync off and 1.1.0; the owner turns sync on for each project.
+  - Health rows name their platform `appleHealth` or `healthConnect`.
+  - Not on the server: `appleUserID` (the account knows her Apple sign-in) and the phone's own
+    state (P1d). `tracking_start_date` is on her profile.
+  - The write trigger is a security definer function in `private`, so the Data API's roles need
+    no access to the change cursor. Nothing can call it directly.
+- **Gate:**
+  - **Fails first:** against dev's empty schema, 44 of the 45 tests failed. The one that passed
+    checks `app_config`'s starting values only on a fresh schema, and says so. One test passed
+    vacuously at first (every timestamp is `timestamptz(3)`, with no tables to check); it now
+    also requires all 13 tables to have one.
+  - **pgTAP: 45 tests, 496 checks, all pass,** from an empty schema with the migration applied in
+    the same rolled-back transaction, and again against dev as applied. They cover every bullet
+    above for all 12 tables, the 12 contract fixtures (63 cases: rows in, the row kept), the
+    counts, `app_config`, deleting her auth user, grants, policies, indexes and the private schema.
+  - **Two connections (`supabase/tests/node/cursor.mjs`), 7 checks pass:** a second write for the
+    same account waits on its advisory lock while the first is open; a pull meanwhile sees
+    neither row; the late commit's neighbour gets a later `server_seq`; the pull from the same
+    cursor then gets both, in order; another account's write doesn't wait.
+  - **HTTP (`supabase/tests/api.mjs`), 105 checks pass:** every table refuses signed-out reads and
+    writes; `app_config` reads signed out; the private schema isn't exposed; she writes, reads
+    back to the millisecond, and an older change is dropped (the Data API answers 200 and
+    nothing); she can't delete her entries and can delete her health rows; the counts; 1,001
+    check-ins upload in one request and a pull returns 1,000 (max rows); `delete-account`
+    refuses no credentials and the publishable key alone, deletes her, leaves every table empty
+    for her old session, which can't write any more, and the account can't sign in.
+  - **Advisors:** security clean (the P0 warnings went with `rls_auto_enable`'s grants).
+    Performance: one INFO, "unused index", for the nine pull indexes; nothing pulls until P3.
+  - **Dev left clean** after every run: no test schema, accounts, sessions, rows or locks.
+  - **Apps:** P2 changed neither. iOS stays at 505. Android is at 905 for a separate change the
+    same day (Health Connect's import report), not P2.
+- **How tests run (owner, 30 Dec 2026):** through a direct connection to dev
+  (`supabase/tests/node/pgtap.mjs`), which refuses any script that doesn't roll back. The
+  Supabase connection asks the owner to confirm each test run, because the tests check that some
+  deletes are refused. Test accounts are made already confirmed, by SQL, and deleted after.
+- **For P3** (from the contract fixtures and the HTTP checks): an app sends whole rows, with
+  timestamps in UTC to three decimals; uuid columns come back in lower case, and text that holds
+  an id (a dose's `slot`) exactly as sent; a 200 with nothing means the server kept a newer row.
+- **Not verified:**
+  - The cursor test wasn't seen failing: running it against a trigger without the lock would
+    mean changing dev's live trigger. Its first check fails without the lock by construction.
+  - Confirm email: the owner's dashboard check is still to do (it's the default).
+  - Prod: nothing there until P5.
 
 **P3a: iOS sync engine (no network)**
 - The `SyncMode` state machine.

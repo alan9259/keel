@@ -1,0 +1,235 @@
+{
+  "about": "Rows a phone sends to check_in_symptoms, in order, and the row the server keeps. Written by tools/sync/make_contract.py; never edit by hand. {owner} is her account id. The server also returns server_seq, a number it assigns, which isn't compared.",
+  "table": "check_in_symptoms",
+  "kind": "entries",
+  "cases": [
+    {
+      "name": "a new row comes back as sent",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182301",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000182301",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": null,
+        "check_in_id": "3f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c01",
+        "symptom_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c02",
+        "severity": 2,
+        "source_raw": "manual"
+      }
+    },
+    {
+      "name": "a newer change wins and an older one is dropped",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182302",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182302",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C03",
+          "symptom_id": null,
+          "severity": 3,
+          "source_raw": "healthKit"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182302",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.000Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000182302",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "deleted_at": null,
+        "check_in_id": "3f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c03",
+        "symptom_id": null,
+        "severity": 3,
+        "source_raw": "healthKit"
+      }
+    },
+    {
+      "name": "a change at the same time is accepted (a retried upload)",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182303",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182303",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C03",
+          "symptom_id": null,
+          "severity": 3,
+          "source_raw": "healthKit"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000182303",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": null,
+        "check_in_id": "3f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c03",
+        "symptom_id": null,
+        "severity": 3,
+        "source_raw": "healthKit"
+      }
+    },
+    {
+      "name": "a delete keeps the envelope and empties the rest",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182304",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182304",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": "2026-03-05T09:00:00.120Z",
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000182304",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-05T09:00:00.12+00:00",
+        "deleted_at": "2026-03-05T09:00:00.12+00:00",
+        "check_in_id": null,
+        "symptom_id": null,
+        "severity": null,
+        "source_raw": null
+      }
+    },
+    {
+      "name": "undoing a delete fills the row again",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182305",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182305",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-05T09:00:00.120Z",
+          "deleted_at": "2026-03-05T09:00:00.120Z",
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        },
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182305",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-06T23:59:59.999Z",
+          "deleted_at": null,
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C03",
+          "symptom_id": null,
+          "severity": 3,
+          "source_raw": "healthKit"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000182305",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-06T23:59:59.999+00:00",
+        "deleted_at": null,
+        "check_in_id": "3f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c03",
+        "symptom_id": null,
+        "severity": 3,
+        "source_raw": "healthKit"
+      }
+    },
+    {
+      "name": "a row deleted before it was ever uploaded arrives empty",
+      "writes": [
+        {
+          "id": "C0FFEE00-0000-4000-8000-000000182306",
+          "owner_id": "{owner}",
+          "created_at": "2026-03-04T05:06:07.891Z",
+          "updated_at": "2026-03-04T05:06:07.891Z",
+          "deleted_at": "2026-03-04T05:06:07.891Z",
+          "check_in_id": "3F1C2B9E-0A4D-4C55-9B1E-2D6F7A8B9C01",
+          "symptom_id": "9A8B7C6D-5E4F-4A3B-8C2D-1E0F9A8B7C02",
+          "severity": 2,
+          "source_raw": "manual"
+        }
+      ],
+      "stored": {
+        "id": "c0ffee00-0000-4000-8000-000000182306",
+        "owner_id": "{owner}",
+        "created_at": "2026-03-04T05:06:07.891+00:00",
+        "updated_at": "2026-03-04T05:06:07.891+00:00",
+        "deleted_at": "2026-03-04T05:06:07.891+00:00",
+        "check_in_id": null,
+        "symptom_id": null,
+        "severity": null,
+        "source_raw": null
+      }
+    }
+  ]
+}
