@@ -2,6 +2,9 @@
 <!-- Debug builds only: lets the uitHealthSeed probe write a known week into Health Connect.
      The shipping app reads only (src/main manifests). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The uitDevPing probe reaches the Supabase dev project (plan P0). Release builds have no
+         INTERNET until P5. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.health.WRITE_STEPS" />
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_SLEEP" />

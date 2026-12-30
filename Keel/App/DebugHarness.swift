@@ -678,6 +678,33 @@ enum DebugHarness {
             print("KEEL_SUPPORTREGION tz=\(TimeZone.current.identifier) region=\(Locale.current.region?.identifier ?? "nil") current=[\(cur)] enNZ+Brisbane=[\(forced)]")
             fflush(stdout)
         }
+
+        if args.contains("-uitDevPing") {
+            runDevPing()
+        }
+    }
+
+    /// `-uitDevPing`: the P0 tooling spike's check that the app reaches the Supabase dev project
+    /// over HTTPS (docs/supabase-migration-plan.md, 13.2). Asks Auth's health check and a REST
+    /// table path with the project's publishable key and prints what came back, as KEEL_DEVPING.
+    /// Dev only: the address and key move into build settings at P3c.
+    private static func runDevPing() {
+        let base = "https://fvhivsajpszuoxhatquy.supabase.co"
+        let key = "sb_publishable_F-zvynoPCzCAAf2yHzu4lQ_dCq-3DsU"   // publishable: made to ship in apps
+        Task {
+            for path in ["auth/v1/health", "rest/v1/app_config?select=*"] {
+                var request = URLRequest(url: URL(string: "\(base)/\(path)")!)
+                request.setValue(key, forHTTPHeaderField: "apikey")
+                do {
+                    let (data, response) = try await URLSession.shared.data(for: request)
+                    let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                    print("KEEL_DEVPING \(path) status=\(status) body=\(String(decoding: data.prefix(160), as: UTF8.self))")
+                } catch {
+                    print("KEEL_DEVPING \(path) error=\(error.localizedDescription)")
+                }
+                fflush(stdout)
+            }
+        }
     }
 
     /// Schedules every lifestyle reminder, waits for any deferred async work, then

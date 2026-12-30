@@ -36,6 +36,8 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
  *   uitStoreRecovery <why>   preview "Keel can't open your entries" (low_storage or could_not_open)
  *                            without touching her databases; Try again or Start fresh leaves it
+ *   uitDevPing true          ask the Supabase dev project over HTTPS, logging KEEL_DEVPING lines
+ *                            (iOS -uitDevPing; plan P0 tooling spike)
  *
  * Never compiled into release builds (see src/release).
  */
@@ -100,7 +102,7 @@ object DebugHarness {
         reviewAskedThisVersion = intent.getBooleanExtra("uitReviewAskedThisVersion", false)
         gpInitialStep = intent.getStringExtra("uitGPStep")?.let { raw -> GPSummaryStep.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
         activitiesPeriod = intent.getStringExtra("uitActivitiesPeriod")?.let { raw -> ActivityPeriod.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
-        seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt")
+        seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt", "uitDevPing")
             .filter { intent.getBooleanExtra(it, false) }
     }
 
@@ -126,6 +128,7 @@ object DebugHarness {
                 "uitHealthSeed" -> DebugHealth(container).seed()
                 "uitHealthProbe" -> DebugHealth(container).probe()
                 "uitReviewPrompt" -> s.reviewPrompt(reviewAskedThisVersion)
+                "uitDevPing" -> DebugDevPing.ping()
             }
         }
         seeds = emptyList() // once per launch, not again on recreation

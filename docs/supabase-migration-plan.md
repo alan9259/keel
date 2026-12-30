@@ -1140,8 +1140,8 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
 
 | Need | Today | Needed by |
 |---|---|---|
-| The Supabase connection (Management API) | Connected and limited to the dev project (checked 28 Dec 2026: `Keel`, running, Postgres 17; pgTAP 1.3.3 available, not yet enabled). It applies migrations, runs SQL and the pgTAP tests, checks advisors and deploys Edge Functions, so no CLI is needed | P0 spike, P2 to P4 |
-| Where the tests run | **The hosted dev project, no local stack (owner, 28 Dec 2026)**: no container engine or CLI to install. The tests share the dev database, so each undoes its own changes (pgTAP runs in a transaction that rolls back) and uses test accounts only. The two-connection test needs a direct database connection: a Node script (Node 20 is installed) with the database password | P0 spike, P2 to P4 |
+| The Supabase connection (Management API) | Connected and limited to the dev project (checked 28 Dec 2026: `Keel`, running, Postgres 17). pgTAP 1.3.3 enabled on dev on 30 Dec 2026 (P0 spike). It applies migrations, runs SQL and the pgTAP tests, checks advisors and deploys Edge Functions, so no CLI is needed | P0 spike, P2 to P4 |
+| Where the tests run | **The hosted dev project, no local stack (owner, 28 Dec 2026)**: no container engine or CLI to install. The tests share the dev database, so each undoes its own changes (pgTAP runs in a transaction that rolls back) and uses test accounts only. The connection returns only a script's last result, and pgTAP 1.3.3 keeps only counts, so the tests are test functions run by `runtests()`, which returns every line in one result (P0 spike). The two-connection test needs a direct database connection: a Node script (Node 20 is installed) with the database password | P0 spike, P2 to P4 |
 | Stores from shipped builds (L3) | No git tags. Build-number commits: iOS 53 `72173df` to 61 `125b43d` (there was no 58); Android versionCode 2 `f6210c7` to 6 `2771810`. Android's Room schemas haven't changed since 23 Oct, before versionCode 2, so its fixtures differ in data, not schema. iOS has had `KeelSchemaV1` with an empty `KeelMigrationPlan` since the first commit. Old builds on both platforms have backup and restore, but no way to restore without tapping | P1h |
 | Apps reaching dev | HTTPS to the dev project's address, so no cleartext or App Transport Security exception. Android debug and internal builds need `INTERNET`; release builds don't get it until P5. Supabase's built-in email sender has tight limits, so test accounts are created already confirmed | P0 spike, P3c, P4 |
 | Real phones | An iPhone and an Android phone. Nothing on Android has been checked on a real phone yet (P1a was emulator only) | P1 exit, P3c, P4, P5 |
@@ -1165,6 +1165,52 @@ Where a behaviour exists on both platforms, its tests share names and fixtures, 
   - The REST endpoint answers from the Mac, from the iOS simulator (a DEBUG probe) and from the
     emulator (a debug build). The release bundle still has no `INTERNET`.
   - The two-connection script connects with the database password.
+
+**Tooling spike outcome (30 Dec 2026): four of the five pass; the two-connection script waits for
+the database password.**
+- **The connection** sees one project, `Keel` (Sydney, Postgres 17.12), so nothing it does can
+  reach prod.
+- **pgTAP:**
+  - Enabled in the `extensions` schema on dev. It's not a migration: prod doesn't need it, and
+    P2's `supabase/README.md` records it.
+  - A plain pgTAP script shows one line through the connection, so the tests are written as test
+    functions that `runtests()` runs, in a transaction that rolls back.
+  - Seen both ways. The passing test came back `ok`. The deliberately wrong one came back
+    `not ok 2` with "have: 2, want: 3" and "Looks like you failed 1 test of 2".
+  - Nothing was left on dev.
+- **A test account created already confirmed:**
+  - Made by SQL in `auth.users` and `auth.identities`, with its email confirmed, so no email was
+    sent.
+  - Signing in through the Auth API from the Mac returned 200 and a session (one hour, with a
+    refresh token). `/auth/v1/user` with that session returned the same account, role
+    `authenticated`. A wrong password got 400 `invalid_credentials`.
+  - The account was removed afterwards. P2 keeps the SQL as a test helper for P3c's accounts.
+- **REST, from three places:**
+  - From the Mac, Auth's health check answered 200 (GoTrue v2.201.0). PostgREST answered a table
+    path with 404 `PGRST205`, because there are no tables until P2.
+  - The REST root refuses publishable keys (`UNAUTHORIZED_INVALID_API_KEY_TYPE`) and needs a
+    secret key, so the probes don't ask it.
+  - The iOS simulator (`-uitDevPing`, DEBUG) and the emulator (`uitDevPing`, a debug build) got the
+    same two answers. Android's `INTERNET` is in the debug manifest only.
+- **Release builds unchanged:**
+  - Android: the release APK (1.1.0, versionCode 7) has the same 26 permissions, no `INTERNET`,
+    and no dev address in its code. The debug APK has both. The 1.1.0 bundle from 23 Dec wasn't
+    rebuilt.
+  - iOS: a clean Release build has neither the dev address nor the probe; Debug has both.
+- **Advisors:**
+  - Performance: clean.
+  - Security: two warnings, both about `public.rls_auto_enable()`. It's Supabase's event trigger
+    that switches RLS on for each new table in `public`, made with the project. It's a security
+    definer function that anyone can execute. Called over REST, it errors ("cannot display a value
+    of type event_trigger"), and outside a `create table` it has nothing to act on.
+  - For P2: revoke `EXECUTE` on it from `anon` and `authenticated`. Prod may not have it, so the
+    migration checks first. P2's migrations switch RLS on themselves rather than relying on it.
+- **Tests:** iOS 505 and Android 888 pass; Android `check` passes.
+- **Still open:**
+  - The two-connection script, once the database password is in `~/.keel/supabase-dev.env`,
+    outside the repo.
+  - The owner's check that Confirm email is on.
+- **Not verified:** real phones reaching dev (P3c).
 
 **P1: migration-ready release (no networking; ships as a normal update on both platforms)**
 
