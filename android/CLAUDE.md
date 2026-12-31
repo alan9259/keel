@@ -98,6 +98,11 @@ adb exec-out screencap -p > shot.png
   (`AppearanceScreens.kt`), Profile, About, Connect and Get support (`InfoScreens.kt`), Your
   privacy (`YourPrivacyScreen` showing `PrivacySummary.android`: the owner's iOS text where it is true on Android, each change awaiting sign-off in `platform-substitutions.json`), Reminders, and `rememberNotificationAccess`, the notification
   permission gate shared with Home's "Gentle reminders" and the push switch.
+- `core/sync` (Android library; Supabase plan P3b): the sync seam's backend-neutral half, ported
+  from iOS `Keel/Persistence/Sync`: the server's tables (`SyncTables`), the wire (`SyncWire`,
+  `SyncTime`), `SyncMode`, the `SyncProvider` interface, `HealthUploadQueue`. The fake server and
+  provider are in its `src/debug`. The engine, applier and `OwnershipMigration` are core/data
+  `data/sync/` (only core/data writes her records), over `SyncDao`.
 - `core/platform`: device services: `HealthConnectSource` (the read-only Health Connect reader
   behind the domain's `HealthDataSource`; `HealthConnectReads` is the permission list the
   manifest must match), `HealthConnectPermissions` (Health Connect's permission screen and
@@ -229,6 +234,16 @@ create_account, pathway, health, ready). For a truly fresh start:
 - **Files on an emulator:** `adb push` into `/sdcard/Download/` doesn't index the file; the
   picker shows it under its side menu's Downloads (or run
   `adb shell content call --method scan_volume --uri content://media --arg external_primary`).
+- **Sync (Supabase plan P3b).** Local-only until she chooses to back up (no sign-in screen until
+  P3c), and release builds have no backend at all: `AppContainer` builds `SyncEngine` with
+  `DebugSync.providerFactory()` (the fake in debug, null in release). New rows take the container's
+  `owner` (her account while she syncs), never `identity.ownerId` (`WritePathGuardTests`).
+  `device_state` is written field by field (`DeviceStateDao`'s updates): the engine and onboarding
+  write it at the same time. Ids on the wire are upper case on the phone, lower case on the server.
+  `SyncWorker` runs passes (WorkManager). `--ez uitSyncProbe true [--es uitSyncProbeRestore <path>]`
+  signs a debug build in to the fake, runs one pass and logs `KEEL_SYNCPROBE` counts, then stops
+  syncing. `./gradlew :app:testDebugUnitTest -Pkeel.syncFake=true` runs the app's tests again with
+  every launch signed in to the fake (plan §13.1, L1 twice).
 - **"Delete all my data"** (`KeelAppController.eraseAllData`) wipes every table with
   `clearAllTables` (both databases), so a new table is covered automatically; anything Keel keeps outside the
   database (a DataStore key, a file, an alarm, a Keystore key, databases set aside by Start fresh)

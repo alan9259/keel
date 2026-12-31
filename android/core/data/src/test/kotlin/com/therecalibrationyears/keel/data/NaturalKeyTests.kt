@@ -77,6 +77,13 @@ class NaturalKeyTests {
         val profile = f.getJSONObject("profile") // her profile (P1d, R12)
         assertEquals("user-profile", profile.getString("key"))
         assertEquals(profile.getString("id"), NaturalKeys.PROFILE_ID)
+        // Health imports (P3b): measure, day and platform, Apple Health's and Health Connect's apart.
+        each("healthSamples") { assertEquals(it.getString("id"), NaturalKeys.healthSampleId(it.getString("typeID"), it.getString("day"), it.getString("platform"))) }
+        each("healthActivitySamples") { assertEquals(it.getString("id"), NaturalKeys.healthActivitySampleId(it.getString("activityID"), it.getString("day"), it.getString("platform"))) }
+        each("healthFlowSamples") { assertEquals(it.getString("id"), NaturalKeys.healthFlowSampleId(it.getString("day"), it.getString("platform"))) }
+        assertEquals(3, f.getJSONArray("healthSamples").length())
+        val platforms = (0 until f.getJSONArray("healthSamples").length()).map { f.getJSONArray("healthSamples").getJSONObject(it).getString("platform") }.toSet()
+        assertEquals(setOf(NaturalKeys.APPLE_HEALTH_PLATFORM, NaturalKeys.HEALTH_CONNECT_PLATFORM), platforms)
     }
 
     @Test fun onlyIdsMadeFromAKeyAreNameBased() {

@@ -91,3 +91,9 @@ dependencies {
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.work.testing)
 }
+
+// `-Pkeel.syncFake=true` runs the app's tests again with every launch signed in to the fake sync
+// server (plan P3b, §13.1: L1 twice; iOS `KEEL_SYNC_FAKE`).
+tasks.withType<Test>().configureEach {
+    systemProperty("keel.syncFake", providers.gradleProperty("keel.syncFake").getOrElse("false"))
+}

@@ -101,14 +101,12 @@ class UserRepository(
 
     /** Her Connect (or Disconnect) for Health Connect on this phone. Not her profile's, so it doesn't mark it for upload. */
     suspend fun setHealthConnected(connected: Boolean) = writes.withLock {
-        deviceState.upsert((deviceState.get() ?: DeviceStateEntity()).copy(healthConnected = connected))
+        deviceState.setHealthConnected(connected)
     }
 
     /** Record that she finished onboarding on this phone; keeps the first date. */
     suspend fun markOnboardingCompleted(at: Instant = clock.now()) = writes.withLock {
-        val state = deviceState.get() ?: DeviceStateEntity()
-        if (state.onboardingCompletedAt != null) return@withLock
-        deviceState.upsert(state.copy(onboardingCompletedAt = at))
+        deviceState.markOnboarded(at)
     }
 
     private suspend fun newProfile(firstName: String, now: Instant) = UserProfileEntity(

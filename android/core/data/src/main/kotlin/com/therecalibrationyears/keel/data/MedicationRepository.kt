@@ -231,7 +231,8 @@ class MedicationRepository(
                 val start = EntryDays.start(day, clock.zone())
                 val earlier = dao.logById(id)
                 dao.upsertLog(
-                    earlier?.copy(date = start, day = day.toString(), taken = true, medicationID = medication.id, deletedAt = null, updatedAt = now, syncStatusRaw = PENDING)
+                    // Every column, the key's too: a dose first seen here as another phone's removal came empty (plan §10).
+                    earlier?.copy(date = start, day = day.toString(), slot = slot, taken = true, medicationID = medication.id, deletedAt = null, updatedAt = now, syncStatusRaw = PENDING)
                         ?: MedicationLogEntity(
                             id = id, date = start, day = day.toString(), slot = slot, taken = true, medicationID = medication.id,
                             ownerID = ownerId(), createdAt = now, updatedAt = now,

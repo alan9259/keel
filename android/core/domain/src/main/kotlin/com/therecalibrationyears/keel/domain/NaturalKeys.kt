@@ -48,6 +48,23 @@ object NaturalKeys {
     fun cycleEntryId(typeRaw: String, day: LocalDate): String = NameBasedUuid.make(NAMESPACE, "cycle-entry|$typeRaw|$day")
 
     /**
+     * Health Connect imports (plan §10, P3b; iOS `NaturalKeys.health…ID`): one per measure, day and
+     * platform, so re-importing updates the same row, two Android phones share one, and an iPhone's
+     * Apple Health row for the same day stays its own. The day is the row's `dayKey`.
+     */
+    const val HEALTH_CONNECT_PLATFORM = "healthConnect"
+    const val APPLE_HEALTH_PLATFORM = "appleHealth"
+
+    fun healthSampleId(typeId: String, day: String, platform: String = HEALTH_CONNECT_PLATFORM): String =
+        NameBasedUuid.make(NAMESPACE, "health-sample|$typeId|$day|$platform")
+
+    fun healthActivitySampleId(activityId: String, day: String, platform: String = HEALTH_CONNECT_PLATFORM): String =
+        NameBasedUuid.make(NAMESPACE, "health-activity|$activityId|$day|$platform")
+
+    fun healthFlowSampleId(day: String, platform: String = HEALTH_CONNECT_PLATFORM): String =
+        NameBasedUuid.make(NAMESPACE, "health-flow|$day|$platform")
+
+    /**
      * Her profile (plan R12, P1d): one per account, so its key has nothing in it. Every phone gives
      * it this id, and sync makes the profiles of all her phones one record.
      */

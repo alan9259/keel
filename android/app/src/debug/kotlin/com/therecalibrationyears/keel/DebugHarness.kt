@@ -32,6 +32,8 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *   uitHealthOffer true      Home offers "Connect to Health Connect?" (iOS -uitHealthOffer)
  *   uitHealthSeed true       write a known week into Health Connect (DebugHealth lists the values)
  *   uitHealthProbe true      log what Keel reads from Health Connect as KEEL_HEALTH lines
+ *   uitSyncProbe true        sign in to the fake sync server, one pass, log counts as KEEL_SYNCPROBE
+ *                            (uitSyncProbeRestore <path> restores that backup first)
  *   uitReviewPrompt true     someone due a review ask saves a new "Good" entry; logs KEEL_REVIEW
  *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
  *   uitStoreRecovery <why>   preview "Keel can't open your entries" (low_storage or could_not_open)
@@ -102,9 +104,13 @@ object DebugHarness {
         reviewAskedThisVersion = intent.getBooleanExtra("uitReviewAskedThisVersion", false)
         gpInitialStep = intent.getStringExtra("uitGPStep")?.let { raw -> GPSummaryStep.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
         activitiesPeriod = intent.getStringExtra("uitActivitiesPeriod")?.let { raw -> ActivityPeriod.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
-        seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt", "uitDevPing")
+        seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt", "uitDevPing", "uitSyncProbe")
             .filter { intent.getBooleanExtra(it, false) }
+        syncProbeRestore = intent.getStringExtra("uitSyncProbeRestore")
     }
+
+    /** `uitSyncProbeRestore`: a backup the sync probe restores first. */
+    private var syncProbeRestore: String? = null
 
     /** Writes the requested sample records (in this order: reset, medicines, then entries). */
     suspend fun seed(container: AppContainer) {
@@ -129,6 +135,7 @@ object DebugHarness {
                 "uitHealthProbe" -> DebugHealth(container).probe()
                 "uitReviewPrompt" -> s.reviewPrompt(reviewAskedThisVersion)
                 "uitDevPing" -> DebugDevPing.ping()
+                "uitSyncProbe" -> DebugSync.probe(container, syncProbeRestore)
             }
         }
         seeds = emptyList() // once per launch, not again on recreation

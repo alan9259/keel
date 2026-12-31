@@ -22,6 +22,7 @@ room { schemaDirectory("$projectDir/schemas") }
 
 dependencies {
     api(project(":core:domain"))
+    api(project(":core:sync"))
     api(libs.room.runtime)
     ksp(libs.room.compiler)
     api(libs.datastore.preferences)

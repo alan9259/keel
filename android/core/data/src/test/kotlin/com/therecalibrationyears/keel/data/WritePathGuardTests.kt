@@ -24,6 +24,9 @@ class WritePathGuardTests {
         listOf(
             "reaches a DAO" to Regex("""\.(${accessors.joinToString("|")})\(\)|\b\w+Dao\b"""),
             "runs SQL itself" to Regex("""\b(execSQL|rawQuery|compileStatement|SupportSQLiteDatabase|SQLiteDatabase)\b"""),
+            // P3a re-review (iOS): a row stamped with this phone's id while she syncs never uploads.
+            // New rows take the container's owner, her account while she syncs.
+            "stamps a row with this phone's id instead of the sync-aware owner" to Regex("""\bidentity(::|\.)ownerId\b"""),
         )
     }
 
@@ -67,10 +70,11 @@ class WritePathGuardTests {
             private val dao: CheckInDao,
             db.execSQL("DELETE FROM check_in")
             health.samples().deleteAll()
+            CheckInRepository(dao, identity::ownerId, clock)
             // database.checkIns() in a comment is fine
              * as is a KDoc line naming CheckInDao
             val logs = activities.observeAll()
         """.trimIndent()
-        assertEquals(listOf("1", "2", "3", "4"), offenders(planted, "Planted.kt").map { it.split(":")[1] })
+        assertEquals(listOf("1", "2", "3", "4", "5"), offenders(planted, "Planted.kt").map { it.split(":")[1] })
     }
 }

@@ -19,6 +19,7 @@ import com.therecalibrationyears.keel.data.backup.BackupService
 import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.settings.AppInfo
 import com.therecalibrationyears.keel.checkin.CheckInDraft
+import com.therecalibrationyears.keel.data.sync.toRemoteRecord
 import com.therecalibrationyears.keel.checkin.CheckInRequest
 import com.therecalibrationyears.keel.domain.EnergyLevel
 import com.therecalibrationyears.keel.data.UserRepository
@@ -43,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.runBlocking
@@ -50,6 +52,9 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.fail
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -128,21 +133,41 @@ class KeelAppControllerTests {
     private val healthSource = FakeHealthSource()
     private val healthPermissions = FakeHealthPermissions(healthSource)
 
+    /** The fake sync server every launch in a test shares (plan P3b). */
+    private val syncServer = com.therecalibrationyears.keel.sync.FakeSyncServer()
+    /** Providers the launches built: none in local-only mode (S17). */
+    private var providersBuilt = 0
+
+    /**
+     * Run with `-Pkeel.syncFake=true`, every launch starts signed in to the fake and every requested
+     * pass really runs, so the whole class runs again with sync attached (plan §13.1, L1 twice; iOS
+     * `KEEL_SYNC_FAKE`).
+     */
+    private val attached = System.getProperty("keel.syncFake") == "true"
+
     private fun launch(): KeelAppController {
         val identity = LocalIdentity(prefs)
-        val users = UserRepository(db.userProfiles(), db.deviceState(), identity::ownerId, clock) { device }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        val sync = com.therecalibrationyears.keel.data.sync.SyncEngine(
+            db, health, { providersBuilt += 1; com.therecalibrationyears.keel.sync.FakeSyncProvider(syncServer, it) }, { "1.1.0" }, clock,
+        )
+        val ownerId: suspend () -> String = { sync.accountId() ?: identity.ownerId() }
+        val users = UserRepository(db.userProfiles(), db.deviceState(), ownerId, clock) { device }
         val settings = SettingsStore(prefs)
-        val medications = MedicationRepository(db.medications(), identity::ownerId, clock)
-        val checkIns = CheckInRepository(db.checkIns(), identity::ownerId, clock)
-        val cycle = CycleRepository(db.cycle(), identity::ownerId, clock)
+        val medications = MedicationRepository(db.medications(), ownerId, clock)
+        val checkIns = CheckInRepository(db.checkIns(), ownerId, clock)
+        val cycle = CycleRepository(db.cycle(), ownerId, clock)
+        val schedule = object : SyncSchedule {
+            override fun request() { scope.launch { sync.syncNow() }.let { } }
+            override fun setPeriodic(on: Boolean) = Unit
+        }
         return KeelAppController(
             users, identity, settings, checkIns,
-            SymptomRepository(db.symptoms(), db.checkIns(), settings, identity::ownerId, clock),
+            SymptomRepository(db.symptoms(), db.checkIns(), settings, ownerId, clock),
             medications,
-            ActivityRepository(db.activityLogs(), clock, identity::ownerId),
+            ActivityRepository(db.activityLogs(), clock, ownerId),
             cycle,
-            InsightRepository(db.insights(), db.checkIns(), db.cycle(), identity::ownerId, clock),
+            InsightRepository(db.insights(), db.checkIns(), db.cycle(), ownerId, clock),
             GPSummaryService(checkIns, medications, cycle, users, clock) { KeelDateFormats(RuntimeEnvironment.getApplication(), zone = clock.zone()) },
             com.therecalibrationyears.keel.platform.SpeechRecognitionService(RuntimeEnvironment.getApplication()),
             TreatmentCatalogStore(RuntimeEnvironment.getApplication()),
@@ -156,12 +181,17 @@ class KeelAppControllerTests {
             clearSetAside = { setAsideCleared++ },
             health = KeelHealth(
                 healthSource, healthPermissions,
-                com.therecalibrationyears.keel.data.HealthIngestor(health, db, identity::ownerId, clock),
+                com.therecalibrationyears.keel.data.HealthIngestor(health, db, ownerId, clock),
                 com.therecalibrationyears.keel.data.HealthRepository(health, clock),
                 users, settings, clock, scope, retryDelays = emptyList(),
             ),
             entryDays = com.therecalibrationyears.keel.data.EntryDayRepository(db.entryDays()),
-        )
+            sync = sync,
+            syncSchedule = schedule,
+        ).also {
+            // Last, as the app's own state is in place before anything signs in (iOS found an ordering bug this way).
+            if (attached) runBlocking { if (!sync.mode().isSignedIn) { sync.chooseToSync(); sync.signedIn(SYNC_ACCOUNT) } }
+        }
     }
 
     private fun KeelAppController.onboarded(): Boolean = runBlocking {
@@ -194,8 +224,13 @@ class KeelAppControllerTests {
         app.saveFirstName("   ")
         val profile = db.userProfiles().current()!!
         assertEquals("there", profile.firstName)
-        assertEquals(LocalIdentity(prefs).ownerId(), profile.ownerID)
-        assertTrue(profile.ownerID.startsWith("local-"))
+        if (attached) {
+            // Signed in, new rows are her account's (plan §5).
+            assertEquals(SYNC_ACCOUNT, profile.ownerID)
+        } else {
+            assertEquals(LocalIdentity(prefs).ownerId(), profile.ownerID)
+            assertTrue(profile.ownerID.startsWith("local-"))
+        }
     }
 
     /** Finishing onboarding queues Home's one-line reminders explanation, not the system prompt. */
@@ -752,6 +787,16 @@ class KeelAppControllerTests {
         assertTrue(outcome is com.therecalibrationyears.keel.settings.RestoreOutcome.Done)
 
         app.awaitOnboarded(true)
+        if (attached) {
+            // Signed in, a restore merges, newest wins (D11, owner 31 Dec 2026): her newer profile
+            // and her medicine stay, the file's medicines join them, Health Connect rows aren't merged.
+            assertEquals("Rose", db.userProfiles().current()!!.firstName)
+            assertTrue("hers stays, with its reminders", scheduler.ids("keel.med.$ironId").isNotEmpty())
+            val gel = db.medications().observeActive().first().single { it.name == "Estradiol gel" }
+            assertTrue("the merged one's are armed", scheduler.ids("keel.med.${gel.id}").isNotEmpty())
+            assertEquals(0, health.samples().all().size)
+            return@runBlocking
+        }
         assertEquals("Mischa", db.userProfiles().current()!!.firstName)
         assertTrue("the replaced medicine's reminders are gone", scheduler.ids("keel.med.$ironId").isEmpty())
         val gel = db.medications().observeActive().first().single { it.name == "Estradiol gel" }
@@ -843,4 +888,123 @@ class KeelAppControllerTests {
         assertEquals("1.0.0", SettingsStore(prefs).reviewAskedVersion.first())
         assertEquals(clock.now(), SettingsStore(prefs).reviewAskedAt.first())
     }
+
+    // Sync (plan P3b): the app's side of the scenarios, iOS SyncScenarioTests' AppEnvironment cases.
+
+    /**
+     * Port of SyncScenarioTests.testS13_DeletingTheAccountClearsServerAndPhone (D14): deleting the
+     * account leaves nothing on the server and nothing on the phone, and she's back at onboarding.
+     * Offline it deletes nothing.
+     */
+    @Test fun s13_DeletingTheAccountClearsServerAndPhone() = runBlocking {
+        val app = launch()
+        app.saveFirstName("Mischa")
+        app.markOnboarded()
+        app.awaitOnboarded(true)
+        val sync = app.sync!!
+        if (!sync.mode().isSignedIn) { sync.chooseToSync(); sync.signedIn(SYNC_ACCOUNT) }
+        val account = sync.accountId()!!
+        app.saveCheckIn(CheckInRequest(Mood.OKAY, clock.now().atZone(clock.zone()).toLocalDate()), CheckInDraft())
+        sync.syncNow()
+        assertEquals(1, syncServer.counts(account).first { it.table == "check_ins" }.live)
+
+        // Offline: the server can't be reached, so nothing is deleted anywhere.
+        val provider = sync.provider as com.therecalibrationyears.keel.sync.FakeSyncProvider
+        provider.offline = true
+        try {
+            sync.deleteAccount { app.eraseAllData() }
+            fail("needs a connection")
+        } catch (e: com.therecalibrationyears.keel.sync.SyncError) {
+        }
+        assertEquals(1, db.checkIns().live().size)
+        assertTrue(app.onboarded())
+        assertEquals(1, syncServer.counts(account).first { it.table == "check_ins" }.live)
+
+        provider.offline = false
+        sync.deleteAccount { app.eraseAllData() }
+        assertTrue(syncServer.counts(account).all { it.live == 0 && it.tombstones == 0 })
+        assertEquals(0, db.checkIns().live().size)
+        app.awaitOnboarded(false)
+        assertEquals(com.therecalibrationyears.keel.sync.SyncMode.LOCAL_ONLY, sync.mode())
+    }
+
+    /** Port of SyncScenarioTests.testS17_TheAppInLocalOnlyModeBuildsNoProvider: local-only, nothing that could reach a server is built, whatever it's asked. */
+    @Test fun s17_TheAppInLocalOnlyModeBuildsNoProvider() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val app = launch()
+        app.bootstrap()
+        app.awaitLaunchWork()
+        app.saveCheckIn(CheckInRequest(Mood.OKAY, clock.now().atZone(clock.zone()).toLocalDate()), CheckInDraft())
+        app.requestSync()
+        app.onForeground()
+        assertNull(app.syncNow())
+        assertEquals(0, providersBuilt)
+        assertEquals(0, app.sync!!.providersBuilt)
+    }
+
+    /** S21 on the screen's side (D12): Settings offers Delete all my data only in local-only mode. */
+    @Test fun settingsOffersDeleteAllMyDataOnlyInLocalOnlyMode() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val app = launch()
+        assertTrue(app.settingsActions.showsDeleteAllMyData.first())
+        app.sync!!.chooseToSync()
+        assertTrue("still connecting", app.settingsActions.showsDeleteAllMyData.first())
+        app.sync!!.signedIn(SYNC_ACCOUNT)
+        assertFalse(app.settingsActions.showsDeleteAllMyData.first())
+    }
+
+    /** A restore while she syncs merges (D11, newest wins): what's only on the phone stays, and the file's records join it. */
+    @Test fun aRestoreWhileSyncingMerges() = runBlocking {
+        val app = launch()
+        app.saveCheckIn(CheckInRequest(Mood.GOOD, clock.now().atZone(clock.zone()).toLocalDate()), CheckInDraft(notes = "In the backup"))
+        val file = app.backupActions.exportData()
+        kotlinx.coroutines.withContext(Dispatchers.IO) { db.clearAllTables() }
+        val sync = app.sync!!
+        if (!sync.mode().isSignedIn) { sync.chooseToSync(); sync.signedIn(SYNC_ACCOUNT) }
+        app.saveCheckIn(CheckInRequest(Mood.LOW, clock.now().atZone(clock.zone()).toLocalDate()), CheckInDraft(notes = "Only on the phone"))
+
+        assertNotNull(app.backupActions.read(file))
+        assertTrue(app.backupActions.restorePending() is com.therecalibrationyears.keel.settings.RestoreOutcome.Done)
+
+        assertEquals(setOf("In the backup", "Only on the phone"), db.checkIns().live().map { it.notes }.toSet())
+        assertTrue(db.checkIns().live().all { it.ownerID == sync.accountId() })
+    }
+
+    /**
+     * S6 on the phone's side: a medicine stopped on another phone loses its armed reminders here,
+     * which the refresh alone wouldn't do (it only lays out active ones). iOS tests this as the
+     * pull's outcome; here the alarms themselves are checked.
+     */
+    @Test fun aMedicineStoppedElsewhereLosesItsRemindersHere() = runBlocking {
+        val app = launch()
+        app.bootstrap()
+        app.awaitLaunchWork()
+        app.medicationsActions.add(
+            com.therecalibrationyears.keel.domain.TreatmentDraft(
+                name = "Magnesium", kind = com.therecalibrationyears.keel.domain.TreatmentKind.SUPPLEMENT,
+                schedule = com.therecalibrationyears.keel.domain.DoseSchedule(
+                    slots = listOf(com.therecalibrationyears.keel.domain.DoseSlot(weekdays = (1..7).toSet(), hour = 21)),
+                ),
+            ),
+        )
+        val medicine = db.medications().active().single()
+        withTimeout(5_000) { while (scheduler.armed.keys.none { it.contains(medicine.id) }) delay(10) }
+        val sync = app.sync!!
+        if (!sync.mode().isSignedIn) { sync.chooseToSync(); sync.signedIn(SYNC_ACCOUNT) }
+        sync.syncNow()
+
+        // Another phone stops it: a later copy of the row, stopped, on the server.
+        val stopped = com.therecalibrationyears.keel.sync.SyncWire.row(
+            db.medications().byId(medicine.id)!!.copy(isActive = false, updatedAt = clock.now().plusSeconds(60)).toRemoteRecord()
+                .copy(ownerID = sync.accountId()!!),
+        )
+        syncServer.upsert("medications", listOf(stopped), sync.accountId()!!)
+        sync.syncNow()
+
+        withTimeout(5_000) { while (scheduler.armed.keys.any { it.contains(medicine.id) }) delay(10) }
+        assertFalse(db.medications().byId(medicine.id)!!.isActive)
+    }
 }
+
+/** The account the tests' fake sync signs in as (lower case, as Supabase gives it). */
+private const val SYNC_ACCOUNT = "6f1c2b9e-0a4d-4c55-9b1e-2d6f7a8b9c00"

@@ -62,6 +62,7 @@ import com.therecalibrationyears.keel.designsystem.Radius
 import com.therecalibrationyears.keel.designsystem.components.KeelScreen
 import com.therecalibrationyears.keel.designsystem.components.KeelToggleRow
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import com.therecalibrationyears.keel.designsystem.DisabledPlainAlpha
 
@@ -84,6 +85,12 @@ interface SettingsActions {
      * screen asking for it is gone as soon as her profile is.
      */
     fun eraseAllData()
+
+    /**
+     * Whether "Delete all my data" shows: only in local-only mode. While she syncs, Settings offers
+     * Delete account, Stop syncing and Sign out instead (plan D12, S21; those screens come with P3c).
+     */
+    val showsDeleteAllMyData: Flow<Boolean> get() = flowOf(true)
 }
 
 /** The word she types to confirm deleting everything. */
@@ -99,6 +106,7 @@ fun SettingsScreen(actions: SettingsActions, onOpenPrivacy: () -> Unit, onBack: 
     val medNames by actions.medicineNamesInReminders.collectAsStateWithLifecycle(false)
     val alcohol by actions.notesAlcohol.collectAsStateWithLifecycle(true)
     val asked by actions.notificationPermissionAsked.collectAsStateWithLifecycle(false)
+    val showsDelete by actions.showsDeleteAllMyData.collectAsStateWithLifecycle(true)
     var showBlocked by remember { mutableStateOf(false) }
     var showDelete by rememberSaveable { mutableStateOf(false) }
     val access = rememberNotificationAccess(onAsked = actions::markNotificationPermissionAsked, onBlocked = { showBlocked = true })
@@ -145,7 +153,9 @@ fun SettingsScreen(actions: SettingsActions, onOpenPrivacy: () -> Unit, onBack: 
         // The privacy summary, with the full policy and Support linked from it.
         Group("Privacy") { LinkRow(KeelIcons.handRaised, "Your privacy", onOpenPrivacy) }
 
-        YourData(onDelete = { showDelete = true })
+        // Only in local-only mode: while she syncs, Settings offers Delete account, Stop syncing
+        // and Sign out instead (D12, S21; those screens come with P3c).
+        if (showsDelete) YourData(onDelete = { showDelete = true })
     }
 
     if (showBlocked) {

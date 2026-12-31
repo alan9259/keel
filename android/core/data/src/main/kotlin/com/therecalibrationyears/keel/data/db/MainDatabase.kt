@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MedicationEntity::class, MedicationLogEntity::class, ActivityLogEntity::class, CycleEntryEntity::class,
         InsightEntity::class, SymptomChoiceEntity::class, DeviceStateEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -34,6 +34,7 @@ abstract class MainDatabase : RoomDatabase() {
     abstract fun legacyImports(): LegacyImportDao
     abstract fun deviceState(): DeviceStateDao
     abstract fun entryDays(): EntryDaysDao
+    abstract fun sync(): SyncDao
 
     companion object {
         const val FILE_NAME = "keel-main.db"
@@ -87,13 +88,27 @@ abstract class MainDatabase : RoomDatabase() {
         }
 
         /**
-         * One step from each version to the next, oldest first (plan P1f). Version 1 is what
-         * every build up to versionCode 6 wrote; a schema change bumps the version and adds its
-         * step here, never a destructive reset. `SchemaVersionTests` checks every step is here.
-         * Version 2 stays open while P1 is built (no build with it has gone to Play); once one
-         * has, the next change is version 3.
+         * Version 3 (P3b): where this phone is with sync, on `device_state` (plan §10): local-only
+         * until she chooses to back up and sync, so every phone that upgrades stays as it was.
          */
-        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2)
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `syncModeRaw` TEXT NOT NULL DEFAULT 'localOnly'") // not-copy: SQL
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `accountID` TEXT") // not-copy: SQL
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `syncCursorsJSON` TEXT") // not-copy: SQL
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `lastSyncedAt` INTEGER") // not-copy: SQL
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `healthUploadOn` INTEGER NOT NULL DEFAULT 0") // not-copy: SQL
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `healthDeletionsJSON` TEXT") // not-copy: SQL
+            }
+        }
+
+        /**
+         * One step from each version to the next, oldest first (plan P1f). Version 1 is what
+         * every build up to versionCode 6 wrote, version 2 versionCodes 7 and 8 (1.1.0); a schema
+         * change bumps the version and adds its step here, never a destructive reset.
+         * `SchemaVersionTests` checks every step is here.
+         */
+        val MIGRATIONS: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
         /**
          * Her records at [name] (a file name in the app's databases folder, or a full path in

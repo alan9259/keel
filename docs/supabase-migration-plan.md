@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. P2 is done (31 Dec 2026) and P3a, the iOS sync engine, is built (31 Dec 2026, §13.2). Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. P2 is done (31 Dec 2026); P3a, the iOS sync engine, is built and through three independent reviews, and P3b, its Android port, is built (31 Dec 2026, §13.2); P3c is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -1631,12 +1631,76 @@ Confirm email checked 31 Dec; outcome below)**
     (31 Dec 2026), with Android's versionCodes 7 and 8: every 1.1.0 store opens through the new
     schemas with nothing lost.
 
-**P3b: Android sync engine (no network)**
+**P3b: Android sync engine (no network): built, 31 Dec 2026 (outcome below)**
 - The `:core:sync` port of P3a, WorkManager, and `OwnershipMigration` (closing D21 of the port
   plan, with R9 fixed).
 - **Gate:** as P3a, with the same scenario names and contract fixtures (a row each in
   `test-parity.md`). The WorkManager jobs are tested with WorkManager's test helpers, and the
   release bundle still has no `INTERNET`.
+
+**P3b outcome (31 Dec 2026).**
+- **Built:**
+  - `:core:sync` (an Android library): the server's tables and columns (`SyncTables`), the wire
+    (`SyncWire`, `SyncTime`, `JsonValue`), `RemoteRecord`, `SyncMode` and `SyncCursors` with iOS's
+    raw values and JSON, the `SyncProvider` interface, and `HealthUploadQueue`. The fake server and
+    provider are in its `src/debug`, so no release build has them.
+  - The engine, the applier and `OwnershipMigration` are in core/data (`data/sync/`), the only
+    module that writes her records (P1g), over a `SyncDao` with one checked query per table and
+    job. iOS's rules throughout, and every P3a review fix from the start. Android specifics:
+    - Ids are upper case on both phones; a pulled row's lower-case ids are upper-cased.
+    - A pulled row is weighed and written in one transaction, so an edit she makes at the same
+      moment is never overwritten by an older copy; a sent row is marked synced by an update
+      that only matches the time that was sent (R8).
+    - The database won't hold a link without its check-in, so a pulled link whose check-in
+      isn't here is left out and logged (with the snapshot push, this can't happen); a dose
+      whose medicine isn't here is applied without it, as on iOS.
+    - `device_state` is written field by field: the engine and onboarding write it at the same
+      time, and a whole-row copy from one would undo the other's change (true before P3b too,
+      for onboarding and the Health Connect connection).
+    - Leaving sync (sign out, stop syncing, delete account) waits for a running pass to end.
+  - Room: her records' version 3 (the sync state on `device_state`, local-only for everyone who
+    updates) and the health database's version 2 (`dayKey`). Health Connect rows get their
+    natural-key ids and day at launch, are matched by that day, queued for upload when new or
+    changed, and noted when removed while she backs them up.
+  - Restore while syncing merges, newest wins (`BackupService.merge`).
+  - The app: the container builds the engine (no backend in release; the fake in debug, which
+    only the probe signs in to) and gives every repository the sync-aware owner. A pull cancels
+    the alarms of medicines ended elsewhere, lays the others out again, and refreshes Looking
+    back. `SyncWorker` (WorkManager): one request at a time once connected, after her changes
+    (Room's change tracker, a 2 second pause) and when she opens Keel; an hourly job while she's
+    signed in; failed or unfinished passes tried again up to 8 times. Settings shows Delete all
+    my data only in local-only mode.
+  - Debug probe `--ez uitSyncProbe true [--es uitSyncProbeRestore <path>]`.
+- **Gate:**
+  - **Contract:** core/sync `SyncContractTests` (15) on all 63 cases, and core/data
+    `SyncRecordContractTests` (every entries case through a pull and back). Seen failing on a
+    removed medicine column (4 failures, as on iOS).
+  - **L4:** core/data `SyncScenarioTests` (37): S1 to S21 by iOS's names and every P3a review
+    regression. S4 (R8), S5 after signing in (R9) and the pull order seen failing on the old
+    behaviour; each review regression seen failing without its fix. App `KeelAppControllerTests`
+    covers S13, S17 for the app, the Settings data option, a restore while syncing, and a medicine
+    stopped elsewhere losing its armed alarms (iOS checks that as the pull's outcome).
+  - **L1 twice:** every Android test passes (977 at the gate, lint clean), and the app's 118 again
+    with every launch signed in to the fake (`-Pkeel.syncFake=true`; two skipped by design). Two
+    tests needed telling what's expected while she syncs: new rows are her account's, and a
+    restore merges (D11).
+  - **WorkManager:** app `SyncWorkerTests` (4) with WorkManager's test helpers.
+  - **Upgrades:** versionCodes 7 and 8's databases (1.1.0, version 2) added as fixtures; all seven
+    builds' databases open through version 3 with nothing lost.
+  - **Emulator (API 36), debug:** versionCode 8 installed with the golden restored, then today's
+    build over it: it opened onboarded on Home with her medicines. The probe then marked all 58
+    rows synced, signed in to the fake and ran one pass: 53 rows up, all 9 tables' counts
+    matched, mode syncing; Stop syncing emptied the server and kept the phone's 8 check-ins.
+  - **Release:** `INTERNET` absent and the permissions the same 26 as versionCode 6
+    (`ACCESS_NETWORK_STATE` comes from WorkManager, already there). R8's mapping has the engine
+    but no fake, debug sync, harness or dev ping, and the dev project's address isn't in the dex.
+    A fresh release install on the emulator onboarded, saved a check-in that was still there after
+    the app was killed, and Settings showed Delete all my data. (The release build is signed with
+    the upload key, so it couldn't update the debug install; its upgrade path is the fixtures.)
+- **Not done, and not verified:**
+  - As P3a: the screens are P3c's, and there's no network or real phone by design.
+  - Health Connect consent is this phone's, as on iOS (see P3a's choices).
+  - Release builds have the sync classes but never build a provider; the first network code is P3c.
 
 **P3c: Supabase and accounts (internal builds only)**
 - iOS: supabase-swift (Keel's first third-party package, D7), only in `Sync/Supabase/`.

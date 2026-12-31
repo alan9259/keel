@@ -198,7 +198,8 @@ class ActivityRepository(
         val start = EntryDays.start(day, clock.zone())
         val earlier = dao.byId(id)
         dao.upsert(
-            earlier?.copy(date = start, day = day.toString(), amount = amount, sourceRaw = MANUAL, deletedAt = null, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw)
+            // Every column, the key's too: a record first seen here as another phone's removal came empty (plan §10).
+            earlier?.copy(date = start, day = day.toString(), activityID = activityId, amount = amount, sourceRaw = MANUAL, deletedAt = null, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw)
                 ?: ActivityLogEntity(id, start, day.toString(), activityId, amount, MANUAL, ownerId(), now, now),
         )
     }

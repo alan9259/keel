@@ -70,6 +70,11 @@ import com.therecalibrationyears.keel.domain.HealthImportReport
 import com.therecalibrationyears.keel.domain.HealthOffer
 import kotlinx.coroutines.flow.filterNotNull
 import com.therecalibrationyears.keel.data.backup.BackupService
+import com.therecalibrationyears.keel.data.sync.RemoteApplier
+import com.therecalibrationyears.keel.data.sync.SyncEngine
+import com.therecalibrationyears.keel.data.sync.SyncReport
+import com.therecalibrationyears.keel.sync.SyncMode
+import kotlinx.coroutines.flow.debounce
 import com.therecalibrationyears.keel.data.backup.KeelBackup
 import com.therecalibrationyears.keel.data.backup.UnsupportedBackupVersionException
 import com.therecalibrationyears.keel.settings.BackupActions
@@ -134,6 +139,13 @@ class KeelAppController(
     private val manageHealthAccess: () -> Unit = {},
     /** Keeps her doses, activities and period days on their days where the phone is (plan P1e). */
     private val entryDays: EntryDayRepository,
+    /**
+     * Sync with her account (plan §10, P3b): local-only until she chooses to back up and sync, and
+     * in every release build until P3c, which has no backend. Null in tests that don't need it.
+     */
+    val sync: SyncEngine? = null,
+    /** Where sync passes run: WorkManager in the app ([WorkManagerSyncSchedule]). */
+    private val syncSchedule: SyncSchedule = SyncSchedule.None,
 ) : OnboardingActions {
 
     private var launchWork: Job? = null
@@ -150,6 +162,7 @@ class KeelAppController(
     fun bootstrap() {
         // The lock's saved state first: the launch screen waits for it, so nothing shows unlocked.
         scope.launch { lock.load() }
+        watchSync()
         launchWork = scope.launch {
             symptoms.syncBuiltIns()
             // Doses, activities and period days from earlier builds get their day (P1e), then their
@@ -160,6 +173,8 @@ class KeelAppController(
             medications.giveRecordsTheirIds()
             activities.giveRecordsTheirIds()
             cycle.giveRecordsTheirIds()
+            // Health Connect rows from earlier builds get their day as text and their key's id (P3b).
+            health.giveRowsTheirKeys()
             health.purgeDiscontinued()
             insights.refreshDerived()
             medications.migrateLegacySchedules()
@@ -203,7 +218,50 @@ class KeelAppController(
             autoLogTodaysDoses()
             reminders.refreshMedicationReminders()
             syncHealthData()
+            requestSync()
         }
+    }
+
+    // Sync (plan §10, P3b; iOS `AppEnvironment` sync wiring)
+
+    init {
+        sync?.afterPull = ::afterPull
+    }
+
+    /**
+     * While she's signed in: a pass soon after each change of hers, and one every so often for her
+     * other phones' changes. Nothing in local-only mode (S17).
+     */
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
+    private fun watchSync() {
+        val sync = sync ?: return
+        scope.launch { sync.observeMode().collect { syncSchedule.setPeriodic(it.isSignedIn) } }
+        scope.launch {
+            sync.changes().debounce(2_000).collect { if (sync.mode().isSignedIn && sync.unsentCount() > 0) syncSchedule.request() }
+        }
+    }
+
+    /** A pass soon, if she's signed in (iOS `requestSync`). */
+    fun requestSync() {
+        val sync = sync ?: return
+        scope.launch { if (sync.mode().isSignedIn) syncSchedule.request() }
+    }
+
+    /** One pass now ([SyncWorker]); null when none ran. */
+    suspend fun syncNow(): SyncReport? = sync?.syncNow()
+
+    /** Her changes not yet on the server. */
+    suspend fun unsentCount(): Int = sync?.unsentCount() ?: 0
+
+    /**
+     * A pull changed her records (iOS `afterPull`): medicines deleted or stopped on another phone
+     * lose their reminders here (S6; the refresh only reschedules active ones), changed ones are laid
+     * out again (S18), and Looking back's cards are worked out again.
+     */
+    private suspend fun afterPull(outcome: RemoteApplier.Outcome) {
+        outcome.endedMedicines.forEach { reminders.cancelMedicationReminders(it) }
+        if (outcome.medicinesChanged) reminders.refreshMedicationReminders()
+        insights.refreshDerived()
     }
 
     /** Bring Health Connect data in (iOS `syncHealthData`): only once connected; `force` skips the 30-minute wait. */
@@ -612,6 +670,9 @@ class KeelAppController(
         }
         override suspend fun setNotesAlcohol(on: Boolean) { settings.setNotesAlcohol(on) }
         override fun eraseAllData() { scope.launch { this@KeelAppController.eraseAllData(); afterErase?.invoke() } }
+        /** Only in local-only mode: while she syncs, Settings offers Delete account, Stop syncing and Sign out instead (D12, S21; P3c). */
+        override val showsDeleteAllMyData: Flow<Boolean> =
+            sync?.observeMode()?.map { SyncMode.DataOption.DELETE_ALL_MY_DATA in it.dataOptions } ?: kotlinx.coroutines.flow.flowOf(true)
     }
 
     /** The Profile screen's view of the app: her details and background, read and saved together. */
@@ -686,7 +747,10 @@ class KeelAppController(
      * none for a replaced one can fire.
      */
     suspend fun restoreBackup(archive: KeelBackup): BackupService.Summary {
-        val summary = backup.restore(archive)
+        // While she syncs, a restore merges, newest wins (D11, S15); her other phones get what changed.
+        val account = sync?.accountId()
+        val summary = if (account != null) backup.merge(archive, account) else backup.restore(archive)
+        if (account != null) requestSync()
         markOnboarded()
         medications.migrateLegacySchedules()
         medications.stripExampleBrandsFromNames()

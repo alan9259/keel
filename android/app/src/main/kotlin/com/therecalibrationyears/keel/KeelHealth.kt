@@ -163,6 +163,9 @@ class KeelHealth(
     /** "Remove imported Health Connect data": the number of rows removed. */
     suspend fun removeImported(): Int = ingestor.purgeAllImportedHealthData()
 
+    /** Launch step: imported rows from earlier builds get their day as text and their key's id (P3b). */
+    suspend fun giveRowsTheirKeys() = ingestor.giveRowsTheirKeys()
+
     /** Launch clean-up of imports Keel no longer keeps (they only arrive in an old iPhone backup). */
     suspend fun purgeDiscontinued() = ingestor.purgeDiscontinuedHealthImports()
 

@@ -7,6 +7,9 @@ import com.therecalibrationyears.keel.data.SymptomChoices
 import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.data.db.RecordSnapshot
+import com.therecalibrationyears.keel.data.db.SymptomChoiceEntity
+import com.therecalibrationyears.keel.data.sync.RemoteApplier
+import com.therecalibrationyears.keel.data.sync.toRemoteRecord
 import com.therecalibrationyears.keel.domain.EntryDays
 import com.therecalibrationyears.keel.domain.KeelClock
 import com.therecalibrationyears.keel.domain.NaturalKeys
@@ -73,7 +76,44 @@ class BackupService(
      */
     suspend fun restore(backup: KeelBackup): Summary = withContext(Dispatchers.IO) {
         if (backup.version > CURRENT_VERSION) throw UnsupportedBackupVersionException(backup.version)
+        val (records, choices) = prepare(backup)
+        main.backup().replaceAll(records, choices)
+        health.samples().deleteAll()
+        health.samples().insertAll(backup.healthSamples)
+        summary(backup)
+    }
 
+    /**
+     * Restore while she syncs (D11, S15; port of iOS `BackupService.merge`): merge, never replace.
+     * Each record in the archive is added if this phone doesn't have it, and replaces hers only if
+     * it's newer (newest wins, owner 31 Dec 2026); nothing is deleted, here or on her other phones.
+     * What changes is queued to upload under her [account].
+     *
+     * The archive is prepared exactly as a local-only restore prepares it (built-in ids, her chip
+     * choices, each record's day and key), then its records are merged with the mapping a pull uses,
+     * in one transaction. Health Connect imports in the archive aren't merged: Health Connect brings
+     * them back.
+     */
+    suspend fun merge(backup: KeelBackup, account: String): Summary = withContext(Dispatchers.IO) {
+        if (backup.version > CURRENT_VERSION) throw UnsupportedBackupVersionException(backup.version)
+        val (r, choices) = prepare(backup)
+        val all = r.profiles.map { it.toRemoteRecord() } +
+            r.symptoms.filter { it.isCustom }.map { it.toRemoteRecord() } + // built-ins are each phone's own
+            choices.map { it.toRemoteRecord() } + r.medications.map { it.toRemoteRecord() } +
+            r.checkIns.map { it.toRemoteRecord() } + r.checkInSymptoms.map { it.toRemoteRecord() } +
+            r.cycleEntries.map { it.toRemoteRecord() } + r.medicationLogs.map { it.toRemoteRecord() } +
+            r.activityLogs.map { it.toRemoteRecord() }
+        RemoteApplier(main, clock, RemoteApplier.Mode.Restore(account)).apply(all)
+        summary(backup)
+    }
+
+    private fun summary(backup: KeelBackup) = Summary(
+        checkIns = backup.checkIns.size, symptoms = backup.symptoms.size, cycleEntries = backup.cycleEntries.size,
+        medications = backup.medications.size, medicationLogs = backup.medicationLogs.size, activityLogs = backup.activityLogs.size,
+    )
+
+    /** The archive's records as a restore writes them, and her chip choices. */
+    private fun prepare(backup: KeelBackup): Pair<RecordSnapshot, List<SymptomChoiceEntity>> {
         // A backup from an earlier build, or from an iPhone, holds random built-in ids: give them
         // the ids every phone uses, with the check-ins still linked. Her chip choices come from the
         // rows (the backup carries how her chips look), owned as its records are (plan P1b).
@@ -106,8 +146,7 @@ class BackupService(
             id = { it.id }, live = { it.deletedAt == null }, updatedAt = { it.updatedAt }, withId = { e, id -> e.copy(id = id) },
             key = { NaturalKeys.cycleEntryId(it.typeRaw, LocalDate.parse(it.day)) },
         ).rows
-        main.backup().replaceAll(
-            RecordSnapshot(
+        return RecordSnapshot(
                 // Her profile on the id every phone gives it, one per account (P1d).
                 profiles = NaturalKeyMerge.profiles(backup.profiles).rows,
                 symptoms = ids.symptoms,
@@ -119,15 +158,7 @@ class BackupService(
                 medicationLogs = logs,
                 insights = backup.insights,
                 activityLogs = activityLogs,
-            ),
-            choices,
-        )
-        health.samples().deleteAll()
-        health.samples().insertAll(backup.healthSamples)
-        Summary(
-            checkIns = backup.checkIns.size, symptoms = backup.symptoms.size, cycleEntries = backup.cycleEntries.size,
-            medications = backup.medications.size, medicationLogs = backup.medicationLogs.size, activityLogs = backup.activityLogs.size,
-        )
+            ) to choices
     }
 
     /** The file name she saves it as: `Keel-backup-2026-10-22-1045.keelbackup` (plan D17). */

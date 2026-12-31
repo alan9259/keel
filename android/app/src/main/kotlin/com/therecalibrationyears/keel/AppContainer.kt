@@ -28,6 +28,7 @@ import com.therecalibrationyears.keel.data.TreatmentCatalogStore
 import com.therecalibrationyears.keel.designsystem.KeelDateFormats
 import com.therecalibrationyears.keel.data.UserRepository
 import com.therecalibrationyears.keel.data.backup.BackupService
+import com.therecalibrationyears.keel.data.sync.SyncEngine
 import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.domain.HealthDataSource
@@ -65,22 +66,30 @@ class AppContainer(
     val clock: KeelClock = KeelClock.System
 
     internal val identity = LocalIdentity(preferences)
+    /**
+     * Sync with her account (plan §10, P3b): local-only until she chooses to back up and sync, so no
+     * backend is ever built before then. Release builds have none at all until P3c; debug builds
+     * have the fake (`DebugSync`, src/debug), which nothing signs in to but the debug probe.
+     */
+    internal val sync = SyncEngine(database, healthDatabase, DebugSync.providerFactory(), { appInfo.shortVersion }, clock)
+    /** The owner new rows get: her account while she syncs, else this phone's local id. */
+    private val owner: suspend () -> String = { sync.accountId() ?: identity.ownerId() }
     /** Internal so debug probes (src/debug) can write a profile; features go through the controller. */
     private val device = DeviceContext.Android(context)
     internal val users = UserRepository(
-        database.userProfiles(), database.deviceState(), ownerId = identity::ownerId, clock = clock, device = device,
+        database.userProfiles(), database.deviceState(), ownerId = owner, clock = clock, device = device,
     )
-    private val checkIns = CheckInRepository(database.checkIns(), identity::ownerId, clock)
-    private val symptoms = SymptomRepository(database.symptoms(), database.checkIns(), settings, identity::ownerId, clock)
+    private val checkIns = CheckInRepository(database.checkIns(), owner, clock)
+    private val symptoms = SymptomRepository(database.symptoms(), database.checkIns(), settings, owner, clock)
     // The locale's time words for the stored `timing` text, read at save time (12 or 24 hour).
     // Internal so debug seeds (src/debug) add medicines the way she does.
-    internal val medications = MedicationRepository(database.medications(), identity::ownerId, clock) {
+    internal val medications = MedicationRepository(database.medications(), owner, clock) {
         KeelDateFormats(context, zone = clock.zone())
     }
     private val treatments = TreatmentCatalogStore(context)
-    private val activities = ActivityRepository(database.activityLogs(), clock, identity::ownerId)
-    private val cycle = CycleRepository(database.cycle(), identity::ownerId, clock)
-    private val insights = InsightRepository(database.insights(), database.checkIns(), database.cycle(), identity::ownerId, clock)
+    private val activities = ActivityRepository(database.activityLogs(), clock, owner)
+    private val cycle = CycleRepository(database.cycle(), owner, clock)
+    private val insights = InsightRepository(database.insights(), database.checkIns(), database.cycle(), owner, clock)
     private val gpSummary = GPSummaryService(checkIns, medications, cycle, users, clock) { KeelDateFormats(context, zone = clock.zone()) }
 
     /** For debug probes (src/debug) that need resources, such as the GP summary's fonts. */
@@ -123,7 +132,7 @@ class AppContainer(
 
     private val health = KeelHealth(
         healthSource, healthPermissions,
-        HealthIngestor(healthDatabase, database, identity::ownerId, clock), HealthRepository(healthDatabase, clock),
+        HealthIngestor(healthDatabase, database, owner, clock), HealthRepository(healthDatabase, clock),
         users, settings, clock, appScope,
     )
 
@@ -138,6 +147,8 @@ class AppContainer(
         health = health,
         manageHealthAccess = healthPermissions::openManageAccess,
         entryDays = EntryDayRepository(database.entryDays()),
+        sync = sync,
+        syncSchedule = WorkManagerSyncSchedule(context.applicationContext),
     )
 }
 
