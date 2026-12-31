@@ -50,7 +50,7 @@ final class UpgradeFixtureTests: XCTestCase {
 
     private func shippedBuilds() throws -> [Int] {
         let builds = try FileManager.default.contentsOfDirectory(atPath: fixtures.path).compactMap(Int.init).sorted()
-        XCTAssertEqual(builds, [50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61], "a shipped build's fixture is missing")
+        XCTAssertEqual(builds, [50, 51, 52, 53, 54, 55, 56, 57, 59, 60, 61, 62], "a shipped build's fixture is missing")
         return builds
     }
 
@@ -94,7 +94,8 @@ final class UpgradeFixtureTests: XCTestCase {
             let before = try context.fetch(FetchDescriptor<MedicationLog>()).map { ($0.id, NaturalKeys.dayKey($0.date, calendar: sydney)) }
                 + context.fetch(FetchDescriptor<ActivityLog>()).map { ($0.id, NaturalKeys.dayKey($0.date, calendar: sydney)) }
                 + context.fetch(FetchDescriptor<CycleEntry>()).map { ($0.id, NaturalKeys.dayKey($0.date, calendar: sydney)) }
-            XCTAssertEqual(before.count, 24, "build \(build)")
+            // The golden's 24, or fewer from build 62 on, whose own launch merged two for one key (P1c).
+            XCTAssertEqual(before.count, build >= 62 ? try perDayRecordsExported(by: build) : 24, "build \(build)")
             XCTAssertTrue(try EntryDays.keepOnTheirDays(in: context), "build \(build)")
             let after = Dictionary(uniqueKeysWithValues:
                 try context.fetch(FetchDescriptor<MedicationLog>()).map { ($0.id, ($0.day, $0.date)) }
@@ -109,8 +110,8 @@ final class UpgradeFixtureTests: XCTestCase {
 
     /// P1d's gate (R5): an onboarded install from every shipped build opens to Home, not the
     /// welcome screen, with its Apple Health connection as it was, both now in `DeviceState` and
-    /// gone from the profile, and still so on the launch after. Builds 53 to 61 kept the onboarding
-    /// date on the profile; 50 to 52 kept a flag in the Keychain (stood in for by its UserDefaults
+    /// gone from the profile, and still so on the launch after. Build 62 kept both in DeviceState;
+    /// builds 53 to 61 kept the onboarding date on the profile; 50 to 52 kept a flag in the Keychain (stood in for by its UserDefaults
     /// copy: the unsigned simulator has no Keychain), which carries over dated when she joined.
     /// Every fixture was made disconnected, so each opens a second time with the profile's
     /// connection switched on in the file first.
@@ -119,9 +120,11 @@ final class UpgradeFixtureTests: XCTestCase {
             let saved = fixtures.appendingPathComponent("\(build)", isDirectory: true)
             for connected in [false, true] {
                 let folder = try copyOfStores(in: saved)
-                let stored = build >= 53 ? try sqlite(folder, "SELECT ZONBOARDINGCOMPLETEDAT FROM ZUSERPROFILE") : nil
+                // From build 62 (1.1.0) both are this phone's, in DeviceState (P1d).
+                let table = build >= 62 ? "ZDEVICESTATE" : "ZUSERPROFILE"
+                let stored = build >= 53 ? try sqlite(folder, "SELECT ZONBOARDINGCOMPLETEDAT FROM \(table)") : nil
                 if build >= 53 { XCTAssertNotNil(stored, "build \(build)'s fixture isn't onboarded") }
-                if connected { _ = try sqlite(folder, "UPDATE ZUSERPROFILE SET ZHEALTHKITAUTHORIZED = 1") }
+                if connected { _ = try sqlite(folder, "UPDATE \(table) SET ZHEALTHKITAUTHORIZED = 1") }
                 if build < 53 { UserDefaults.standard.set(true, forKey: legacyOnboardedKey) }
                 guard case .opened(let container, _) = KeelSchema.openStores(in: folder) else {
                     XCTFail("build \(build)'s store didn't open"); continue
@@ -146,6 +149,13 @@ final class UpgradeFixtureTests: XCTestCase {
                 UserDefaults.standard.removeObject(forKey: legacyOnboardedKey)
             }
         }
+    }
+
+    /// The doses, activities and period days the build's own export holds.
+    private func perDayRecordsExported(by build: Int) throws -> Int {
+        let data = try Data(contentsOf: fixtures.appendingPathComponent("\(build)/export.keelbackup"))
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        return ["medicationLogs", "activityLogs", "cycleEntries"].reduce(0) { $0 + ((json[$1] as? [Any])?.count ?? 0) }
     }
 
     /// Runs one SQL statement on the copied main store before the app opens it, and returns the

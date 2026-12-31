@@ -50,7 +50,9 @@ app. Builds 50 to 52 kept the onboarded flag in the Keychain; `patch_ios.py` cal
 |---|---|---|
 | iOS | 50, 51, 52 (the older store shape) | `12cfbef`, `fc8a0d7`, `8888809` |
 | iOS | 53, 54, 55, 56, 57, 59, 60, 61 (there was no 58) | `72173df`, `0d67b6f`, `d8b5ec7`, `98f9f26`, `c8ac1b1`, `b79dfd5`, `94f85a8`, `125b43d` |
+| iOS | 62 (1.1.0, schema V2; added 31 Dec 2026 for P3a's V3, on an iOS 27.2 simulator like the others) | `d335aed` |
 | Android | versionCode 2, 3, 4, 5, 6 | `f6210c7`, `556dd4b`, `0950475`, `c9b2bfd`, `2771810` |
+| Android | versionCode 7, 8 (1.1.0, Room version 2; added 31 Dec 2026 for P3b's version 3) | `d335aed`, `8460ea9` |
 
 Each is the commit that set that build number. Every one built with today's tools (Xcode 27.2,
 the Android toolchain in android/CLAUDE.md).

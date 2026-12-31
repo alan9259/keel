@@ -61,7 +61,7 @@ class UpgradeFixtureTests {
 
     private fun shippedBuilds(): List<Int> {
         val builds = fixtures.list().orEmpty().mapNotNull { it.toIntOrNull() }.sorted()
-        assertEquals("a shipped build's fixture is missing", listOf(2, 3, 4, 5, 6), builds)
+        assertEquals("a shipped build's fixture is missing", listOf(2, 3, 4, 5, 6, 7, 8), builds)
         return builds
     }
 
@@ -110,8 +110,10 @@ class UpgradeFixtureTests {
                 val label = "versionCode $build, ${if (connected) "connected" else "not connected"}"
                 val folder = copyOf(File(fixtures, "$build"), "v$build-$connected")
                 val stored = SQLiteDatabase.openDatabase(File(folder, "keel-main.db").path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
-                    if (connected) db.execSQL("UPDATE user_profile SET healthConnected = 1")
-                    db.rawQuery("SELECT onboardingCompletedAt FROM user_profile", null).use { c -> c.moveToFirst(); Instant.ofEpochMilli(c.getLong(0)) }
+                    // Version 1 (up to versionCode 6) kept both on her profile; version 2 (1.1.0) on device_state.
+                    val table = if (db.version >= 2) "device_state" else "user_profile"
+                    if (connected) db.execSQL("UPDATE $table SET healthConnected = 1")
+                    db.rawQuery("SELECT onboardingCompletedAt FROM $table", null).use { c -> c.moveToFirst(); Instant.ofEpochMilli(c.getLong(0)) }
                 }
                 repeat(2) { launch ->
                     val opened = StoreOpener(RuntimeEnvironment.getApplication(), folder).open()
@@ -143,7 +145,10 @@ class UpgradeFixtureTests {
             val before = opened.main.backup().snapshot().let { r ->
                 r.medicationLogs.map { it.id to sydneyDay(it.date) } + r.activityLogs.map { it.id to sydneyDay(it.date) } + r.cycleEntries.map { it.id to sydneyDay(it.date) }
             }
-            assertEquals("versionCode $build", 24, before.size)
+            // The golden's 24, or fewer from 1.1.0 on, whose own launch merged two for one key (P1c).
+            val exported = Json.parseToJsonElement(File(fixtures, "$build/export.keelbackup").readText()).jsonObject
+                .let { e -> listOf("medicationLogs", "activityLogs", "cycleEntries").sumOf { e.getValue(it).jsonArray.size } }
+            assertEquals("versionCode $build", if (build <= 6) 24 else exported, before.size)
             assertTrue("versionCode $build", opened.main.entryDays().keepOnTheirDays(perth))
             val after = opened.main.backup().snapshot().let { r ->
                 (r.medicationLogs.map { it.id to (it.day to it.date) } + r.activityLogs.map { it.id to (it.day to it.date) } + r.cycleEntries.map { it.id to (it.day to it.date) }).toMap()

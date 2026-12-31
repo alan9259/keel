@@ -1627,8 +1627,9 @@ Confirm email checked 31 Dec; outcome below)**
     without it. The write-path guard's exception now excuses only the line that makes the owner.
   - Not changed: the contract fixtures have no clock-far-ahead case (the stored time depends on
     the server's clock, so it can't be a fixed file); the fake's cap is tested against itself and
-    P2's pgTAP test holds the server to it. Build 62 has no upgrade fixture yet; the reviewer
-    opened a store written by its models through V3 by hand, with nothing lost.
+    P2's pgTAP test holds the server to it. Build 62's upgrade fixture was added afterwards
+    (31 Dec 2026), with Android's versionCodes 7 and 8: every 1.1.0 store opens through the new
+    schemas with nothing lost.
 
 **P3b: Android sync engine (no network)**
 - The `:core:sync` port of P3a, WorkManager, and `OwnershipMigration` (closing D21 of the port
