@@ -323,7 +323,39 @@ final class SyncEngine {
     }
 
     private func syncHealth(_ provider: SyncProvider, _ account: String, _ pass: Int, _ report: inout SyncReport) async throws {
+        try await sendHealthDeletions(provider, pass, &report)
+        if state.healthUploadOn {
+            upload: for model in SyncModels.health {
+                let rows = model.pending(context, account)
+                for start in stride(from: 0, to: rows.count, by: batchSize) {
+                    let batch = Array(rows[start..<min(start + batchSize, rows.count)])
+                    let sent = batch.map(\.record)
+                    try await provider.pushHealth(model.table, sent)
+                    try stillHers(pass)
+                    // She turned the backup off (or off and on again) while this was on its way:
+                    // nothing more goes up, and nothing is marked sent, since the deletion she asked
+                    // for is still to come.
+                    guard state.healthUploadOn, !HealthUploadQueue(json: state.healthDeletionsJSON).deleteAll else { break upload }
+                    for (row, record) in zip(batch, sent)
+                    where SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) {
+                        row.syncable.syncStatus = .synced
+                        report.healthPushed += 1
+                    }
+                    try context.save()
+                }
+            }
+        }
+        // A deletion queued while this pass ran (her consent withdrawn, a row removed) goes now, not
+        // at some later pass.
+        if !HealthUploadQueue(json: state.healthDeletionsJSON).isEmpty {
+            try await sendHealthDeletions(provider, pass, &report)
+        }
+    }
+
+    /// Sends the queued Apple Health deletions, then takes off only what it sent.
+    private func sendHealthDeletions(_ provider: SyncProvider, _ pass: Int, _ report: inout SyncReport) async throws {
         let queue = HealthUploadQueue(json: state.healthDeletionsJSON)
+        guard !queue.isEmpty else { return }
         if queue.deleteAll {
             try await provider.deleteAllHealth()
             report.healthDeletedAll = true
@@ -335,36 +367,24 @@ final class SyncEngine {
             sent[table] = ids
         }
         try stillHers(pass)
-        if queue.deleteAll || !sent.isEmpty {
-            // Read again: a removal noted, or the backup turned off again, while these were on their
-            // way stays queued. Only what was sent comes off. A deletion of every row sent this pass
-            // leaves nothing of hers there, and nothing uploads before the pass ends.
-            var now = HealthUploadQueue(json: state.healthDeletionsJSON)
-            if queue.deleteAll { now.deleteAll = false }
-            for (table, ids) in sent {
-                let done = Set(ids)
-                now.ids[table] = now.ids[table]?.filter { !done.contains($0) }
-                if now.ids[table]?.isEmpty == true { now.ids[table] = nil }
-            }
-            state.healthDeletionsJSON = now.json
-            try context.save()
+        // Read again: a removal noted, or the backup turned off again, while these were on their
+        // way stays queued. Only what was sent comes off.
+        var now = HealthUploadQueue(json: state.healthDeletionsJSON)
+        if queue.deleteAll {
+            now.deleteAll = false
+            // The server has none of her health rows now: every one here goes up again if she
+            // backs them up (turning it back on queued them, but a pass may have marked some sent).
+            for row in (try? context.fetch(FetchDescriptor<HealthSample>())) ?? [] { row.syncStatus = .pendingUpload }
+            for row in (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? [] { row.syncStatus = .pendingUpload }
+            for row in (try? context.fetch(FetchDescriptor<HealthFlowSample>())) ?? [] { row.syncStatus = .pendingUpload }
         }
-        guard state.healthUploadOn else { return }
-        for model in SyncModels.health {
-            let rows = model.pending(context, account)
-            for start in stride(from: 0, to: rows.count, by: batchSize) {
-                let batch = Array(rows[start..<min(start + batchSize, rows.count)])
-                let sent = batch.map(\.record)
-                try await provider.pushHealth(model.table, sent)
-                try stillHers(pass)
-                for (row, record) in zip(batch, sent)
-                where SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) {
-                    row.syncable.syncStatus = .synced
-                    report.healthPushed += 1
-                }
-                try context.save()
-            }
+        for (table, ids) in sent {
+            let done = Set(ids)
+            now.ids[table] = now.ids[table]?.filter { !done.contains($0) }
+            if now.ids[table]?.isEmpty == true { now.ids[table] = nil }
         }
+        state.healthDeletionsJSON = now.json
+        try context.save()
     }
 
     /// §5 step 6: the server's live rows and tombstones per table against hers.

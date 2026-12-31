@@ -8,10 +8,14 @@ import XCTest
 final class WritePathGuardTests: XCTestCase {
 
     /// What only the persistence layer does.
-    private static let rules: [(what: String, pattern: NSRegularExpression)] = [
-        ("adds or deletes through a model context", #"\b\w*(context|Context|ctx)\s*\.\s*(insert|delete)\s*\("#),
-        ("marks a record for upload itself", #"\.\s*(touch|softDelete)\s*\("#),
-    ].map { ($0.0, try! NSRegularExpression(pattern: $0.1)) }
+    private static let rules: [(what: String, pattern: NSRegularExpression, except: Set<String>)] = [
+        ("adds or deletes through a model context", #"\b\w*(context|Context|ctx)\s*\.\s*(insert|delete)\s*\("#, []),
+        ("marks a record for upload itself", #"\.\s*(touch|softDelete)\s*\("#, []),
+        // P3a re-review: rows stamped with this phone's id while she syncs never upload, and
+        // sign-out then erases them unwarned. `env.ownerID()` is her account while she syncs.
+        ("stamps a row with this phone's id instead of `env.ownerID()`", #"\bauth\??\.ownerID\b"#,
+         ["App/AppEnvironment.swift"]),   // where `ownerID` is made from it
+    ].map { ($0.0, try! NSRegularExpression(pattern: $0.1), $0.2) }
 
     /// Files outside `Keel/Persistence/` that may, and why.
     private static let allowed: [String: String] = [
@@ -26,7 +30,7 @@ final class WritePathGuardTests: XCTestCase {
         for (i, line) in source.components(separatedBy: "\n").enumerated() {
             let code = line.components(separatedBy: "//").first ?? line
             let range = NSRange(code.startIndex..., in: code)
-            for rule in rules where rule.pattern.firstMatch(in: code, range: range) != nil {
+            for rule in rules where !rule.except.contains(file) && rule.pattern.firstMatch(in: code, range: range) != nil {
                 found.append("\(file):\(i + 1): \(line.trimmingCharacters(in: .whitespaces)) (\(rule.what))")
             }
         }
@@ -72,8 +76,9 @@ final class WritePathGuardTests: XCTestCase {
             entry.softDelete()
             // context.insert(x) in a comment is fine
             let inserted = ids.insert(id)
+            EatingLog.set(true, for: id, on: day, ownerID: env.auth.ownerID, in: context)
             """
         let found = Self.offenders(in: planted, file: "Planted.swift")
-        XCTAssertEqual(found.map { $0.components(separatedBy: ":")[1] }, ["1", "2", "3", "4", "5"])
+        XCTAssertEqual(found.map { $0.components(separatedBy: ":")[1] }, ["1", "2", "3", "4", "5", "8"])
     }
 }

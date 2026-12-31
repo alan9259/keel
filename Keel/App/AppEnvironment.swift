@@ -26,6 +26,10 @@ final class AppEnvironment {
 
     let settings: SettingsStore
     let auth: AuthService
+    /// The owner new rows get: her account while she syncs (plan §5), otherwise this phone's id.
+    /// Every write outside the repositories passes this, never `auth.ownerID`, or a row added while
+    /// she syncs would never upload (`WritePathGuardTests`).
+    let ownerID: OwnerIDProvider
     let sync: SyncEngine
     let health: HealthDataSource
     let healthIngestor: HealthIngestor
@@ -77,6 +81,7 @@ final class AppEnvironment {
         self.sync = sync
         // While she syncs, what she adds belongs to her account (plan §5); otherwise this phone's id.
         let ownerID: OwnerIDProvider = { [weak auth, weak sync] in sync?.accountID ?? auth?.ownerID ?? "" }
+        self.ownerID = ownerID
 
         self.users = UserRepository(context: context, ownerID: ownerID)
         self.symptoms = SymptomRepository(context: context, ownerID: ownerID)

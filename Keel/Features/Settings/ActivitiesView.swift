@@ -520,7 +520,7 @@ struct ActivitiesView: View {
     }
 
     private func setEating(_ id: String, _ value: Bool?) {
-        EatingLog.set(value, for: id, on: selectedDay, ownerID: env.auth.ownerID, in: context)
+        EatingLog.set(value, for: id, on: selectedDay, ownerID: env.ownerID(), in: context)
         Haptics.selection()
     }
 
@@ -640,7 +640,7 @@ struct ActivitiesView: View {
     private func amount(for id: String) -> Double { log(for: id)?.amount ?? 0 }
 
     private func setAmount(_ id: String, _ amount: Double) {
-        ActivityLogs.setAmount(amount, for: id, on: selectedDay, ownerID: env.auth.ownerID, in: context)
+        ActivityLogs.setAmount(amount, for: id, on: selectedDay, ownerID: env.ownerID(), in: context)
     }
 
     private func format(_ v: Double, decimal: Bool) -> String {

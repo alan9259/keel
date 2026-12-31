@@ -15,6 +15,8 @@ final class FakeSyncProvider: SyncProvider {
     var requestsLeft: Int?
     /// Runs while a push is on its way, after the server has stored it (S4: an edit made then).
     var duringPush: (() -> Void)?
+    /// Runs while a health push is on its way, after the server has stored it (a switch turned then).
+    var duringHealthPush: (() -> Void)?
     /// Runs while a health deletion is on its way, after the server has done it (a removal made then).
     var duringHealthDelete: (() -> Void)?
     /// Runs after each table's pull page, with the table: another phone writing in between.
@@ -74,6 +76,7 @@ final class FakeSyncProvider: SyncProvider {
     func pushHealth(_ table: String, _ records: [RemoteRecord]) async throws {
         try request("push \(table)")
         try server.upsert(table, try records.map(SyncWire.row(for:)), as: account)
+        duringHealthPush?()
     }
 
     func deleteHealth(_ table: String, ids: [UUID]) async throws {

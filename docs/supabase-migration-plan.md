@@ -1600,6 +1600,20 @@ Confirm email checked 31 Dec; outcome below)**
   5. A check-in and its symptom saved while check-ins were being sent could send the link
      without its check-in, leaving it unlinked on her other phones for good. The pass now reads
      every table's rows before its first request.
+  - **Second review (of the fixes, 2b0e2ce):** all five confirmed closed (each new test fails on
+    d9f913d for the reason in its name). It found three more, each now fixed with a test that
+    fails first (iOS 565 tests in both modes):
+    1. Activities' amounts and eating answers and the check-in's sleep were stamped with this
+       phone's id instead of her account, so while she synced they never uploaded and sign-out
+       erased them unwarned (in d9f913d too). The environment now hands every write its
+       sync-aware owner, and the write-path guard refuses `auth.ownerID` as a row's owner.
+    2. Turning the Apple Health backup off and on during an upload marked the batch sent, then
+       the kept deletion emptied the server (from fix 3). A batch is now marked sent only if the
+       backup is still on with no deletion queued, and after deleting every row the phone queues
+       them all again.
+    3. Turning it off during an upload didn't stop the rest of the upload, and the deletion waited
+       for a later pass. The upload now stops, and a deletion queued during a pass runs before it
+       ends.
   - Not changed: the contract fixtures have no clock-far-ahead case (the stored time depends on
     the server's clock, so it can't be a fixed file); the fake's cap is tested against itself and
     P2's pgTAP test holds the server to it. Build 62 has no upgrade fixture yet; the reviewer

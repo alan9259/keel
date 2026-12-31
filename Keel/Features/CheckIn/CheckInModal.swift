@@ -521,6 +521,6 @@ struct CheckInModal: View {
     /// overwrites Health; clearing her own entry removes it.
     private func saveSleepIfNeeded() {
         guard !sleepFromHealth else { return }
-        ActivityLogs.saveManualSleep(sleepHours, on: entryDate, ownerID: env.auth.ownerID, in: env.context)
+        ActivityLogs.saveManualSleep(sleepHours, on: entryDate, ownerID: env.ownerID(), in: env.context)
     }
 }

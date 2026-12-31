@@ -930,6 +930,79 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(links.map { $0.symptom?.id }, [custom.id])
     }
 
+    // MARK: Found by the re-review of the fixes (31 Dec 2026), each failing before its fix
+
+    /// Turning the backup off and on again while an upload is on its way keeps her backup: the
+    /// batch isn't marked sent, the deletion she asked for runs, and everything goes up again.
+    /// Before the fix the batch was marked sent and the kept deletion then emptied the server.
+    func testSwitchingHealthBackupOffAndOnDuringAnUploadKeepsHerBackup() async throws {
+        let a = phone()
+        a.signIn(account)
+        healthRow(a, "steps")
+        a.engine.setHealthUpload(true)
+        var switched = false
+        a.provider.duringHealthPush = { [unowned a] in
+            guard !switched else { return }
+            switched = true
+            a.engine.setHealthUpload(false)
+            a.engine.setHealthUpload(true)
+        }
+        await a.sync()
+        await a.sync()
+        await a.sync()
+
+        XCTAssertTrue(switched)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 1)
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// Turning the backup off while an upload is on its way stops it: nothing more goes up, and the
+    /// deletion runs before the pass ends.
+    func testWithdrawingHealthConsentDuringAnUploadStopsIt() async throws {
+        let a = phone()
+        a.signIn(account)
+        let day = Date(timeIntervalSince1970: 1_798_588_800)
+        let hrv = HealthSample(id: NaturalKeys.healthSampleID(typeID: "hrv", day: NaturalKeys.dayKey(day)),
+                               typeID: "hrv", day: day, value: 41, unit: "ms", ownerID: account, syncStatus: .pendingUpload)
+        a.context.insert(hrv)
+        healthRow(a, "steps")
+        a.engine.setHealthUpload(true)
+        var withdrawn = false
+        a.provider.duringHealthPush = { [unowned a] in
+            guard !withdrawn else { return }
+            withdrawn = true
+            a.engine.setHealthUpload(false)
+        }
+        await a.sync()
+
+        XCTAssertTrue(withdrawn)
+        XCTAssertFalse(a.provider.requests.contains("push \(RecordType.healthActivitySample)"), "nothing more goes up")
+        XCTAssertTrue(server.counts(as: account).filter { $0.table.hasPrefix("health") }.allSatisfy { $0.live == 0 })
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// What the screens write while she syncs (Activities' amounts and eating answers, the
+    /// check-in's sleep) is her account's and uploads. Before the fix they passed this phone's id,
+    /// so the rows never went up and sign-out erased them unwarned (`WritePathGuardTests` now
+    /// refuses `auth.ownerID` as a row's owner).
+    func testWhatTheScreensWriteWhileSheSyncsUploads() async throws {
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
+                                 syncProvider: { [server] in FakeSyncProvider(server: server!, account: $0) })
+        if env.sync.mode == .localOnly {
+            env.sync.chooseToSync()
+            env.sync.signedIn(account: account)
+        }
+        let acct = try XCTUnwrap(env.sync.accountID)
+        ActivityLogs.setAmount(2, for: "water", on: .now, ownerID: env.ownerID(), in: env.context)
+        EatingLog.set(true, for: "eat.protein", on: .now, ownerID: env.ownerID(), in: env.context)
+        ActivityLogs.saveManualSleep(7, on: .now, ownerID: env.ownerID(), in: env.context)
+        XCTAssertEqual(env.ownerID(), acct)
+        XCTAssertEqual(env.sync.unsentCount, 3)
+        await env.sync.syncNow()
+        XCTAssertEqual(server.counts(as: acct).first { $0.table == RecordType.activityLog }?.live, 3)
+        XCTAssertEqual(env.sync.unsentCount, 0)
+    }
+
     @discardableResult
     private func healthRow(_ p: Phone, _ activityID: String) -> HealthActivitySample {
         let day = Date(timeIntervalSince1970: 1_798_588_800)
