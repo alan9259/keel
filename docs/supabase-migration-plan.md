@@ -1564,7 +1564,10 @@ Confirm email checked 31 Dec; outcome below)**
 - **Choices made while building** (say if any should change):
   - The Apple Health backup switch is on this phone (`DeviceState`) for now, and turning it off
     deletes every health row on the server, from every phone: the consent is hers. Where the
-    consent is recorded (her account, for §6) comes with its screen in P3c.
+    consent is recorded (her account, for §6) comes with its screen in P3c. Until then (third
+    review): another phone of hers with the switch on keeps it on, still thinks its rows are on
+    the server, and goes on uploading new imports. P3c's account-level consent must reach every
+    phone: off everywhere, and each phone's rows queued again if she turns it back on.
   - After an upload, the pull brings her own rows back and applies them (the same time takes the
     server's copy), so the first upload also reschedules reminders.
   - Apple Health counts aren't compared: the server holds every platform's rows.
@@ -1614,6 +1617,14 @@ Confirm email checked 31 Dec; outcome below)**
     3. Turning it off during an upload didn't stop the rest of the upload, and the deletion waited
        for a later pass. The upload now stops, and a deletion queued during a pass runs before it
        ends.
+  - **Third review (of a9237ec):** all three fixes hold for every path, with no change for
+    local-only users. It found one more, now fixed with a test that fails first: a health row
+    removed and imported again (the same key, so the same id) while its deletion waited was
+    uploaded, marked sent, then deleted on the server by that deletion. Rows whose ids a deletion
+    sent now go up again. The two safeguards against an off-and-on switch mid-upload (no batch
+    marked sent while a deletion waits; every row queued again after deleting them all) each
+    covered for the other in the tests; each now has an assertion of its own, seen failing
+    without it. The write-path guard's exception now excuses only the line that makes the owner.
   - Not changed: the contract fixtures have no clock-far-ahead case (the stored time depends on
     the server's clock, so it can't be a fixed file); the fake's cap is tested against itself and
     P2's pgTAP test holds the server to it. Build 62 has no upgrade fixture yet; the reviewer

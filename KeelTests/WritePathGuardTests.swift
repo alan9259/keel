@@ -14,7 +14,7 @@ final class WritePathGuardTests: XCTestCase {
         // P3a re-review: rows stamped with this phone's id while she syncs never upload, and
         // sign-out then erases them unwarned. `env.ownerID()` is her account while she syncs.
         ("stamps a row with this phone's id instead of `env.ownerID()`", #"\bauth\??\.ownerID\b"#,
-         ["App/AppEnvironment.swift"]),   // where `ownerID` is made from it
+         ["App/AppEnvironment.swift: OwnerIDProvider"]),   // only the line that makes `ownerID` from it
     ].map { ($0.0, try! NSRegularExpression(pattern: $0.1), $0.2) }
 
     /// Files outside `Keel/Persistence/` that may, and why.
@@ -30,7 +30,13 @@ final class WritePathGuardTests: XCTestCase {
         for (i, line) in source.components(separatedBy: "\n").enumerated() {
             let code = line.components(separatedBy: "//").first ?? line
             let range = NSRange(code.startIndex..., in: code)
-            for rule in rules where !rule.except.contains(file) && rule.pattern.firstMatch(in: code, range: range) != nil {
+            for rule in rules {
+                // An exception is "file: text on the line", so it excuses that line and no other.
+                let excused = rule.except.contains { exception in
+                    let parts = exception.components(separatedBy: ": ")
+                    return parts[0] == file && code.contains(parts[1])
+                }
+                guard !excused, rule.pattern.firstMatch(in: code, range: range) != nil else { continue }
                 found.append("\(file):\(i + 1): \(line.trimmingCharacters(in: .whitespaces)) (\(rule.what))")
             }
         }
@@ -80,5 +86,15 @@ final class WritePathGuardTests: XCTestCase {
             """
         let found = Self.offenders(in: planted, file: "Planted.swift")
         XCTAssertEqual(found.map { $0.components(separatedBy: ":")[1] }, ["1", "2", "3", "4", "5", "8"])
+    }
+
+    /// The environment may make its owner from this phone's id on that one line, and nowhere else.
+    func testTheOwnerExceptionExcusesOnlyItsLine() {
+        let source = """
+            let ownerID: OwnerIDProvider = { [weak auth, weak sync] in sync?.accountID ?? auth?.ownerID ?? "" }
+            let owner = auth.ownerID
+            """
+        let found = Self.offenders(in: source, file: "App/AppEnvironment.swift")
+        XCTAssertEqual(found.map { $0.components(separatedBy: ":")[1] }, ["2"])
     }
 }

@@ -512,6 +512,7 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertTrue(off.healthDeletedAll)
         XCTAssertTrue(server.counts(as: account).filter { $0.table.hasPrefix("health") }.allSatisfy { $0.live == 0 })
         XCTAssertEqual(a.all(HealthSample.self).count, 1, "the phone keeps its imports")
+        XCTAssertEqual(a.all(HealthSample.self).map(\.syncStatus), [.pendingUpload], "the server has none of them now")
     }
 
     /// S15 (D11, newest wins, owner 31 Dec 2026): a backup restored while she syncs adds what's
@@ -947,7 +948,8 @@ final class SyncScenarioTests: XCTestCase {
             a.engine.setHealthUpload(false)
             a.engine.setHealthUpload(true)
         }
-        await a.sync()
+        let first = try await a.synced()
+        XCTAssertEqual(first.healthPushed, 0, "the batch on its way isn't marked sent")
         await a.sync()
         await a.sync()
 
@@ -981,10 +983,40 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(a.engine.unsentCount, 0)
     }
 
-    /// What the screens write while she syncs (Activities' amounts and eating answers, the
-    /// check-in's sleep) is her account's and uploads. Before the fix they passed this phone's id,
-    /// so the rows never went up and sign-out erased them unwarned (`WritePathGuardTests` now
-    /// refuses `auth.ownerID` as a row's owner).
+    /// A health row removed and imported again while its deletion waited (the same key, so the
+    /// same id) goes up again after the deletion. Before the fix the deletion took the new copy off
+    /// the server while the phone said it was sent.
+    func testAHealthRowImportedAgainDuringItsDeletionGoesUpAgain() async throws {
+        let a = phone()
+        a.signIn(account)
+        let day = Date(timeIntervalSince1970: 1_798_588_800)
+        a.context.insert(HealthSample(id: NaturalKeys.healthSampleID(typeID: "hrv", day: NaturalKeys.dayKey(day)),
+                                      typeID: "hrv", day: day, value: 41, unit: "ms", ownerID: account, syncStatus: .pendingUpload))
+        let steps = healthRow(a, "steps")
+        a.engine.setHealthUpload(true)
+        var reimported = false
+        a.provider.duringHealthPush = { [unowned a, account] in
+            guard !reimported else { return }
+            reimported = true
+            HealthUploadQueue.noteRemoved([steps], in: a.context)
+            a.context.delete(steps)
+            let again = HealthActivitySample(id: steps.id, date: day, activityID: "steps", amount: 120, ownerID: account)
+            again.syncStatus = .pendingUpload
+            a.context.insert(again)
+            try? a.context.save()
+        }
+        await a.sync()
+        await a.sync()
+        await a.sync()
+
+        XCTAssertTrue(reimported)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 1)
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// The owner the screens pass for what they write while she syncs (Activities' amounts and
+    /// eating answers, the check-in's sleep) is her account, and those rows upload. The screens
+    /// passed this phone's id before the fix; `WritePathGuardTests` is what keeps them off it.
     func testWhatTheScreensWriteWhileSheSyncsUploads() async throws {
         let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
                                  syncProvider: { [server] in FakeSyncProvider(server: server!, account: $0) })
