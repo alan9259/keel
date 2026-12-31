@@ -11,6 +11,10 @@ final class FakeSyncProvider: SyncProvider {
     let account: String
     /// No connection: every request fails.
     var offline = false
+    /// Her session can't be had or renewed: every request fails as signed out.
+    var signedOut = false
+    /// Runs after the server deleted the account, before the reply: throw to lose the reply.
+    var afterDeleteAccount: (() throws -> Void)?
     /// Requests that may still succeed; the next one fails, and every one after (S2).
     var requestsLeft: Int?
     /// Runs while a push is on its way, after the server has stored it (S4: an edit made then).
@@ -31,6 +35,7 @@ final class FakeSyncProvider: SyncProvider {
 
     private func request(_ name: String) throws {
         if offline { throw SyncError.offline }
+        if signedOut { throw SyncError.signedOut }
         if let left = requestsLeft {
             guard left > 0 else { throw SyncError.offline }
             requestsLeft = left - 1
@@ -94,6 +99,7 @@ final class FakeSyncProvider: SyncProvider {
     func deleteAccount() async throws {
         try request("delete account")
         server.deleteAccount(account)
+        try afterDeleteAccount?()
     }
 }
 #endif

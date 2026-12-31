@@ -4,12 +4,16 @@ import XCTest
 /// `Keel/Persistence/Sync/Supabase/` imports the SDK, so everything else sees `SyncProvider` and
 /// `AccountProvider`, and an SDK upgrade (supabase-swift v3 is in alpha) stays in that folder.
 final class SupabaseImportGuardTests: XCTestCase {
-    private static let sdkModules = ["Supabase", "Auth", "PostgREST", "Functions", "Realtime", "Storage", "Helpers"]
+    /// supabase-swift's targets and the packages it brings, every one importable from any app file.
+    private static let sdkModules = ["Supabase", "Auth", "PostgREST", "Functions", "Realtime", "RealtimeV2", "Storage", "Helpers",
+                                     "HTTPRuntime", "HTTPTypes", "HTTPTypesFoundation", "ConcurrencyExtras", "Clocks",
+                                     "IssueReporting", "XCTestDynamicOverlay", "Crypto", "_CryptoExtras", "SwiftASN1"]
 
     private static func importsTheSDK(_ source: String) -> [Int] {
         source.components(separatedBy: "\n").enumerated().compactMap { i, line in
             let code = line.components(separatedBy: "//").first ?? line
-            let words = code.trimmingCharacters(in: .whitespaces).split(separator: " ")
+            // Any whitespace or a semicolon separates the words (`import\tSupabase`, `; import Auth`).
+            let words = code.split(whereSeparator: { $0.isWhitespace || $0 == ";" })
             guard let at = words.firstIndex(of: "import") else { return nil }
             // `import struct Auth.Session` names the module after the kind.
             let kinds: Set<Substring> = ["struct", "class", "enum", "protocol", "typealias", "func", "var", "let"]
@@ -44,7 +48,9 @@ final class SupabaseImportGuardTests: XCTestCase {
             @preconcurrency import PostgREST
             import struct Auth.Session
             // import Supabase in a comment is fine
+            import\tRealtimeV2
+            let x = 1; import Clocks
             """
-        XCTAssertEqual(Self.importsTheSDK(planted), [2, 3, 4])
+        XCTAssertEqual(Self.importsTheSDK(planted), [2, 3, 4, 6, 7])
     }
 }

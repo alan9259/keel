@@ -20,6 +20,12 @@ export default {
 
     // Only ever the caller's own account: the id comes from her verified session.
     const { error } = await ctx.supabaseAdmin.auth.admin.deleteUser(userId)
+    // Already gone: a retry after a reply that never reached her phone (the session is checked by
+    // its signature, so a deleted account's unexpired token still gets here). Deleted is what she
+    // asked for, so it's an answer, not an error (P3c review).
+    if (error && (error.status === 404 || error.code === 'user_not_found')) {
+      return Response.json({ deleted: true, already: true })
+    }
     if (error) {
       console.error('delete-account: deleteUser failed', error.status, error.code)
       return Response.json({ error: 'not_deleted' }, { status: 500 })

@@ -22,6 +22,19 @@ final class SupabaseBackend {
 
     /// Her account id while a session is stored (lower case, as the server writes `owner_id`).
     var accountID: String? { client.auth.currentUser?.id.uuidString.lowercased() }
+
+    #if DEBUG
+    /// Her session's access token (tests: a retry after a lost reply sends the same one).
+    func accessToken() async throws -> String { try await client.auth.session.accessToken }
+
+    /// `delete-account` with a given token, whether or not a session is stored (tests).
+    func deleteAccount(accessToken: String) async throws {
+        do {
+            try await client.functions.invoke("delete-account", options: FunctionInvokeOptions(
+                method: .post, headers: ["Authorization": "Bearer \(accessToken)"]))
+        } catch { throw syncError(error) }
+    }
+    #endif
 }
 
 /// A session kept in memory only (tests).
@@ -36,19 +49,46 @@ final class MemoryAuthStorage: AuthLocalStorage, @unchecked Sendable {
     func remove(key: String) throws { _ = lock.withLock { values.removeValue(forKey: key) } }
 }
 
-/// What a failed request means to the engine: no connection (try again later) or a refusal.
-private func syncError(_ error: Error) -> Error {
-    if error is SyncError { return error }
+/// What a failed request means to the engine: no answer worth having yet (try again later), her
+/// session gone, or a refusal. A server error, a rate limit or a timeout is the first: the server
+/// didn't answer the question (P3c review).
+func syncError(_ error: Error) -> Error {
+    if error is SyncError || error is CancellationError { return error }
     if error is URLError { return SyncError.offline }
+    if error is AuthError { return SyncError.signedOut }   // the session couldn't be had or renewed
+    if let functions = error as? FunctionsError {
+        switch functions {
+        case .relayError: return SyncError.offline
+        case .httpError(let code, _): return syncError(status: code) ?? SyncError.refused("function: \(code)")
+        }
+    }
+    if let http = error as? HTTPError {
+        return syncError(status: http.response.statusCode) ?? SyncError.refused("http: \(http.response.statusCode)")
+    }
     if let postgrest = error as? PostgrestError {
+        // PGRST301-303: her token expired or isn't valid.
+        if postgrest.code?.hasPrefix("PGRST30") == true { return SyncError.signedOut }
         return SyncError.refused("\(postgrest.code ?? "postgrest"): \(postgrest.message)")
     }
     return SyncError.refused(String(describing: error))
 }
 
+private func syncError(status: Int) -> SyncError? {
+    switch status {
+    case 408, 429, 500...599: .offline
+    case 401: .signedOut
+    default: nil
+    }
+}
+
+@discardableResult
 private func asSync<T>(_ work: () async throws -> T) async throws -> T {
     do { return try await work() } catch { throw syncError(error) }
 }
+
+/// Ids per request: each is about 39 characters of the query string, and a URL past a few
+/// thousand characters is refused (supabase-kt stops at 8,000; gateways vary).
+let idsPerRequest = 100
 
 /// `SyncProvider` over the Data API (plan §10, P2's contract): rows go through `SyncWire` both
 /// ways, exactly as `FakeSyncProvider` sends them, and the server's write trigger and row-level
@@ -56,14 +96,17 @@ private func asSync<T>(_ work: () async throws -> T) async throws -> T {
 @MainActor
 final class SupabaseSyncProvider: SyncProvider {
     private let backend: SupabaseBackend
+    /// The account the engine signed in as; a session for any other is refused (P3c review).
+    private let expected: String?
     private var client: SupabaseClient { backend.client }
 
-    init(backend: SupabaseBackend) {
+    init(backend: SupabaseBackend, account: String? = nil) {
         self.backend = backend
+        self.expected = account?.lowercased()
     }
 
     private func account() throws -> String {
-        guard let account = backend.accountID else { throw SyncError.refused("not signed in") }
+        guard let account = backend.accountID, expected == nil || account == expected else { throw SyncError.signedOut }
         return account
     }
 
@@ -110,10 +153,13 @@ final class SupabaseSyncProvider: SyncProvider {
         guard !ids.isEmpty else { return [] }
         _ = try account()
         return try await asSync {
-            let rows: [SyncRow] = try await client.from(table).select()
-                .in("id", values: ids.map(\.uuidString))
-                .execute().value
-            return try rows.map { try SyncWire.record(from: $0, table: table) }
+            var records: [RemoteRecord] = []
+            for start in stride(from: 0, to: ids.count, by: idsPerRequest) {
+                let chunk = ids[start..<min(start + idsPerRequest, ids.count)].map(\.uuidString)
+                let rows: [SyncRow] = try await client.from(table).select().in("id", values: chunk).execute().value
+                records += try rows.map { try SyncWire.record(from: $0, table: table) }
+            }
+            return records
         }
     }
 
@@ -145,9 +191,10 @@ final class SupabaseSyncProvider: SyncProvider {
         guard !ids.isEmpty else { return }
         _ = try account()
         try await asSync {
-            try await client.from(table).delete(returning: .minimal)
-                .in("id", values: ids.map(\.uuidString))
-                .execute()
+            for start in stride(from: 0, to: ids.count, by: idsPerRequest) {
+                let chunk = ids[start..<min(start + idsPerRequest, ids.count)].map(\.uuidString)
+                try await client.from(table).delete(returning: .minimal).in("id", values: chunk).execute()
+            }
         }
     }
 
@@ -182,13 +229,16 @@ final class SupabaseAccountProvider: AccountProvider {
     var accountID: String? { backend.accountID }
 
     func signIn(email: String, password: String) async throws -> String {
-        try await asSync {
+        // Any session left from before (a reinstall keeps the Keychain) goes first.
+        try? await backend.client.auth.signOut(scope: .local)
+        return try await accountError {
             try await backend.client.auth.signIn(email: email, password: password).user.id.uuidString.lowercased()
         }
     }
 
     func signUp(email: String, password: String) async throws -> SignUpResult {
-        try await asSync {
+        try? await backend.client.auth.signOut(scope: .local)
+        return try await accountError {
             switch try await backend.client.auth.signUp(email: email, password: password) {
             case .session(let session): return .signedIn(account: session.user.id.uuidString.lowercased())
             case .user: return .confirmEmail
@@ -197,7 +247,18 @@ final class SupabaseAccountProvider: AccountProvider {
     }
 
     func resetPassword(email: String) async throws {
-        try await asSync { try await backend.client.auth.resetPasswordForEmail(email) }
+        try await accountError { try await backend.client.auth.resetPasswordForEmail(email) }
+    }
+
+    /// Signing in, a refusal is the server's answer (wrong password, unconfirmed address), not a
+    /// lost session; no connection is still offline.
+    @discardableResult
+    private func accountError<T>(_ work: () async throws -> T) async throws -> T {
+        do { return try await work() } catch {
+            if error is URLError { throw SyncError.offline }
+            if error is CancellationError { throw error }
+            throw SyncError.refused(String(describing: error))
+        }
     }
 
     func signOut() async {

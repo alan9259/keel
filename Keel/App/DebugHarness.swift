@@ -19,7 +19,8 @@ import UIKit
 ///   -uitPrintCounts          log current row counts to stdout
 ///   -uitSeedImportedFlow     Apple Health period days beside one of her own
 ///   -uitSeedEnergyMix        Drained, Drained, Charged (Home Energy label check)
-///   -uitRouteCycle|Meds|Patterns  push that screen on launch
+///   -uitRouteCycle|Meds|Patterns  push that screen on launch (-uitRouteBackupSync: Back up and sync)
+///   -uitSignIn <email> <password>  sign in to a dev test account and run one pass (KEEL_SIGNIN)
 enum DebugHarness {
     private static var args: Set<String> { Set(ProcessInfo.processInfo.arguments) }
 
@@ -135,6 +136,7 @@ enum DebugHarness {
         if args.contains("-uitRouteActivities") { return .activities }
         if args.contains("-uitRouteReminders") { return .reminders }
         if args.contains("-uitRouteHealth") { return .appleHealth }
+        if args.contains("-uitRouteBackupSync") { return .backupSync }
         if args.contains("-uitRouteBackup") { return .backup }
         if args.contains("-uitRouteSettings") { return .settings }
         if args.contains("-uitRouteAppLock") { return .appLock }
@@ -664,6 +666,17 @@ enum DebugHarness {
 
         if args.contains("-uitSyncProbe") {
             Task { await DebugSync.runProbe(env: env) }
+        }
+
+        // `-uitSignIn <email> <password>` (plan P3c, debug routes): signs this build in to a dev test
+        // account as the Back up screen does, runs one pass, and logs the result (KEEL_SIGNIN lines).
+        // `-uitBackupConnecting`: Back up and sync's sign-in form, as after she taps Back up and sync.
+        if args.contains("-uitBackupConnecting"), env.sync.mode == .localOnly { env.sync.chooseToSync() }
+
+        let ordered = ProcessInfo.processInfo.arguments
+        if let i = ordered.firstIndex(of: "-uitSignIn"), i + 2 < ordered.count {
+            let email = ordered[i + 1], password = ordered[i + 2]
+            Task { await DebugSync.signIn(env: env, email: email, password: password) }
         }
 
         if args.contains("-uitMedCancelFlow") {

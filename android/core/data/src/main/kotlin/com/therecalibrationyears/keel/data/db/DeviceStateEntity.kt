@@ -43,6 +43,12 @@ data class DeviceStateEntity(
     val healthUploadOn: Boolean = false,
     /** `HealthUploadQueue.json`: health rows the server still has after this phone removed them. */
     val healthDeletionsJSON: String? = null,
+    /**
+     * She asked to stop syncing or delete her account, and the request may have reached the server
+     * (P3c review). Set before the request goes; cleared once she has left sync. If the reply was
+     * lost and her session can't be renewed afterwards, the account is gone and leaving is done.
+     */
+    val deletionRequestedAt: Instant? = null,
 ) {
     companion object {
         const val ID = 1
@@ -128,10 +134,16 @@ interface DeviceStateDao {
         setHealthDeletions(HealthUploadQueue(deleteAll = queue.deleteAll && !deletedAll, ids = left).json)
     }
 
-    /** Back to local-only: no account, no cursors, no Health Connect backup. */
+    @Query("UPDATE device_state SET deletionRequestedAt = :at WHERE id = 1")
+    suspend fun setDeletionRequested(at: Instant)
+
+    @Query("UPDATE device_state SET deletionRequestedAt = NULL WHERE id = 1")
+    suspend fun clearDeletionRequested()
+
+    /** Back to local-only: no account, no cursors, no Health Connect backup, no deletion pending. */
     @Query(
         "UPDATE device_state SET syncModeRaw = 'localOnly', accountID = NULL, syncCursorsJSON = NULL, lastSyncedAt = NULL, " + // not-copy: SQL
-            "healthUploadOn = 0, healthDeletionsJSON = NULL WHERE id = 1", // not-copy: SQL
+            "healthUploadOn = 0, healthDeletionsJSON = NULL, deletionRequestedAt = NULL WHERE id = 1", // not-copy: SQL
     )
     suspend fun leaveSync()
 }

@@ -9,6 +9,10 @@ package com.therecalibrationyears.keel.sync
 class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncProvider {
     /** No connection: every request fails. */
     @Volatile var offline = false
+    /** Her session can't be had or renewed: every request fails as signed out. */
+    @Volatile var signedOut = false
+    /** Runs after the server deleted the account, before the reply: throw to lose the reply. */
+    var afterDeleteAccount: (suspend () -> Unit)? = null
     /** Requests that may still succeed; the next one fails, and every one after (S2). */
     @Volatile var requestsLeft: Int? = null
     /** Runs while a push is on its way, after the server has stored it (S4: an edit made then). */
@@ -25,6 +29,7 @@ class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncPr
 
     private fun request(name: String) {
         if (offline) throw SyncError.Offline()
+        if (signedOut) throw SyncError.SignedOut()
         requestsLeft?.let { left ->
             if (left <= 0) throw SyncError.Offline()
             requestsLeft = left - 1
@@ -84,5 +89,6 @@ class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncPr
     override suspend fun deleteAccount() {
         request("delete account")
         server.deleteAccount(account)
+        afterDeleteAccount?.invoke()
     }
 }

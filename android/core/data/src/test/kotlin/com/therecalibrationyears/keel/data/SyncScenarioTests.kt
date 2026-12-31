@@ -27,6 +27,7 @@ import com.therecalibrationyears.keel.sync.FakeSyncServer
 import com.therecalibrationyears.keel.sync.JsonValue
 import com.therecalibrationyears.keel.sync.RecordType
 import com.therecalibrationyears.keel.sync.SyncCount
+import com.therecalibrationyears.keel.sync.SyncError
 import com.therecalibrationyears.keel.sync.SyncMode
 import com.therecalibrationyears.keel.sync.SyncWire
 import java.time.Instant
@@ -1118,6 +1119,83 @@ class SyncScenarioTests {
         a.sync()
         assertEquals(1, server.counts(account).first { it.table == RecordType.HEALTH_SAMPLE }.live)
         assertNotNull(server.stored(RecordType.HEALTH_SAMPLE, account, NaturalKeys.healthSampleId("hrv", "2026-12-30")))
+    }
+
+    // Found by the P3c provider review and the second P3b review (1 Jan 2027), each failing before its fix
+
+    /**
+     * Stop syncing whose reply is lost after the server deleted the account is finished by the retry,
+     * though her session can no longer be renewed. Before the fix every retry failed, and her only way
+     * out, Sign out, erased the phone believing her entries were safe on the server.
+     */
+    @Test fun aLostReplyToStopSyncingIsFinishedOnRetry() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        a.sync()
+        a.provider.afterDeleteAccount = {
+            a.provider.afterDeleteAccount = null
+            throw SyncError.Offline()   // the server deleted it; the reply never came
+        }
+        try {
+            a.engine.stopSyncing()
+            fail("the reply was lost")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue(server.counts(account).all { it.live == 0 && it.tombstones == 0 })
+        assertEquals(SyncMode.SYNCING, a.engine.mode())
+        assertTrue("signing out instead warns her", a.engine.unsentCount() > 0)
+
+        a.provider.signedOut = true   // the account is gone, so no session can be had
+        a.engine.stopSyncing()
+        assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+        assertEquals(1, a.checkIns.all().size)
+    }
+
+    /** With no session and nothing ever sent, stopping sync asks her to sign in again: nothing says it's deleted. */
+    @Test fun stopSyncingThatNeverReachedTheServerIsNotTakenAsDone() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.signedOut = true
+        repeat(2) {
+            try {
+                a.engine.stopSyncing()
+                fail("nothing was sent")
+            } catch (e: SyncError.SignedOut) {
+            }
+        }
+        assertEquals(SyncMode.SYNCING, a.engine.mode())
+    }
+
+    /** A health row imported while she was signing in, under this phone's id, still goes up. */
+    @Test fun aHealthRowImportedDuringSignInStillUploads() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.engine.setHealthUpload(true)
+        val day = "2026-12-30"
+        val now = a.clock.now()
+        a.health.sync().putActivity(listOf(HealthActivitySampleEntity(
+            NaturalKeys.healthActivitySampleId("steps", day), LocalDate.parse(day).atStartOfDay(a.clock.zone()).toInstant(), "steps", 900.0,
+            "local-phone", now, now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw, dayKey = day,
+        )))
+        a.sync()
+        assertEquals(1, server.counts(account).first { it.table == RecordType.HEALTH_ACTIVITY_SAMPLE }.live)
+    }
+
+    /** A health row with its day but not on its key's id (a random id) waits; only keyed rows go up. */
+    @Test fun aHealthRowOffItsKeyWaitsEvenWithItsDay() = runBlocking {
+        val a = phone()
+        a.signIn()
+        val now = a.clock.now()
+        val day = "2026-12-30"
+        a.health.sync().putSamples(listOf(HealthSampleEntity(
+            "1D5A0000-0000-4000-8000-0000000000BB", "hrv", LocalDate.parse(day).atStartOfDay(a.clock.zone()).toInstant(), 41.0, "ms",
+            ownerID = account, createdAt = now, updatedAt = now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw, dayKey = day,
+        )))
+        a.engine.setHealthUpload(true)
+        assertNull(a.synced().failure)
+        assertEquals(0, server.counts(account).first { it.table == RecordType.HEALTH_SAMPLE }.live)
     }
 
     private suspend fun healthRow(p: Phone, activityId: String): HealthActivitySampleEntity {

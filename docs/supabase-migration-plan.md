@@ -1659,9 +1659,8 @@ Confirm email checked 31 Dec; outcome below)**
     - A pulled row is weighed and written in one transaction, so an edit she makes at the same
       moment is never overwritten by an older copy; a sent row is marked synced by an update
       that only matches the time that was sent (R8).
-    - The database won't hold a link without its check-in, so a pulled link whose check-in
-      isn't here is left out and logged (with the snapshot push, this can't happen); a dose
-      whose medicine isn't here is applied without it, as on iOS.
+    - A pulled link whose check-in or symptom isn't here, and a dose whose medicine isn't, is
+      applied without it, as on iOS (a link's check-in may be null since the review below).
     - `device_state` is written field by field: the engine and onboarding write it at the same
       time, and a whole-row copy from one would undo the other's change (true before P3b too,
       for onboarding and the Health Connect connection).
@@ -1710,7 +1709,7 @@ Confirm email checked 31 Dec; outcome below)**
   - Health Connect consent is this phone's, as on iOS (see P3a's choices).
   - Release builds have the sync classes but never build a provider; the first network code is P3c.
 - **Independent review (31 Dec 2026):** six defects, none in the migrations, cascades or
-  constraints. Each is fixed with a test that fails first (Android 984, iOS 596 in both modes):
+  constraints. Each is fixed with a test that fails first (Android 984, iOS 569 in both modes):
   1. A symptom link removed on another phone arrives as an empty tombstone with no check-in, which
      Android's schema couldn't hold, so a second phone's counts never matched ("backing up" for
      good). Version 3 (unshipped, so amended) lets a link's check-in be null, and the applier stores
@@ -1786,9 +1785,57 @@ Confirm email checked 31 Dec; outcome below)**
   - Dev is left as it was after each run: no test accounts, no rows, the kill switch off.
   - iOS Release: no dev address, no fake, debug sync or dev project; the providers are linked but
     nothing builds them. The app grew to 43 MB with the SDK.
-- **Still to come in P3c:** the screens (Back up and sync with the consent and the Health switch,
-  sign in and up, sync status, stop syncing, sign out, delete account), the debug routes, and the
-  internal build that carries them. Owner items: Sign in with Apple and Google need their keys
+- **Second P3b review (of 364d4de, 1 Jan 2027):** the six fixes are right; no crash, loss or loop.
+  Two fixes had no test that failed without them (health rows imported during sign-in; a health
+  row with its day but off its key's id), and a pass that failed while paused wasn't tried again.
+  All three now have tests seen failing first, and the stale lines it found are corrected.
+- **Provider review (of 662357f, 1 Jan 2027):** eleven findings, none live yet (nothing builds the
+  providers in an app); all fixed, each with a test seen failing first where one can be written:
+  1. Fetches and health deletions put every id in one URL; past about 200 ids every pass failed
+     (removing imported health data wedged sync). They now go 100 ids a request.
+  2. Android: with the SDK's lifecycle hooks the session read as gone whenever Keel was in the
+     background, where the sync jobs run. The hooks are off, and the provider waits for the
+     stored session to load.
+  3. A lost reply to Stop syncing or Delete account stranded her (every retry failed, and Sign out
+     would erase the phone believing her entries were on the server). `delete-account` now
+     answers "deleted" for an account that's already gone (version 2 on dev), and the phone
+     records that she asked (`deletionRequestedAt` on her device record: iOS V3 and Android
+     version 3, unshipped, amended) before the request goes: if her session then can't be renewed,
+     the retry counts as done; if nothing was ever sent, she signs in again. A pending deletion
+     counts as unsent, so signing out warns her.
+  4. Android: signing out with no connection kept the session; signing up could return an older
+     session's account. The session is cleared first, whatever the server says (iOS too).
+  5. S13 and S16 now prove the server deleted the account: another session reads no rows, and the
+     password no longer signs in. Asking twice is tested against dev.
+  6. `dev_integration.sh` reported success when tests failed, and its clean-up could stop part way.
+     It now fails with the tests, runs every clean-up step, and `accounts.mjs` writes its file
+     before committing, so an interrupted run can be cleaned up.
+  7. Errors: a server error, a rate limit or a timeout is "try again"; a session that can't be had
+     or renewed is a new `signedOut`; a session for another account than the engine's is refused.
+  8. The import guard knows every SDK module and splits on any whitespace or a semicolon.
+  9. Stale comments in :core:supabase corrected.
+  - Tests: against dev, iOS 27 and Android 24 scenarios pass (plus 5 Android offline provider
+    tests); dev left with no test accounts, no rows, the switch off.
+- **The iOS screen (1 Jan 2027, debug builds only):** Settings, Backup, Back up and sync: the
+  local-only explanation; sign in or create an account (email and password; after creating one,
+  "Check your email", then sign in); then the backup's state (backed up, with the last time;
+  backing up; paused), Back up now, the Apple Health switch with its explanation, and Stop syncing,
+  Sign out and Delete account, each confirmed in a dialog. The wording is a draft awaiting the
+  owner's sign-off, the consent wording for Apple Health especially (§6).
+  - Debug builds back up to the dev project; the session is kept in a file (the unsigned
+    simulator build has no Keychain), the Keychain in internal and release builds (P5).
+  - Debug routes: `-uitRouteBackupSync`, `-uitBackupConnecting`, and `-uitSignIn <email>
+    <password>` (signs in a dev test account and runs one pass).
+  - Found on the simulator: the screen never heard the mode change (a record fetched inside a
+    computed property isn't observed, and a fresh install has none). The engine now keeps the
+    mode, the Health switch and the last backup time as observable properties of its own; a test
+    that failed first holds it.
+  - Simulator, against dev: signed in to a test account, one pass pushed the 20 seeded rows with
+    the counts matching, and the screen showed "Backed up" after a relaunch (the session kept).
+  - Release: no dev address, no dev backend; no account provider is made, so Settings doesn't
+    show Back up and sync.
+- **Still to come in P3c:** the Android screen (the same wording), the internal build that carries
+  the screens. Owner items: Sign in with Apple and Google need their keys
   (P0), the email confirmation and reset links need Universal Links and App Links on a domain the
   owner controls (and an inbox the built-in sender reaches, or P0's own sender), the new screens'
   wording needs the owner's sign-off, and L7 is real phones.

@@ -115,6 +115,7 @@ abstract class MainDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE `device_state` ADD COLUMN `lastSyncedAt` INTEGER") // not-copy: SQL
                 db.execSQL("ALTER TABLE `device_state` ADD COLUMN `healthUploadOn` INTEGER NOT NULL DEFAULT 0") // not-copy: SQL
                 db.execSQL("ALTER TABLE `device_state` ADD COLUMN `healthDeletionsJSON` TEXT") // not-copy: SQL
+                db.execSQL("ALTER TABLE `device_state` ADD COLUMN `deletionRequestedAt` INTEGER") // not-copy: SQL
             }
         }
 

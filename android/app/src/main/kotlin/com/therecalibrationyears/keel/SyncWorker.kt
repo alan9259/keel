@@ -88,7 +88,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
          * switch is there to shed load; the hourly job asks again).
          */
         fun outcome(report: SyncReport?, unsent: Int, attempt: Int): Result = when {
-            report?.mode == SyncMode.PAUSED -> Result.success()
+            report?.mode == SyncMode.PAUSED && report.failure == null -> Result.success()
             (report?.failure != null || unsent > 0) && attempt + 1 < ATTEMPTS -> Result.retry()
             else -> Result.success()
         }

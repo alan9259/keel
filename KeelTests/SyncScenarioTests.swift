@@ -1088,6 +1088,87 @@ final class SyncScenarioTests: XCTestCase {
                                       id: NaturalKeys.healthSampleID(typeID: "hrv", day: NaturalKeys.dayKey(day))))
     }
 
+    // MARK: Found on the simulator (P3c), failing before its fix
+
+    /// A screen reading the mode hears it change, even on a fresh install with no device record yet.
+    /// Before the fix the Back up screen stayed on "Back up and sync" after she had signed in.
+    func testAScreenHearsTheModeChangeOnAFreshInstall() {
+        let context = TestStore.makeContext()
+        let engine = SyncEngine(context: context, makeProvider: nil)
+        var heard = 0
+        func watch() {
+            withObservationTracking { _ = engine.mode; _ = engine.healthUploadOn; _ = engine.lastSyncedAt } onChange: { heard += 1 }
+        }
+        watch()
+        engine.chooseToSync()
+        XCTAssertEqual(heard, 1, "choosing to sync")
+        watch()
+        engine.signedIn(account: account)
+        XCTAssertEqual(heard, 2, "signing in")
+        watch()
+        engine.setHealthUpload(true)
+        XCTAssertEqual(heard, 3, "the Health switch")
+        XCTAssertEqual(engine.mode, .uploading)
+        XCTAssertTrue(engine.healthUploadOn)
+    }
+
+    /// Back up and sync shows only in a build with a backend: a debug build backs up to the dev
+    /// project; an environment given its own provider (tests, the probe) has no account to sign in to.
+    /// Release builds make no account provider at all (`AppEnvironment`, checked by the Release build).
+    func testOnlyABuildWithABackendOffersBackupAndSync() throws {
+        let given = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
+                                   syncProvider: { [server] in FakeSyncProvider(server: server!, account: $0) })
+        XCTAssertFalse(given.offersBackupAndSync)
+        XCTAssertNil(given.account())
+        guard ProcessInfo.processInfo.environment["KEEL_SYNC_FAKE"] != "1" else { return }
+        let debug = AppEnvironment(container: KeelSchema.makeInMemoryContainer())
+        XCTAssertTrue(debug.offersBackupAndSync)
+        XCTAssertEqual(debug.sync.providersBuilt, 0, "nothing is built until she signs in (S17)")
+    }
+
+    // MARK: Found by the P3c provider review (1 Jan 2027), failing before its fix
+
+    /// Stop syncing whose reply is lost after the server deleted the account is finished by the
+    /// retry, though her session can no longer be renewed. Before the fix every retry failed, and her
+    /// only way out, Sign out, erased the phone believing her entries were safe on the server.
+    func testALostReplyToStopSyncingIsFinishedOnRetry() async throws {
+        let a = phone()
+        a.signIn(account)
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        a.provider.afterDeleteAccount = { [unowned a] in
+            a.provider.afterDeleteAccount = nil
+            throw SyncError.offline   // the server deleted it; the reply never came
+        }
+        do {
+            try await a.engine.stopSyncing()
+            XCTFail("the reply was lost")
+        } catch {}
+        XCTAssertTrue(server.counts(as: account).allSatisfy { $0.live == 0 && $0.tombstones == 0 })
+        XCTAssertEqual(a.engine.mode, .syncing)
+        XCTAssertGreaterThan(a.engine.unsentCount, 0, "signing out instead warns her")
+
+        a.provider.signedOut = true   // the account is gone, so no session can be had
+        try await a.engine.stopSyncing()
+        XCTAssertEqual(a.engine.mode, .localOnly)
+        XCTAssertEqual(a.checkIns.all().count, 1)
+    }
+
+    /// With no session and nothing ever sent, stopping sync asks her to sign in again.
+    func testStopSyncingThatNeverReachedTheServerIsNotTakenAsDone() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.signedOut = true
+        for _ in 0..<2 {
+            do {
+                try await a.engine.stopSyncing()
+                XCTFail("nothing was sent")
+            } catch SyncError.signedOut {}
+        }
+        XCTAssertEqual(a.engine.mode, .syncing)
+    }
+
     @discardableResult
     private func healthRow(_ p: Phone, _ activityID: String) -> HealthActivitySample {
         let day = Date(timeIntervalSince1970: 1_798_588_800)

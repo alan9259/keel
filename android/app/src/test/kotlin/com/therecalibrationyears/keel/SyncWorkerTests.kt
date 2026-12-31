@@ -81,6 +81,8 @@ class SyncWorkerTests {
     /** The kill switch sheds load: a paused pass isn't tried again, though her changes wait (P3b review). */
     @Test fun aPausedPassIsNotTriedAgain() {
         assertEquals(ListenableWorker.Result.success(), SyncWorker.outcome(report(mode = SyncMode.PAUSED), unsent = 5, attempt = 0))
+        // Paused, but it couldn't even ask the server (no signal): that's tried again (second P3b review).
+        assertEquals(ListenableWorker.Result.retry(), SyncWorker.outcome(report(failure = "offline", mode = SyncMode.PAUSED), unsent = 5, attempt = 0))
     }
 
     private class Passes(val result: SyncReport?, val unsent: Int) : SyncPasses {

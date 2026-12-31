@@ -160,6 +160,8 @@ class SyncEngine(
         if (state.healthUploadOn) count += Tables.health.sumOf { it.pending(health, account).size }
         val queue = HealthUploadQueue.of(state.healthDeletionsJSON)
         count += queue.ids.values.sumOf { it.size } + (if (queue.deleteAll) 1 else 0)
+        // A deletion she asked for that hasn't finished: signing out instead would leave it unknown.
+        if (state.deletionRequestedAt != null) count += 1
         return count
     }
 
@@ -186,8 +188,34 @@ class SyncEngine(
      * is local-only again. Needs the server; offline it throws and changes nothing.
      */
     suspend fun stopSyncing() = passes.withLock {
-        signedInProvider().deleteAccount()
+        deleteTheAccount()
         leaveLocally()
+    }
+
+    /**
+     * Asks the server to delete her account, recording first that she asked: if the reply is lost
+     * (the app killed, the signal gone) and her session then can't be renewed, the account is gone and
+     * the retry counts as done. Without a request on record, a dead session means she signs in again:
+     * nothing says the server deleted anything.
+     */
+    private suspend fun deleteTheAccount() {
+        val provider = signedInProvider()
+        val askedBefore = states.get()?.deletionRequestedAt != null
+        states.setDeletionRequested(clock.now())
+        try {
+            provider.deleteAccount()
+        } catch (e: SyncError.SignedOut) {
+            // Nothing was sent (no session); unless an earlier request may have reached the server,
+            // in which case no session can be had because it deleted the account last time.
+            if (!askedBefore) {
+                states.clearDeletionRequested()
+                throw e
+            }
+        } catch (e: SyncError.Refused) {
+            states.clearDeletionRequested()   // the server answered: nothing was deleted
+            throw e
+        }
+        // No connection: the request may have reached the server, so the marker stays.
     }
 
     /**
@@ -195,7 +223,7 @@ class SyncEngine(
      * onboarding. Offline it throws and deletes nothing.
      */
     suspend fun deleteAccount(erase: suspend () -> Unit) = passes.withLock {
-        signedInProvider().deleteAccount()
+        deleteTheAccount()
         erase()
         leaveLocally()
     }

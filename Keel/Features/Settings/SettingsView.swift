@@ -47,6 +47,14 @@ struct SettingsView: View {
                         .padding(.horizontal, 4)
                 }
 
+                // Back up and sync (P3c): only in builds with a backend (debug until P5).
+                if env.offersBackupAndSync {
+                    group("Backup") {
+                        NavigationLink(value: MainRoute.backupSync) { linkRow("icloud.and.arrow.up", "Back up and sync") }
+                            .buttonStyle(.plain)
+                    }
+                }
+
                 // The privacy summary, with the full policy and Support linked from it.
                 group("Privacy") {
                     NavigationLink(value: MainRoute.privacy) { linkRow("hand.raised.fill", PrivacySummary.title) }

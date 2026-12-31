@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- The Data API and Auth (plan P3c). Only builds that depend on this module carry it: debug now,
-         internal at P5. The release build has no INTERNET until P5 (Data safety). -->
+    <!-- The Data API and Auth (plan P3c). Only builds that depend on this module carry it: none yet,
+         then debug builds, and internal at P5. The release build has no INTERNET until P5 (Data safety). -->
     <uses-permission android:name="android.permission.INTERNET" />
 </manifest>

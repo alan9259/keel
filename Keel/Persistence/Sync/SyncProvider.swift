@@ -50,6 +50,9 @@ struct SyncCount: Equatable {
 enum SyncError: Error, Equatable {
     /// No connection, or the server didn't answer.
     case offline
+    /// Her session is gone and can't be renewed (signed out, or the account no longer exists): she
+    /// signs in again, or, if she asked to delete the account, it's done.
+    case signedOut
     /// The server refused the request.
     case refused(String)
 }

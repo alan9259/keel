@@ -56,6 +56,7 @@ final class SyncEngine {
         self.makeProvider = makeProvider
         self.appVersion = appVersion
         self.now = now
+        refresh()
     }
 
     // MARK: State
@@ -69,16 +70,35 @@ final class SyncEngine {
 
     private var savedState: DeviceState? { try? context.fetch(FetchDescriptor<DeviceState>()).first }
 
-    var mode: SyncMode { savedState.flatMap { SyncMode(rawValue: $0.syncModeRaw) } ?? .localOnly }
+    /// Where this phone is with sync. What screens read here is mirrored from `DeviceState` after
+    /// every change the engine makes ([refresh]): a record fetched inside a computed property isn't
+    /// observed, and a fresh install has no record at all, so a screen reading the store directly
+    /// never heard the mode change (found on the simulator, P3c). Only the engine writes these fields.
+    private(set) var mode: SyncMode = .localOnly
 
     /// Her account while she's signed in; the owner new rows get (`AppEnvironment`).
     var accountID: String? { mode.isSignedIn ? savedState?.accountID : nil }
 
-    var healthUploadOn: Bool { savedState?.healthUploadOn ?? false }
+    private(set) var healthUploadOn = false
+
+    /// When a pass last ended without failing.
+    private(set) var lastSyncedAt: Date?
+
+    /// Reads the mirrored fields back from the store, setting only what changed.
+    private func refresh() {
+        let saved = savedState
+        let readMode = saved.flatMap { SyncMode(rawValue: $0.syncModeRaw) } ?? .localOnly
+        if mode != readMode { mode = readMode }
+        let readHealth = saved?.healthUploadOn ?? false
+        if healthUploadOn != readHealth { healthUploadOn = readHealth }
+        let readLast = saved?.lastSyncedAt
+        if lastSyncedAt != readLast { lastSyncedAt = readLast }
+    }
 
     private func move(_ event: SyncMode.Event) {
         guard let next = mode.after(event) else { return }
         state.syncModeRaw = next.rawValue
+        refresh()
     }
 
     // MARK: Her choices
@@ -108,6 +128,7 @@ final class SyncEngine {
         state.lastSyncedAt = nil
         move(.signedIn)
         OwnershipMigration.adopt(account: account, in: context)   // saves
+        refresh()
     }
 
     /// Her Apple Health imports back up from this phone, or stop (plan §6, S14). Turned on, every
@@ -129,6 +150,7 @@ final class SyncEngine {
         }
         state.healthDeletionsJSON = queue.json
         try? context.save()
+        refresh()
     }
 
     /// Her changes not yet on the server: what sign-out would lose (D5, S12). Apple Health deletions
@@ -139,6 +161,8 @@ final class SyncEngine {
         if state.healthUploadOn { count += SyncModels.health.reduce(0) { $0 + $1.pending(context, account).count } }
         let queue = HealthUploadQueue(json: state.healthDeletionsJSON)
         count += queue.ids.values.reduce(0) { $0 + $1.count } + (queue.deleteAll ? 1 : 0)
+        // A deletion she asked for that hasn't finished: signing out instead would leave it unknown.
+        if state.deletionRequestedAt != nil { count += 1 }
         return count
     }
 
@@ -161,18 +185,39 @@ final class SyncEngine {
     /// Stop syncing (D10, S16): the account and the server copy go, this phone keeps everything
     /// and is local-only again. Needs the server; offline it throws and changes nothing.
     func stopSyncing() async throws {
+        try await deleteTheAccount()
+        leaveLocally()
+    }
+
+    /// Asks the server to delete her account, recording first that she asked: if the reply is lost
+    /// (the app suspended, the signal gone) and her session then can't be renewed, the account is gone
+    /// and the retry counts as done. Without a request on record, a dead session means she signs in
+    /// again: nothing says the server deleted anything.
+    private func deleteTheAccount() async throws {
         let provider = try signedInProvider()
         generation += 1   // a pass under way stops: nothing more goes up to an account being deleted
-        try await provider.deleteAccount()
-        leaveLocally()
+        let askedBefore = savedState?.deletionRequestedAt != nil
+        state.deletionRequestedAt = now()
+        try? context.save()
+        do {
+            try await provider.deleteAccount()
+        } catch SyncError.signedOut where askedBefore {
+            // An earlier request may have reached the server, and now no session can be had: it
+            // deleted the account last time.
+        } catch SyncError.offline {
+            throw SyncError.offline   // the request may have reached the server: the marker stays
+        } catch {
+            // Nothing was sent (no session), or the server answered without deleting.
+            state.deletionRequestedAt = nil
+            try? context.save()
+            throw error
+        }
     }
 
     /// Delete account (D14, S13): the account, the server copy, then this phone's data, back to
     /// onboarding. Offline it throws and deletes nothing.
     func deleteAccount(erase: () -> Void) async throws {
-        let provider = try signedInProvider()
-        generation += 1   // a pass under way stops: nothing more goes up to an account being deleted
-        try await provider.deleteAccount()
+        try await deleteTheAccount()
         erase()
         leaveLocally()
     }
@@ -195,8 +240,10 @@ final class SyncEngine {
         state.lastSyncedAt = nil
         state.healthUploadOn = false
         state.healthDeletionsJSON = nil
+        state.deletionRequestedAt = nil
         provider = nil
         try? context.save()
+        refresh()
     }
 
     private func provider(for account: String) -> SyncProvider? {
@@ -244,6 +291,7 @@ final class SyncEngine {
             }
             state.lastSyncedAt = now()
             try context.save()
+            refresh()
         } catch {
             report.failure = String(describing: error)
             logger.error("Sync stopped: \(String(describing: error), privacy: .public)")

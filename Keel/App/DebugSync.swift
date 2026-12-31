@@ -74,6 +74,24 @@ enum DebugSync {
         }
     }
 
+    /// `-uitSignIn <email> <password>`: the Back up screen's sign-in, then one pass, for the simulator
+    /// gate and P4's script. Dev test accounts only (tools/sync, accounts.mjs).
+    static func signIn(env: AppEnvironment, email: String, password: String) async {
+        func say(_ line: String) { print("KEEL_SIGNIN \(line)"); fflush(stdout) }
+        guard let account = env.account() else { return say("no backend in this build") }
+        if env.sync.mode == .localOnly { env.sync.chooseToSync() }
+        do {
+            let id = try await account.signIn(email: email, password: password)
+            env.sync.signedIn(account: id)
+            guard let report = await env.sync.syncNow() else { return say("signed in; no pass ran") }
+            say("signed in mode=\(report.mode.rawValue) verified=\(String(describing: report.verified)) pushed=\(report.pushed) "
+                + "pulled=\(report.pulled) failure=\(report.failure ?? "none")")
+        } catch {
+            env.sync.cancelConnecting()
+            say("sign-in failed: \(error)")
+        }
+    }
+
     /// With `KEEL_SYNC_FAKE=1`, every environment starts signed in to the fake, so the whole suite
     /// runs with sync attached and every `requestSync()` really syncs (L1, second run).
     static func attachForTheSuite(_ sync: SyncEngine) {

@@ -23,6 +23,7 @@ enum MainRoute: Hashable {
     case gpSummary
     case notes
     case privacy
+    case backupSync
 }
 
 /// A pending check-in detail screen. Identifiable so `.fullScreenCover(item:)`
@@ -109,6 +110,7 @@ struct MainView: View {
                 case .gpSummary: GPSummaryFlowView()
                 case .notes: AllNotesView()
                 case .privacy: YourPrivacyView()
+                case .backupSync: BackupSyncView()
                 }
             }
         }

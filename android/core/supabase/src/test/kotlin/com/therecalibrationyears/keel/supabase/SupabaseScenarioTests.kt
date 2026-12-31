@@ -97,6 +97,7 @@ class SupabaseScenarioTests {
 
     private lateinit var backend: SupabaseBackend
     private lateinit var account: String
+    private lateinit var credentials: Account
     /** The server, read as her account. */
     private lateinit var server: SupabaseSyncProvider
     private val phones = mutableListOf<Phone>()
@@ -106,6 +107,7 @@ class SupabaseScenarioTests {
         assumeTrue("needs the dev project: tools/sync/dev_integration.sh android", all != null)
         val mine = all!!.getOrNull(taken.getAndIncrement()) ?: return@runBlocking assumeTrue("not enough test accounts", false)
         backend = SupabaseBackend.inMemory(DEV_URL, DEV_KEY)
+        credentials = mine
         account = SupabaseAccountProvider(backend).signIn(mine.email, mine.password)
         assertEquals(mine.id.lowercase(), account)
         server = SupabaseSyncProvider(backend)
@@ -441,16 +443,64 @@ class SupabaseScenarioTests {
         a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
         a.sync()
         assertEquals(1, server.counts()[RecordType.CHECK_IN]?.live)
+        val witness = signedInElsewhere()
         var erased = false
         a.engine.deleteAccount { erased = true }
         assertTrue(erased)
         assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
         assertNull("signed out here too", backend.accountId)
+        assertTheAccountIsGone(witness)
+    }
+
+    /** Another session of the same account, still holding its token after this phone's goes. */
+    private suspend fun signedInElsewhere(): SupabaseSyncProvider {
+        val other = SupabaseBackend.inMemory(DEV_URL, DEV_KEY)
+        SupabaseAccountProvider(other).signIn(credentials.email, credentials.password)
+        return SupabaseSyncProvider(other)
+    }
+
+    /** The server deleted the account: the other session reads no rows, and the password no longer signs in. */
+    private suspend fun assertTheAccountIsGone(witness: SupabaseSyncProvider) {
+        runCatching { witness.counts() }.getOrNull()?.let { counts ->
+            assertTrue("rows left: ${counts.filterValues { it != none }}", counts.values.all { it == none })
+        }
         try {
-            server.counts()
-            fail("the account is gone")
+            SupabaseAccountProvider(SupabaseBackend.inMemory(DEV_URL, DEV_KEY)).signIn(credentials.email, credentials.password)
+            fail("the deleted account still signs in")
         } catch (e: SyncError) {
         }
+    }
+
+    /** Asking twice is safe: a reply lost after the server deleted the account doesn't strand her. */
+    @Test fun askingToDeleteTwiceIsSafe() = runBlocking {
+        val again = SupabaseBackend.inMemory(DEV_URL, DEV_KEY)
+        SupabaseAccountProvider(again).signIn(credentials.email, credentials.password)
+        SupabaseSyncProvider(backend).deleteAccount()
+        // Its token is still valid for a while, as a retry's would be: an answer, not an error.
+        SupabaseSyncProvider(again).deleteAccount()
+    }
+
+    /** Hundreds of health deletions reach the server in requests small enough to be accepted. */
+    @Test fun hundredsOfHealthDeletionsAllReachTheServer() = runBlocking {
+        val a = phone()
+        a.signIn()
+        val first = LocalDate.of(2026, 1, 1)
+        val now = Instant.now()
+        val rows = (0 until 300).map { d ->
+            val day = first.plusDays(d.toLong())
+            HealthActivitySampleEntity(
+                NaturalKeys.healthActivitySampleId("steps", day.toString()), day.atStartOfDay(a.clock.zone).toInstant(), "steps", 1000.0,
+                account, now, now, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw, dayKey = day.toString(),
+            )
+        }
+        a.health.sync().putActivity(rows)
+        a.engine.setHealthUpload(true)
+        a.sync()
+        assertEquals(300, server.counts()[RecordType.HEALTH_ACTIVITY_SAMPLE]?.live)
+        HealthRemovals.noteActivity(a.main, rows)
+        a.health.sync().deleteActivity(rows.map { it.id })
+        assertNull(a.synced().failure)
+        assertEquals(0, server.counts()[RecordType.HEALTH_ACTIVITY_SAMPLE]?.live)
     }
 
     @Test fun s14_HealthBacksUpOnlyWithHerConsentAndLeavesWhenSheWithdrawsIt() = runBlocking {
@@ -491,10 +541,12 @@ class SupabaseScenarioTests {
         a.signIn()
         a.sync()
         val before = a.counts()
+        val witness = signedInElsewhere()
         a.engine.stopSyncing()
         assertEquals(before, a.counts())
         assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
         assertNull(backend.accountId)
+        assertTheAccountIsGone(witness)
     }
 
     // S18, S19, S20 and the engine's own rules

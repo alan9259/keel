@@ -28,6 +28,7 @@ final class SupabaseScenarioTests: XCTestCase {
 
     private var backend: SupabaseBackend!
     private var account: String!
+    private var credentials: (email: String, password: String)!
     /// The server, read as her account.
     private var server: SupabaseSyncProvider!
     private var zoneBefore: TimeZone!
@@ -41,6 +42,7 @@ final class SupabaseScenarioTests: XCTestCase {
         zoneBefore = NSTimeZone.default
         backend = SupabaseBackend(url: DevProject.url, key: DevProject.publishableKey,
                                   storage: MemoryAuthStorage(), storageKey: "test-\(UUID().uuidString)")
+        credentials = (mine.email, mine.password)
         account = try await SupabaseAccountProvider(backend: backend).signIn(email: mine.email, password: mine.password)
         XCTAssertEqual(account, mine.id.lowercased())
         server = SupabaseSyncProvider(backend: backend)
@@ -407,15 +409,47 @@ final class SupabaseScenarioTests: XCTestCase {
         await a.sync()
         let before = try await serverCounts()
         XCTAssertEqual(before[RecordType.checkIn]?.live, 1)
+        let witness = try await signedInElsewhere()
         var erased = false
         try await a.engine.deleteAccount { erased = true }
         XCTAssertTrue(erased)
         XCTAssertEqual(a.engine.mode, .localOnly)
         XCTAssertNil(backend.accountID, "signed out here too")
+        try await assertTheAccountIsGone(witness)
+    }
+
+    /// Another session of the same account, still holding its token after this phone's goes.
+    private func signedInElsewhere() async throws -> SupabaseSyncProvider {
+        let other = SupabaseBackend(url: DevProject.url, key: DevProject.publishableKey,
+                                    storage: MemoryAuthStorage(), storageKey: "witness-\(UUID().uuidString)")
+        _ = try await SupabaseAccountProvider(backend: other).signIn(email: credentials.email, password: credentials.password)
+        return SupabaseSyncProvider(backend: other)
+    }
+
+    /// The server deleted the account: its rows are gone (the other session reads nothing) and its
+    /// password no longer signs in (P3c review: the old check only saw this phone's own sign-out).
+    private func assertTheAccountIsGone(_ witness: SupabaseSyncProvider) async throws {
+        if let counts = try? await witness.counts() {
+            XCTAssertTrue(counts.values.allSatisfy { $0 == none }, "rows left: \(counts.filter { $0.value != none })")
+        }
+        let again = SupabaseBackend(url: DevProject.url, key: DevProject.publishableKey,
+                                    storage: MemoryAuthStorage(), storageKey: "again-\(UUID().uuidString)")
         do {
-            _ = try await server.counts()
-            XCTFail("the account is gone")
+            _ = try await SupabaseAccountProvider(backend: again).signIn(email: credentials.email, password: credentials.password)
+            XCTFail("the deleted account still signs in")
         } catch {}
+    }
+
+    /// Asking twice is safe: a reply lost after the server deleted the account doesn't strand her
+    /// (the function answers for an account that's gone; P3c review).
+    func testAskingToDeleteTwiceIsSafe() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        let token = try await backend.accessToken()
+        try await SupabaseSyncProvider(backend: backend).deleteAccount()
+        // The same token again, as a retry after a lost reply sends it: an answer, not an error.
+        try await backend.deleteAccount(accessToken: token)
     }
 
     func testS14_HealthBacksUpOnlyWithHerConsentAndLeavesWhenSheWithdrawsIt() async throws {
@@ -487,10 +521,42 @@ final class SupabaseScenarioTests: XCTestCase {
         a.signIn(account)
         await a.sync()
         let before = a.counts(account)
+        let witness = try await signedInElsewhere()
         try await a.engine.stopSyncing()
         XCTAssertEqual(a.counts(account), before)
         XCTAssertEqual(a.engine.mode, .localOnly)
         XCTAssertNil(backend.accountID)
+        try await assertTheAccountIsGone(witness)
+    }
+
+    /// Removing hundreds of health rows reaches the server in requests small enough to be accepted
+    /// (P3c review: every id in one URL failed on every pass).
+    func testHundredsOfHealthDeletionsAllReachTheServer() async throws {
+        let a = phone()
+        a.signIn(account)
+        let start = Date(timeIntervalSince1970: 1_767_225_600)   // 1 Jan 2026
+        var rows: [HealthActivitySample] = []
+        for d in 0..<300 {
+            let day = start.addingTimeInterval(Double(d) * 86_400)
+            let row = HealthActivitySample(id: NaturalKeys.healthActivitySampleID(activityID: "steps", day: NaturalKeys.dayKey(day)),
+                                           date: day, activityID: "steps", amount: 1_000, ownerID: account)
+            row.syncStatus = .pendingUpload
+            a.context.insert(row)
+            rows.append(row)
+        }
+        try a.context.save()
+        a.engine.setHealthUpload(true)
+        await a.sync()
+        let up = try await serverCounts()
+        XCTAssertEqual(up[RecordType.healthActivitySample]?.live, 300)
+
+        HealthUploadQueue.noteRemoved(rows, in: a.context)
+        for row in rows { a.context.delete(row) }
+        try a.context.save()
+        let report = try await a.synced()
+        XCTAssertNil(report.failure)
+        let down = try await serverCounts()
+        XCTAssertEqual(down[RecordType.healthActivitySample]?.live, 0)
     }
 
     // MARK: S18, S19, S20 and the engine's own rules

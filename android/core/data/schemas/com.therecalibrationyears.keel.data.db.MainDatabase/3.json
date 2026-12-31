@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "602d459809f097d03d96515ff57b7c9f",
+    "identityHash": "754ad632666455edbadf6a203783a7fa",
     "entities": [
       {
         "tableName": "user_profile",
@@ -1019,7 +1019,7 @@
       },
       {
         "tableName": "device_state",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `onboardingCompletedAt` INTEGER, `healthConnected` INTEGER NOT NULL, `syncModeRaw` TEXT NOT NULL DEFAULT 'localOnly', `accountID` TEXT, `syncCursorsJSON` TEXT, `lastSyncedAt` INTEGER, `healthUploadOn` INTEGER NOT NULL DEFAULT 0, `healthDeletionsJSON` TEXT, PRIMARY KEY(`id`))",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER NOT NULL, `onboardingCompletedAt` INTEGER, `healthConnected` INTEGER NOT NULL, `syncModeRaw` TEXT NOT NULL DEFAULT 'localOnly', `accountID` TEXT, `syncCursorsJSON` TEXT, `lastSyncedAt` INTEGER, `healthUploadOn` INTEGER NOT NULL DEFAULT 0, `healthDeletionsJSON` TEXT, `deletionRequestedAt` INTEGER, PRIMARY KEY(`id`))",
         "fields": [
           {
             "fieldPath": "id",
@@ -1071,6 +1071,11 @@
             "fieldPath": "healthDeletionsJSON",
             "columnName": "healthDeletionsJSON",
             "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "deletionRequestedAt",
+            "columnName": "deletionRequestedAt",
+            "affinity": "INTEGER"
           }
         ],
         "primaryKey": {
@@ -1083,7 +1088,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '602d459809f097d03d96515ff57b7c9f')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '754ad632666455edbadf6a203783a7fa')"
     ]
   }
 }

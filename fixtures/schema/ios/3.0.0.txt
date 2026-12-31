@@ -69,6 +69,7 @@ entity DailySummary
   attribute updatedAt: Date
 entity DeviceState
   attribute accountID: Optional<String> optional
+  attribute deletionRequestedAt: Optional<Date> optional
   attribute healthDeletionsJSON: Optional<String> optional
   attribute healthKitAuthorized: Bool
   attribute healthUploadOn: Bool

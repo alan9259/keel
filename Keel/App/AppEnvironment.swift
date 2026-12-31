@@ -30,6 +30,11 @@ final class AppEnvironment {
     /// Every write outside the repositories passes this, never `auth.ownerID`, or a row added while
     /// she syncs would never upload (`WritePathGuardTests`).
     let ownerID: OwnerIDProvider
+    /// Her account on the backend (plan P3c): made the first time she chooses Back up and sync, never
+    /// in local-only mode. Nil in builds with no backend: every release build until P5 (and so no
+    /// Back up and sync in Settings). Debug builds use the dev project.
+    @ObservationIgnored private let makeAccount: (() -> AccountProvider)?
+    @ObservationIgnored private var builtAccount: AccountProvider?
     let sync: SyncEngine
     let health: HealthDataSource
     let healthIngestor: HealthIngestor
@@ -74,9 +79,14 @@ final class AppEnvironment {
         let auth = AuthService()
         self.auth = auth
         #if DEBUG
-        let sync = SyncEngine(context: context, makeProvider: syncProvider ?? DebugSync.providerFromEnvironment())
+        // Tests and the probe pass the fake; otherwise a debug build backs up to the dev project.
+        let dev = DevBackend()
+        let given = syncProvider ?? DebugSync.providerFromEnvironment()
+        let sync = SyncEngine(context: context, makeProvider: given ?? { dev.syncProvider(account: $0) })
+        makeAccount = given == nil ? { dev.accountProvider() } : nil
         #else
         let sync = SyncEngine(context: context, makeProvider: syncProvider)
+        makeAccount = nil
         #endif
         self.sync = sync
         // While she syncs, what she adds belongs to her account (plan §5); otherwise this phone's id.
@@ -641,6 +651,15 @@ final class AppEnvironment {
 
     /// Fire-and-forget sync (offline-friendly; failures are logged, not fatal). Does nothing in
     /// local-only mode.
+    /// Whether this build can back up and sync (Settings shows it only then).
+    var offersBackupAndSync: Bool { makeAccount != nil }
+
+    /// Her account provider, made the first time it's needed (she chose Back up and sync).
+    func account() -> AccountProvider? {
+        if builtAccount == nil { builtAccount = makeAccount?() }
+        return builtAccount
+    }
+
     func requestSync() {
         guard sync.mode.isSignedIn else { return }
         Task { await sync.syncNow() }

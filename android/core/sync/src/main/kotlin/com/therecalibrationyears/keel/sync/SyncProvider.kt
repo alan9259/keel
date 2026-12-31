@@ -59,6 +59,11 @@ data class SyncCount(val live: Int, val tombstones: Int)
 sealed class SyncError(message: String) : Exception(message) {
     /** No connection, or the server didn't answer. */
     class Offline : SyncError("offline") // not-copy: error
+    /**
+     * Her session is gone and can't be renewed (signed out, or the account no longer exists): she
+     * signs in again, or, if she asked to delete the account, it's done.
+     */
+    class SignedOut : SyncError("signed out") // not-copy: error
     /** The server refused the request. */
     class Refused(reason: String) : SyncError(reason)
 }

@@ -63,10 +63,10 @@ class RemoteApplier(
         /** Rows that changed this phone's records. */
         val applied: Int = 0,
         /**
-         * Rows whose link (a check-in, symptom or medicine) isn't on this phone: applied without it
-         * where the link may be empty, else left out, and logged. The engines send a pass's rows from
-         * one snapshot in upload order and pull parents after children, so a link's check-in or
-         * medicine is always there; a symptom may not be (a built-in from a newer catalog).
+         * Live rows whose link (a check-in, symptom or medicine) isn't on this phone: applied without
+         * it, and logged. The engines send a pass's rows from one snapshot in upload order and pull
+         * parents after children, so a live link's check-in or medicine is there; a symptom may not be
+         * (a built-in from a newer catalog). A removed link arrives empty and isn't counted.
          */
         val unlinked: Int = 0,
         /** A medicine or a dose changed, so reminders need scheduling again (S18). */

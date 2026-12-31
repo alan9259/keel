@@ -51,12 +51,14 @@ class SupabaseBackend(
     val client: SupabaseClient = createSupabaseClient(supabaseUrl = url, supabaseKey = key) {
         httpEngine = OkHttp.create()
         install(Auth) {
+            // Never tied to the app being on screen: with the SDK's lifecycle hooks the session reads
+            // as gone whenever Keel is in the background, where the sync jobs run (P3c review).
+            enableLifecycleCallbacks = false
             if (sessionManager != null) {
                 // Nothing kept on the phone: the session and the sign-in code verifier in memory.
                 this.sessionManager = sessionManager
                 codeVerifierCache = MemoryCodeVerifierCache()
                 autoLoadFromStorage = false
-                enableLifecycleCallbacks = false
             }
         }
         install(Postgrest)
@@ -66,19 +68,48 @@ class SupabaseBackend(
     /** Her account id while a session is stored (lower case, as the server writes `owner_id`). */
     val accountId: String? get() = client.auth.currentUserOrNull()?.id?.lowercase()
 
+    /** Her account id once the stored session has loaded (it loads in the background at a cold start). */
+    suspend fun loadedAccountId(): String? {
+        client.auth.awaitInitialization()
+        return accountId
+    }
+
+    /** Signs out here even with no connection: the session is cleared whatever the server says. */
+    suspend fun signOutHere() {
+        try {
+            client.auth.signOut(SignOutScope.LOCAL)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+        } finally {
+            client.auth.clearSession()
+        }
+    }
+
     companion object {
         /** A backend whose session lives in memory only (tests). */
         fun inMemory(url: String, key: String) = SupabaseBackend(url, key, MemorySessionManager())
     }
 }
 
-/** What a failed request means to the engine: no connection (try again later) or a refusal. */
-private fun syncError(e: Throwable): Throwable = when (e) {
+/**
+ * What a failed request means to the engine: no answer worth having yet (try again later), her
+ * session gone, or a refusal. A server error, a rate limit or a timeout is the first: the server
+ * didn't answer the question (P3c review).
+ */
+internal fun syncError(e: Throwable): Throwable = when (e) {
     is CancellationException, is SyncError -> e
     is HttpRequestException, is HttpRequestTimeoutException, is IOException -> SyncError.Offline()
-    is RestException -> SyncError.Refused("${e.error}: ${e.description ?: ""}")
+    is RestException -> when (e.statusCode) {
+        408, 429, in 500..599 -> SyncError.Offline()
+        401 -> SyncError.SignedOut()
+        else -> SyncError.Refused("${e.error}: ${e.description ?: ""}")
+    }
     else -> SyncError.Refused(e.toString())
 }
+
+/** Ids per request: each is about 39 characters of the URL, and supabase-kt refuses one over 8,000. */
+internal const val IDS_PER_REQUEST = 100
 
 private suspend fun <T> asSync(work: suspend () -> T): T = try {
     work()
@@ -93,10 +124,19 @@ private fun SyncRow.toJson(): JsonObject = JsonObject(mapValues { it.value.toEle
  * through [SyncWire] both ways, exactly as the fake sends them, and the server's write trigger and
  * row-level security decide what's kept. It acts as the signed-in account and fails if there's none.
  */
-class SupabaseSyncProvider(private val backend: SupabaseBackend) : SyncProvider {
+class SupabaseSyncProvider(
+    private val backend: SupabaseBackend,
+    /** The account the engine signed in as; a session for any other is refused (P3c review). */
+    account: String? = null,
+) : SyncProvider {
     private val client get() = backend.client
+    private val expected = account?.lowercase()
 
-    private fun account(): String = backend.accountId ?: throw SyncError.Refused("not signed in") // not-copy: error
+    private suspend fun account(): String {
+        val id = backend.loadedAccountId()
+        if (id == null || (expected != null && id != expected)) throw SyncError.SignedOut()
+        return id
+    }
 
     private fun rows(result: io.github.jan.supabase.postgrest.result.PostgrestResult): List<SyncRow> =
         result.decodeList<JsonObject>().map(JsonValue::row)
@@ -139,7 +179,9 @@ class SupabaseSyncProvider(private val backend: SupabaseBackend) : SyncProvider 
         if (ids.isEmpty()) return emptyList()
         account()
         return asSync {
-            rows(client.from(table).select { filter { isIn("id", ids) } }).map { SyncWire.record(it, table) }
+            ids.chunked(IDS_PER_REQUEST).flatMap { chunk ->
+                rows(client.from(table).select { filter { isIn("id", chunk) } }).map { SyncWire.record(it, table) }
+            }
         }
     }
 
@@ -164,7 +206,7 @@ class SupabaseSyncProvider(private val backend: SupabaseBackend) : SyncProvider 
     override suspend fun deleteHealth(table: String, ids: List<String>) {
         if (ids.isEmpty()) return
         account()
-        asSync { client.from(table).delete { filter { isIn("id", ids) } } }
+        asSync { ids.chunked(IDS_PER_REQUEST).forEach { chunk -> client.from(table).delete { filter { isIn("id", chunk) } } } }
     }
 
     override suspend fun deleteAllHealth() {
@@ -174,10 +216,8 @@ class SupabaseSyncProvider(private val backend: SupabaseBackend) : SyncProvider 
 
     override suspend fun deleteAccount() {
         account()
-        asSync {
-            client.functions.invoke("delete-account")
-            runCatching { client.auth.signOut(SignOutScope.LOCAL) }
-        }
+        asSync { client.functions.invoke("delete-account") }
+        backend.signOutHere()
     }
 }
 
@@ -185,7 +225,9 @@ class SupabaseSyncProvider(private val backend: SupabaseBackend) : SyncProvider 
 class SupabaseAccountProvider(private val backend: SupabaseBackend) : AccountProvider {
     override val accountId: String? get() = backend.accountId
 
-    override suspend fun signIn(email: String, password: String): String = asSync {
+    override suspend fun signIn(email: String, password: String): String = accountError {
+        // Any session left from before goes first, so the account returned is this one (P3c review).
+        backend.signOutHere()
         backend.client.auth.signInWith(Email) {
             this.email = email
             this.password = password
@@ -193,7 +235,9 @@ class SupabaseAccountProvider(private val backend: SupabaseBackend) : AccountPro
         backend.accountId ?: throw SyncError.Refused("no session after signing in") // not-copy: error
     }
 
-    override suspend fun signUp(email: String, password: String): SignUpResult = asSync {
+    override suspend fun signUp(email: String, password: String): SignUpResult = accountError {
+        // With "Confirm email" on no session comes back: an old one must not read as the new account.
+        backend.signOutHere()
         backend.client.auth.signUpWith(Email) {
             this.email = email
             this.password = password
@@ -201,9 +245,20 @@ class SupabaseAccountProvider(private val backend: SupabaseBackend) : AccountPro
         backend.accountId?.let { SignUpResult.SignedIn(it) } ?: SignUpResult.ConfirmEmail
     }
 
-    override suspend fun resetPassword(email: String) = asSync { backend.client.auth.resetPasswordForEmail(email) }
+    override suspend fun resetPassword(email: String) = accountError { backend.client.auth.resetPasswordForEmail(email) }
 
-    override suspend fun signOut() {
-        runCatching { backend.client.auth.signOut(SignOutScope.LOCAL) }
+    override suspend fun signOut() = backend.signOutHere()
+
+    /** Signing in, a refusal is the server's answer (wrong password, unconfirmed address), not a lost session. */
+    private suspend fun <T> accountError(work: suspend () -> T): T = try {
+        work()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        throw when (e) {
+            is SyncError -> e
+            is HttpRequestException, is HttpRequestTimeoutException, is IOException -> SyncError.Offline()
+            else -> SyncError.Refused(e.toString())
+        }
     }
 }

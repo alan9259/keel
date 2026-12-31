@@ -21,6 +21,7 @@ async function make(count, path) {
   const run = randomBytes(4).toString('hex')
   const db = await connect('accounts')
   const made = []
+  const save = () => writeFileSync(path, JSON.stringify(made, null, 1), { mode: 0o600 })
   try {
     await db.query('begin')
     for (let i = 0; i < n; i++) {
@@ -51,14 +52,16 @@ async function make(count, path) {
       )
       made.push({ email, password, id: rows[0].user_id })
     }
+    // On disk before the commit, so an interrupted run leaves a file that `drop` can clean up.
+    save()
     await db.query('commit')
   } catch (e) {
     await db.query('rollback').catch(() => {})
+    rmSync(path, { force: true })
     throw e
   } finally {
     await db.end()
   }
-  writeFileSync(path, JSON.stringify(made, null, 1), { mode: 0o600 })
   console.log(`made ${made.length} test accounts (keel-test-${run}-*); credentials in ${path}`)
 }
 

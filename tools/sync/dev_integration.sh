@@ -10,17 +10,23 @@
 # Needs supabase/tests/node set up (npm ci) and the dev database password in ~/.keel (see
 # supabase/README.md); nothing here prints it.
 set -eu
+setopt pipefail
 here=${0:A:h}; repo=${here:h:h}
 node_dir=$repo/supabase/tests/node
 platform=${1:?ios or android}
 accounts=${TMPDIR:-/tmp}/keel-dev-accounts-$$.json
 was=$(cd $node_dir && node accounts.mjs sync show)
+# Every step runs even if one fails, and a failed step fails the run.
 cleanup() {
+  local code=$?
+  set +e
   cd $node_dir
-  case "$was" in *sync_enabled=false*) node accounts.mjs sync off ;; esac
-  [ -f $accounts ] && node accounts.mjs drop $accounts
+  case "$was" in *sync_enabled=false*) node accounts.mjs sync off || code=1 ;; esac
+  if [ -f $accounts ]; then node accounts.mjs drop $accounts || { echo "test accounts left in $accounts: run 'node accounts.mjs drop' on it" >&2; code=1; }; fi
+  exit $code
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 (cd $node_dir && node accounts.mjs make 40 $accounts && node accounts.mjs sync on)
 
 case $platform in
@@ -33,7 +39,8 @@ case $platform in
     ;;
   android)
     cd $repo/android
-    ./gradlew :core:supabase:testDebugUnitTest -Pkeel.devAccounts=$accounts --rerun -q || true
+    gradle_ok=0
+    ./gradlew :core:supabase:testDebugUnitTest -Pkeel.devAccounts=$accounts --rerun -q || gradle_ok=1
     python3 - <<'PY'
 import glob, xml.etree.ElementTree as ET
 for f in glob.glob('core/supabase/build/test-results/testDebugUnitTest/*.xml'):
@@ -43,6 +50,7 @@ for f in glob.glob('core/supabase/build/test-results/testDebugUnitTest/*.xml'):
         for fl in list(tc.findall('failure')) + list(tc.findall('error')):
             print(f"  FAILED {tc.get('name')}: {fl.get('message', '')[:300]}")
 PY
+    exit $gradle_ok
     ;;
   *) echo "ios or android" >&2; exit 2 ;;
 esac
