@@ -43,6 +43,10 @@ final class SyncEngine {
     private(set) var lastReport: SyncReport?
     /// Providers built so far. Local-only mode never builds one (S17).
     private(set) var providersBuilt = 0
+    /// Bumped when she leaves sync (sign out, stop syncing, delete account): a pass that was waiting
+    /// on the server then stops without applying or saving anything, so nothing of hers comes back
+    /// to a phone she has just signed out of.
+    @ObservationIgnored private var generation = 0
 
     /// `makeProvider` builds the backend for her account, the first time a signed-in sync needs it.
     /// Nil means this build has none (local-only, as every release build is until P3c).
@@ -95,6 +99,9 @@ final class SyncEngine {
     /// (R9), all queued for upload (R14), and the pull starts from the beginning. One save.
     func signedIn(account: String) {
         guard mode == .connecting, !account.isEmpty else { return }
+        // Lower case, as the server writes `owner_id`, so the rows a pull brings and hers are one
+        // owner (supabase-swift gives the id as `UUID.uuidString`, upper case).
+        let account = account.lowercased()
         let state = self.state
         state.accountID = account
         state.syncCursorsJSON = nil
@@ -105,15 +112,14 @@ final class SyncEngine {
 
     /// Her Apple Health imports back up from this phone, or stop (plan §6, S14). Turned on, every
     /// one is queued; turned off, nothing more is sent and the server's copies are deleted on the
-    /// next sync (all of them, from every phone: the consent is hers).
+    /// next sync (all of them, from every phone: the consent is hers). Turning it back on before
+    /// that sync keeps the deletion: it runs before anything uploads, so rows removed meanwhile go too.
     func setHealthUpload(_ on: Bool) {
         let state = self.state
         guard state.healthUploadOn != on else { return }
         state.healthUploadOn = on
         var queue = HealthUploadQueue(json: state.healthDeletionsJSON)
         if on {
-            queue.deleteAll = false
-            queue.ids = [:]
             for row in (try? context.fetch(FetchDescriptor<HealthSample>())) ?? [] { row.syncStatus = .pendingUpload }
             for row in (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? [] { row.syncStatus = .pendingUpload }
             for row in (try? context.fetch(FetchDescriptor<HealthFlowSample>())) ?? [] { row.syncStatus = .pendingUpload }
@@ -125,11 +131,14 @@ final class SyncEngine {
         try? context.save()
     }
 
-    /// Her rows not yet on the server: what sign-out would lose (D5, S12).
+    /// Her changes not yet on the server: what sign-out would lose (D5, S12). Apple Health deletions
+    /// still to send count too (her consent withdrawn, a row removed): signing out drops them.
     var unsentCount: Int {
-        guard let account = savedState?.accountID else { return 0 }
+        guard let state = savedState, let account = state.accountID else { return 0 }
         var count = SyncModels.entries.reduce(0) { $0 + $1.pending(context, account).count }
-        if healthUploadOn { count += SyncModels.health.reduce(0) { $0 + $1.pending(context, account).count } }
+        if state.healthUploadOn { count += SyncModels.health.reduce(0) { $0 + $1.pending(context, account).count } }
+        let queue = HealthUploadQueue(json: state.healthDeletionsJSON)
+        count += queue.ids.values.reduce(0) { $0 + $1.count } + (queue.deleteAll ? 1 : 0)
         return count
     }
 
@@ -152,14 +161,18 @@ final class SyncEngine {
     /// Stop syncing (D10, S16): the account and the server copy go, this phone keeps everything
     /// and is local-only again. Needs the server; offline it throws and changes nothing.
     func stopSyncing() async throws {
-        try await signedInProvider().deleteAccount()
+        let provider = try signedInProvider()
+        generation += 1   // a pass under way stops: nothing more goes up to an account being deleted
+        try await provider.deleteAccount()
         leaveLocally()
     }
 
     /// Delete account (D14, S13): the account, the server copy, then this phone's data, back to
     /// onboarding. Offline it throws and deletes nothing.
     func deleteAccount(erase: () -> Void) async throws {
-        try await signedInProvider().deleteAccount()
+        let provider = try signedInProvider()
+        generation += 1   // a pass under way stops: nothing more goes up to an account being deleted
+        try await provider.deleteAccount()
         erase()
         leaveLocally()
     }
@@ -174,6 +187,7 @@ final class SyncEngine {
     /// Back to local-only. Her rows keep their owner and are queued, so if she signs in again they
     /// all upload (R14).
     private func leaveLocally() {
+        generation += 1
         let state = self.state
         if mode != .localOnly { state.syncModeRaw = SyncMode.localOnly.rawValue }
         state.accountID = nil
@@ -205,9 +219,11 @@ final class SyncEngine {
               let provider = provider(for: account) else { return nil }
         isSyncing = true
         defer { isSyncing = false }
+        let pass = generation
         var report = SyncReport()
         do {
             let config = try await provider.config()
+            try stillHers(pass)
             guard config.allows(appVersion: appVersion) else {
                 move(.killSwitchOn)
                 try context.save()
@@ -217,12 +233,14 @@ final class SyncEngine {
                 return report
             }
             if mode == .paused { move(.killSwitchOff) }
-            try await push(provider, account, &report)
-            try await pull(provider, &report)
-            try await syncHealth(provider, account, &report)
+            try await push(provider, account, pass, &report)
+            try await pull(provider, account, pass, &report)
+            try await syncHealth(provider, account, pass, &report)
             if mode == .uploading {
-                report.verified = try await countsMatch(provider, account)
-                if report.verified == true { move(.countsMatched) }
+                let verified = try await countsMatch(provider, account)
+                try stillHers(pass)
+                report.verified = verified
+                if verified { move(.countsMatched) }
             }
             state.lastSyncedAt = now()
             try context.save()
@@ -235,15 +253,23 @@ final class SyncEngine {
         return report
     }
 
-    private func push(_ provider: SyncProvider, _ account: String, _ report: inout SyncReport) async throws {
+    /// She left sync while the pass waited on the server: stop, applying and saving nothing.
+    private func stillHers(_ pass: Int) throws {
+        guard generation == pass else { throw SyncError.refused("left sync during the pass") }
+    }
+
+    private func push(_ provider: SyncProvider, _ account: String, _ pass: Int, _ report: inout SyncReport) async throws {
         var dropped: [String: [UUID]] = [:]
-        for model in SyncModels.entries {
-            let rows = model.pending(context, account)
+        // Every table's rows from one snapshot, before the first request: a check-in and its link
+        // saved while check-ins are on their way both wait for the next pass, never the link alone.
+        let pending = SyncModels.entries.map { ($0, $0.pending(context, account)) }
+        for (model, rows) in pending {
             for start in stride(from: 0, to: rows.count, by: batchSize) {
                 let batch = Array(rows[start..<min(start + batchSize, rows.count)])
                 let sent = batch.map(\.record)
                 let stored = Dictionary(try await provider.push(model.table, sent).map { ($0.id, $0) },
                                         uniquingKeysWith: { first, _ in first })
+                try stillHers(pass)
                 for (row, record) in zip(batch, sent) {
                     // R8: a row she changed while it was on its way stays queued with her change.
                     guard SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) else { continue }
@@ -263,13 +289,14 @@ final class SyncEngine {
         // The server kept a newer copy than hers: bring it here, so the two agree.
         for (table, ids) in dropped {
             let newer = try await provider.fetch(table, ids: ids)
-            let outcome = RemoteApplier(context: context).apply(newer)
+            try stillHers(pass)
+            let outcome = RemoteApplier(context: context, mode: .pull(account: account)).apply(newer)
             report.applied += outcome.applied
             if outcome.applied > 0 { afterPull(outcome) }
         }
     }
 
-    private func pull(_ provider: SyncProvider, _ report: inout SyncReport) async throws {
+    private func pull(_ provider: SyncProvider, _ account: String, _ pass: Int, _ report: inout SyncReport) async throws {
         var cursors = SyncCursors(json: state.syncCursorsJSON)
         var pulled: [RemoteRecord] = []
         // Children first: a link's check-in or medicine commits before the link on the phone
@@ -278,6 +305,7 @@ final class SyncEngine {
             var cursor = cursors[table.name]
             while true {
                 let page = try await provider.pull(table.name, after: cursor, limit: pageSize)
+                try stillHers(pass)
                 pulled += page
                 if let last = page.compactMap(\.serverSeq).max() { cursor = max(cursor, last) }
                 if page.count < pageSize { break }
@@ -287,27 +315,40 @@ final class SyncEngine {
         report.pulled = pulled.count
         // The cursors go in the same save as the rows they cover.
         state.syncCursorsJSON = cursors.json
-        let outcome = RemoteApplier(context: context).apply(pulled)
+        let outcome = RemoteApplier(context: context, mode: .pull(account: account)).apply(pulled)
         report.applied += outcome.applied
         report.unlinked += outcome.unlinked
         if outcome.unlinked > 0 { logger.error("Pulled \(outcome.unlinked) link(s) whose check-in, symptom or medicine isn't here.") }
         if outcome.applied > 0 { afterPull(outcome) }
     }
 
-    private func syncHealth(_ provider: SyncProvider, _ account: String, _ report: inout SyncReport) async throws {
-        var queue = HealthUploadQueue(json: state.healthDeletionsJSON)
+    private func syncHealth(_ provider: SyncProvider, _ account: String, _ pass: Int, _ report: inout SyncReport) async throws {
+        let queue = HealthUploadQueue(json: state.healthDeletionsJSON)
         if queue.deleteAll {
             try await provider.deleteAllHealth()
             report.healthDeletedAll = true
-            queue.deleteAll = false
         }
+        var sent: [String: [UUID]] = [:]
         for (table, ids) in queue.ids where !ids.isEmpty {
             try await provider.deleteHealth(table, ids: ids)
             report.healthDeleted += ids.count
-            queue.ids[table] = nil
+            sent[table] = ids
         }
-        state.healthDeletionsJSON = queue.json
-        try context.save()
+        try stillHers(pass)
+        if queue.deleteAll || !sent.isEmpty {
+            // Read again: a removal noted, or the backup turned off again, while these were on their
+            // way stays queued. Only what was sent comes off. A deletion of every row sent this pass
+            // leaves nothing of hers there, and nothing uploads before the pass ends.
+            var now = HealthUploadQueue(json: state.healthDeletionsJSON)
+            if queue.deleteAll { now.deleteAll = false }
+            for (table, ids) in sent {
+                let done = Set(ids)
+                now.ids[table] = now.ids[table]?.filter { !done.contains($0) }
+                if now.ids[table]?.isEmpty == true { now.ids[table] = nil }
+            }
+            state.healthDeletionsJSON = now.json
+            try context.save()
+        }
         guard state.healthUploadOn else { return }
         for model in SyncModels.health {
             let rows = model.pending(context, account)
@@ -315,6 +356,7 @@ final class SyncEngine {
                 let batch = Array(rows[start..<min(start + batchSize, rows.count)])
                 let sent = batch.map(\.record)
                 try await provider.pushHealth(model.table, sent)
+                try stillHers(pass)
                 for (row, record) in zip(batch, sent)
                 where SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) {
                     row.syncable.syncStatus = .synced

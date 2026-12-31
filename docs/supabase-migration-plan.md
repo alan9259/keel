@@ -1517,9 +1517,9 @@ Confirm email checked 31 Dec; outcome below)**
     - R8: a row changed while its request was on its way stays queued.
     - A row the server dropped for a newer copy brings that copy back, so the phone and the
       server agree.
-    - Pulls go children first (links before check-ins, doses before medicines): a link's
-      check-in commits before the link on the phone that wrote them, so every pulled link
-      brings what it points at.
+    - A pass sends every table's rows from one snapshot taken before its first request, and
+      pulls go children first (links before check-ins, doses before medicines): a link's
+      check-in is sent no later than the link, so every pulled link brings what it points at.
     - Pulled rows apply by the server's rule: an older one is skipped, the same time takes the
       server's copy, a tombstone keeps her copy's fields on the phone (hidden) while the server's
       is empty.
@@ -1582,6 +1582,28 @@ Confirm email checked 31 Dec; outcome below)**
     applied without it and logged; if she then edits that link here, it goes up without it. For
     P3b and P3c to settle.
   - No real phones and no network, by design.
+- **Independent review (31 Dec 2026):** a fresh reviewer found five defects, each confirmed by a
+  test that failed; all five are fixed, and each has a regression test that fails on d9f913d
+  (iOS 562 tests in both modes after the fixes; Android got the same fixes in P3b):
+  1. A dose or activity first seen on a phone as another phone's removal arrived empty (the server
+     empties a tombstone), and answering it again there kept it empty: the answer didn't show and
+     the server got `activity_id ""` or `slot null`. Bringing a record back now writes its key's
+     columns too.
+  2. Signing out while a pass waited on the server let the pass put her records back on the
+     phone. Leaving sync now stops a pass under way: it applies and saves nothing more.
+  3. Apple Health deletions could be lost: turning the backup back on before a sync cleared the
+     deletion; signing out dropped a queued one with no warning; and a removal noted while the
+     deletions were on their way was overwritten. Now turning it on keeps the queue, queued
+     deletions count as unsent for sign-out, and the pass takes off only what it sent.
+  4. The engine only worked with a lower-case account id (supabase-swift gives upper case). The
+     account is lower-cased at sign-in, and pulled rows take it as their owner.
+  5. A check-in and its symptom saved while check-ins were being sent could send the link
+     without its check-in, leaving it unlinked on her other phones for good. The pass now reads
+     every table's rows before its first request.
+  - Not changed: the contract fixtures have no clock-far-ahead case (the stored time depends on
+    the server's clock, so it can't be a fixed file); the fake's cap is tested against itself and
+    P2's pgTAP test holds the server to it. Build 62 has no upgrade fixture yet; the reviewer
+    opened a store written by its models through V3 by hand, with nothing lost.
 
 **P3b: Android sync engine (no network)**
 - The `:core:sync` port of P3a, WorkManager, and `OwnershipMigration` (closing D21 of the port

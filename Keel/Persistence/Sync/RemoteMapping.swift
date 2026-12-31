@@ -182,12 +182,13 @@ extension ActivityLog: RemoteMappable {
 @MainActor
 struct RemoteApplier {
     let context: ModelContext
-    var mode: Mode = .pull
+    var mode: Mode = .pull()
 
     enum Mode: Equatable {
         /// Rows from the server: they're synced once applied, and at the same time the server's
-        /// copy goes in.
-        case pull
+        /// copy goes in. They're owned by `account` (the engine's, lower case, as the server writes
+        /// it), or by the row's owner when none is given.
+        case pull(account: String? = nil)
         /// Rows from a backup restored while she syncs (D11, S15; newest wins, owner 31 Dec 2026):
         /// only a newer row changes hers, and what changes is hers to upload, under her account.
         case restore(account: String)
@@ -197,7 +198,9 @@ struct RemoteApplier {
         /// Rows that changed this phone's store.
         var applied = 0
         /// Rows whose link (a check-in, symptom or medicine) isn't on this phone: applied without
-        /// it, and logged. The engine pulls parents after children so this shouldn't happen.
+        /// it, and logged. The engines send a pass's rows from one snapshot in upload order and pull
+        /// parents after children, so a link's check-in or medicine is always there; a symptom may
+        /// not be (a built-in from a newer catalog).
         var unlinked = 0
         /// A medicine or a dose changed, so reminders need scheduling again (S18).
         var medicinesChanged = false
@@ -267,8 +270,8 @@ struct RemoteApplier {
         model.updatedAt = r.updatedAt
         model.deletedAt = r.deletedAt
         switch mode {
-        case .pull:
-            model.ownerID = r.ownerID
+        case .pull(let account):
+            model.ownerID = account ?? r.ownerID
             model.syncStatus = .synced
         case .restore(let account):
             model.ownerID = account

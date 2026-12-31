@@ -49,8 +49,11 @@ enum ActivityLogs {
         let key = NaturalKeys.dayKey(start)
         let id = NaturalKeys.activityLogID(activityID: activityID, day: key)
         if let earlier = NaturalKeys.activityLog(id, in: context) {
+            // Every column, the key's too: a record first seen here as another phone's removal came
+            // empty (the server empties a tombstone, plan §10).
             earlier.date = start
             earlier.day = key
+            earlier.activityID = activityID
             earlier.amount = amount
             earlier.source = source
             earlier.deletedAt = nil

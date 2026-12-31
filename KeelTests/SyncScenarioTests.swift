@@ -770,4 +770,174 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertLessThan(entry.updatedAt, Date().addingTimeInterval(60))
         XCTAssertEqual(entry.syncStatus, .synced)
     }
+
+    // MARK: Found by the P3a review (31 Dec 2026), each failing before its fix
+
+    /// A per-day record first seen here as another phone's removal comes empty (the server empties
+    /// a tombstone), so answering it again here must write its key's columns: an eating answer's
+    /// item and a dose's slot. Before the fix the answer didn't show and the server got
+    /// `activity_id ""` and `slot null`.
+    func testARecordFirstPulledAsARemovalComesBackWithItsKey() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let day = Date(timeIntervalSince1970: 1_798_588_800)
+        let slot = "8D1F2A3B-4C5D-4E6F-8A7B-9C0D1E2F3A4B"
+        let medicine = a.medications.add(name: "Estradiol gel", dosage: "2 pumps", timing: "Morning", method: nil)
+        EatingLog.set(true, for: "eat.protein", on: day, ownerID: a.owner(), in: a.context)
+        EatingLog.set(nil, for: "eat.protein", on: day, ownerID: a.owner(), in: a.context)
+        a.medications.setTaken(medicine, on: day, slot: slot, taken: true)
+        a.medications.setTaken(medicine, on: day, slot: slot, taken: false)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+
+        EatingLog.set(true, for: "eat.protein", on: day, ownerID: b.owner(), in: b.context)
+        let onB = try XCTUnwrap(b.one(Medication.self, medicine.id))
+        b.medications.setTaken(onB, on: day, slot: slot, taken: true)
+        await b.sync()
+
+        XCTAssertEqual(EatingLog.state(for: "eat.protein", on: day, in: b.all(ActivityLog.self)), true)
+        XCTAssertTrue(b.medications.isTaken(onB, on: day, slot: slot))
+        let answerID = NaturalKeys.activityLogID(activityID: "eat.protein", day: NaturalKeys.dayKey(day))
+        XCTAssertEqual(server.stored(RecordType.activityLog, owner: account, id: answerID)?["activity_id"], .string("eat.protein"))
+        let doseID = NaturalKeys.medicationLogID(medicationID: medicine.id, day: NaturalKeys.dayKey(day), slot: slot)
+        XCTAssertEqual(server.stored(RecordType.medicationLog, owner: account, id: doseID)?["slot"], .string(slot))
+    }
+
+    /// Signing out while a pass is waiting on the server leaves nothing of hers on the phone: the
+    /// pass stops without applying what it pulled.
+    func testSigningOutDuringAPassLeavesNothingBehind() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        a.checkIns.create(mood: .okay, energy: 50, notes: "Private", symptoms: [], date: .now)
+        await a.sync()
+        b.signIn(account)
+        var signedOut = false
+        b.provider.afterPullPage = { [unowned b] table in
+            guard table == RecordType.checkIn, !signedOut else { return }
+            signedOut = true
+            _ = b.engine.signOut(confirmingLoss: true) {
+                for row in b.all(CheckIn.self) { b.context.delete(row) }
+                try? b.context.save()
+            }
+        }
+        await b.sync()
+
+        XCTAssertTrue(signedOut)
+        XCTAssertEqual(b.all(CheckIn.self).map(\.notes), [])
+        XCTAssertEqual(b.engine.mode, .localOnly)
+    }
+
+    /// Turning the backup back on before a sync keeps the deletion she asked for, so rows removed
+    /// meanwhile leave the server too.
+    func testTurningHealthBackupOffAndOnKeepsTheDeletion() async throws {
+        let a = phone()
+        a.signIn(account)
+        let steps = healthRow(a, "steps")
+        a.engine.setHealthUpload(true)
+        await a.sync()
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 1)
+
+        a.engine.setHealthUpload(false)
+        a.context.delete(steps)   // removed while off, so noted nowhere
+        try a.context.save()
+        a.engine.setHealthUpload(true)
+        await a.sync()
+
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 0)
+    }
+
+    /// Signing out with a health deletion still to send warns, as unsent rows do: she withdrew her
+    /// consent and the server still has them.
+    func testSigningOutWithAHealthDeletionToSendNeedsHerConfirmation() async throws {
+        let a = phone()
+        a.signIn(account)
+        healthRow(a, "steps")
+        a.engine.setHealthUpload(true)
+        await a.sync()
+        a.engine.setHealthUpload(false)
+
+        XCTAssertEqual(a.engine.signOut(confirmingLoss: false) {}, .unsentRows(1))
+    }
+
+    /// A removal noted while the pass's deletions are on their way isn't lost when the pass clears
+    /// what it sent.
+    func testAHealthRemovalDuringTheDeletionsIsKept() async throws {
+        let a = phone()
+        a.signIn(account)
+        let steps = healthRow(a, "steps")
+        let flights = healthRow(a, "flightsClimbed")
+        a.engine.setHealthUpload(true)
+        await a.sync()
+        HealthUploadQueue.noteRemoved([steps], in: a.context)
+        a.context.delete(steps)
+        try a.context.save()
+        var removed = false
+        a.provider.duringHealthDelete = { [unowned a] in
+            guard !removed else { return }
+            removed = true
+            HealthUploadQueue.noteRemoved([flights], in: a.context)
+            a.context.delete(flights)
+            try? a.context.save()
+        }
+        await a.sync()
+        await a.sync()
+
+        XCTAssertTrue(removed)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthActivitySample }?.live, 0)
+    }
+
+    /// An account id given in upper case (supabase-swift's `UUID.uuidString`) works like the
+    /// server's lower case. Before the fix the counts never matched and her edits never went up.
+    func testAnUpperCaseAccountIdStillSyncs() async throws {
+        let a = phone()
+        a.signIn(account.uppercased())
+        let entry = a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        let first = try await a.synced()
+        XCTAssertEqual(first.verified, true)
+        a.checkIns.update(entry, mood: .good, energy: 80, notes: nil, symptoms: [])
+        XCTAssertEqual(a.engine.unsentCount, 1)
+        await a.sync()
+        XCTAssertEqual(server.stored(RecordType.checkIn, owner: account, id: entry.id)?["energy"], .int(80))
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// A check-in and its symptom saved while check-ins are being sent go up together on the next
+    /// pass. Before the fix the link went up in the same pass without its check-in, and the other
+    /// phone kept it unlinked for good.
+    func testACheckInSavedDuringThePushGoesUpWithItsLinks() async throws {
+        let a = phone(), b = phone()
+        let custom = a.symptoms.findOrCreateCustom(name: "Restless arms", category: .body)
+        a.signIn(account)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        var saved: CheckIn?
+        a.provider.duringPush = { [unowned a] in
+            guard saved == nil, a.provider.requests.last == "push \(RecordType.checkIn)" else { return }
+            saved = a.checkIns.create(mood: .low, energy: 20, notes: nil, symptoms: [(custom, 2)], date: .now)
+        }
+        await a.sync()
+        let between = try await b.synced()
+        await a.sync()
+        let after = try await b.synced()
+
+        XCTAssertEqual(between.unlinked, 0)
+        XCTAssertEqual(after.unlinked, 0)
+        let id = try XCTUnwrap(saved?.id)
+        let links = b.all(CheckInSymptom.self).filter { $0.checkIn?.id == id }
+        XCTAssertEqual(links.map { $0.symptom?.id }, [custom.id])
+    }
+
+    @discardableResult
+    private func healthRow(_ p: Phone, _ activityID: String) -> HealthActivitySample {
+        let day = Date(timeIntervalSince1970: 1_798_588_800)
+        let row = HealthActivitySample(id: NaturalKeys.healthActivitySampleID(activityID: activityID, day: NaturalKeys.dayKey(day)),
+                                       date: day, activityID: activityID, amount: 100, ownerID: account)
+        row.syncStatus = .pendingUpload
+        p.context.insert(row)
+        try? p.context.save()
+        return row
+    }
 }

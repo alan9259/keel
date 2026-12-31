@@ -375,8 +375,11 @@ struct MedicationRepository: MedicationRepositoring {
             let day = NaturalKeys.dayKey(date)
             let id = NaturalKeys.medicationLogID(medicationID: medication.id, day: day, slot: slot)
             if let earlier = NaturalKeys.medicationLog(id, in: context) {
+                // Every column, the key's too: a dose first seen here as another phone's removal
+                // came empty (the server empties a tombstone, plan §10).
                 earlier.date = date.startOfDay
                 earlier.day = day
+                earlier.slot = slot
                 earlier.taken = true
                 earlier.medication = medication
                 earlier.deletedAt = nil

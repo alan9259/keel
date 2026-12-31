@@ -15,6 +15,8 @@ final class FakeSyncProvider: SyncProvider {
     var requestsLeft: Int?
     /// Runs while a push is on its way, after the server has stored it (S4: an edit made then).
     var duringPush: (() -> Void)?
+    /// Runs while a health deletion is on its way, after the server has done it (a removal made then).
+    var duringHealthDelete: (() -> Void)?
     /// Runs after each table's pull page, with the table: another phone writing in between.
     var afterPullPage: ((String) -> Void)?
     /// Every request made, in order ("push check_ins", "pull medications", …).
@@ -77,11 +79,13 @@ final class FakeSyncProvider: SyncProvider {
     func deleteHealth(_ table: String, ids: [UUID]) async throws {
         try request("delete \(table)")
         try server.delete(table, ids: ids, as: account)
+        duringHealthDelete?()
     }
 
     func deleteAllHealth() async throws {
         try request("delete all health")
         for table in SyncTables.health { try server.deleteAll(table.name, as: account) }
+        duringHealthDelete?()
     }
 
     func deleteAccount() async throws {
