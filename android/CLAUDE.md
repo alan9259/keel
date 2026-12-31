@@ -103,6 +103,10 @@ adb exec-out screencap -p > shot.png
   `SyncTime`), `SyncMode`, the `SyncProvider` interface, `HealthUploadQueue`. The fake server and
   provider are in its `src/debug`. The engine, applier and `OwnershipMigration` are core/data
   `data/sync/` (only core/data writes her records), over `SyncDao`.
+- `core/supabase` (Android library; P3c): supabase-kt 3.9.0 and Ktor 3.6.0, the only module that
+  sees the SDK: `SupabaseSyncProvider` and `SupabaseAccountProvider`. Its manifest brings `INTERNET`,
+  so only builds that depend on it get the permission (none yet; internal builds at P5).
+  `tools/sync/dev_integration.sh android` runs its scenarios against the dev project.
 - `core/platform`: device services: `HealthConnectSource` (the read-only Health Connect reader
   behind the domain's `HealthDataSource`; `HealthConnectReads` is the permission list the
   manifest must match), `HealthConnectPermissions` (Health Connect's permission screen and

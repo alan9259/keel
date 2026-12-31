@@ -71,6 +71,20 @@ supabase/tests/test_account.sh keel-test-api@example.com "$pw"   # run its SQL t
 KEEL_TEST_EMAIL=keel-test-api@example.com KEEL_TEST_PASSWORD="$pw" node supabase/tests/api.mjs
 ```
 
+## The apps against dev (P3c)
+
+The apps' sync scenarios run through their real Supabase providers against dev. One script makes
+the test accounts (already confirmed, one per test), turns sync on in `app_config` for the run,
+runs the tests, then puts the kill switch back as it was and deletes the accounts with their rows:
+
+```sh
+tools/sync/dev_integration.sh ios        # KeelTests/SupabaseScenarioTests on the simulator
+tools/sync/dev_integration.sh android    # :core:supabase SupabaseScenarioTests
+```
+
+`node supabase/tests/node/accounts.mjs make <n> <file> | drop <file> | sync show|on|off` is the
+helper it uses (over the direct connection; it never prints the passwords it makes).
+
 ## Applying a migration to dev
 
 Once the tests pass with `--with-migrations`, apply the file through the connection

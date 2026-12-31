@@ -5,7 +5,7 @@
 > tested on both platforms (§12), and the build plan (§13). Added 20 Dec: a test gate for
 > every milestone, the tooling the gates need, and a new P1 order (§13.1). P1a is done on both
 > platforms (iOS in 1.0.1 build 61 on TestFlight; Android in the versionCode 6 bundle); P1h is
-> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. P2 is done (31 Dec 2026); P3a, the iOS sync engine, is built and through three independent reviews, and P3b, its Android port, is built (31 Dec 2026, §13.2); P3c is next. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
+> done (21 Dec 2026, §8); P1f, P1b, P1c, P1d, P1e and P1g are done (22 Dec 2026, §8); 1.1.0 is set on both (23 Dec 2026: iOS build 62, Android versionCode 7); the P1 exit (1.1.0 on real phones) is next. P2 is done (31 Dec 2026); P3a, the iOS sync engine, is built and through three independent reviews, and P3b, its Android port, is built and reviewed (31 Dec 2026, §13.2); P3c has started: both Supabase providers pass the scenarios against the dev project. Every decision in §9 is answered (D10 to D14 on 20 Dec 2026). P2 was reviewed with the owner on 28 Dec 2026 (§13.2): health stays in P2, email accounts confirm first (D3); there's no local stack (P2 to P4 test on the hosted dev project), and tombstones are never purged, only emptied.**
 > This file is the source of truth for the backend work.
 >
 > §1 to §9: every claim about the current code was read from the repo on 21 Nov 2026 (branch
@@ -1760,6 +1760,38 @@ Confirm email checked 31 Dec; outcome below)**
     - a reset link opening the app on both;
     - background upload, the app killed mid-upload, and airplane mode;
     - the Health switch.
+
+**P3c progress (31 Dec 2026): the providers, held to the dev project.**
+- **Built:**
+  - iOS: supabase-swift 2.56.0 (Keel's first third-party package, D7; pinned, with
+    `Package.resolved`; v3 is still alpha), only in `Keel/Persistence/Sync/Supabase/`
+    (`SupabaseImportGuardTests` fails on an import anywhere else). `SupabaseSyncProvider` over the
+    Data API, `sync_counts()` and `delete-account`, rows through `SyncWire` exactly as the fake
+    sends them; `SupabaseAccountProvider` (email and password: sign in, sign up with "Confirm
+    email", reset, sign out) behind a new `AccountProvider` protocol. The dev project's address is
+    in a DEBUG-only file.
+  - Android: `:core:supabase` with supabase-kt 3.9.0 (4.0 is alpha) and Ktor 3.6.0, the same two
+    providers; `AccountProvider` is core/sync's. Its manifest brings `INTERNET`, and nothing depends
+    on it yet, so no app build has it.
+  - `supabase/tests/node/accounts.mjs` makes confirmed test accounts (one per test) over the
+    direct connection and deletes them, and shows or sets dev's kill switch;
+    `tools/sync/dev_integration.sh ios|android` runs the scenarios against dev with sync turned on
+    for the run and the switch put back after (it's off on dev, as the owner left it).
+- **Gate so far:**
+  - S1 to S21 through the real providers against dev, by the fakes' names: iOS 25 pass (41 s),
+    Android 22 pass, each test on its own fresh account. The real server keeps what the fake keeps:
+    dropped rows come back by fetch, tombstones arrive empty, the 5-minute cap holds, natural keys
+    make one row, `delete-account` removes the account and every row (S13, S16). S11 (the kill
+    switch is the whole project's) is left to the fake, P2's pgTAP test and the simulator gate.
+  - Dev is left as it was after each run: no test accounts, no rows, the kill switch off.
+  - iOS Release: no dev address, no fake, debug sync or dev project; the providers are linked but
+    nothing builds them. The app grew to 43 MB with the SDK.
+- **Still to come in P3c:** the screens (Back up and sync with the consent and the Health switch,
+  sign in and up, sync status, stop syncing, sign out, delete account), the debug routes, and the
+  internal build that carries them. Owner items: Sign in with Apple and Google need their keys
+  (P0), the email confirmation and reset links need Universal Links and App Links on a domain the
+  owner controls (and an inbox the built-in sender reaches, or P0's own sender), the new screens'
+  wording needs the owner's sign-off, and L7 is real phones.
 
 **P4: existing-customer migration, across platforms**
 - `tools/sync-e2e/`: one script that clears the test accounts' rows on dev, restores the golden on the

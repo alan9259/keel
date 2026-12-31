@@ -1,5 +1,7 @@
 # Versions checked against Google Maven / Maven Central on 21 Oct 2026 (see docs/android-port-plan.md).
 [versions]
+supabase = "3.9.0"
+ktor = "3.6.0"
 agp = "9.4.1"
 kotlin = "2.4.21"
 ksp = "2.3.12"
@@ -23,6 +25,13 @@ androidxTestRunner = "1.7.0"
 androidxTestExtJunit = "1.3.0"
 
 [libraries]
+# Supabase (plan P3c, D7: the official SDK), debug and internal builds only. 3.9.0 is the latest
+# stable (4.0 is in alpha and moves to io.supabase); Ktor is the version it was built with.
+supabase-bom = { module = "io.github.jan-tennert.supabase:bom", version.ref = "supabase" }
+supabase-postgrest = { module = "io.github.jan-tennert.supabase:postgrest-kt" }
+supabase-auth = { module = "io.github.jan-tennert.supabase:auth-kt" }
+supabase-functions = { module = "io.github.jan-tennert.supabase:functions-kt" }
+ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activity" }
 androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
