@@ -352,11 +352,12 @@ final class SyncEngine {
         }
     }
 
-    /// Queues the Apple Health rows whose ids match for upload again.
-    private func requeueHealth(_ matches: (UUID) -> Bool) {
-        for row in (try? context.fetch(FetchDescriptor<HealthSample>())) ?? [] where matches(row.id) { row.syncStatus = .pendingUpload }
-        for row in (try? context.fetch(FetchDescriptor<HealthActivitySample>())) ?? [] where matches(row.id) { row.syncStatus = .pendingUpload }
-        for row in (try? context.fetch(FetchDescriptor<HealthFlowSample>())) ?? [] where matches(row.id) { row.syncStatus = .pendingUpload }
+    /// Queues the Apple Health rows whose ids match for upload again. Throws if it can't read them,
+    /// so the deletion stays queued and the next pass tries again.
+    private func requeueHealth(_ matches: (UUID) -> Bool) throws {
+        for row in try context.fetch(FetchDescriptor<HealthSample>()) where matches(row.id) { row.syncStatus = .pendingUpload }
+        for row in try context.fetch(FetchDescriptor<HealthActivitySample>()) where matches(row.id) { row.syncStatus = .pendingUpload }
+        for row in try context.fetch(FetchDescriptor<HealthFlowSample>()) where matches(row.id) { row.syncStatus = .pendingUpload }
     }
 
     /// Sends the queued Apple Health deletions, then takes off only what it sent.
@@ -381,12 +382,12 @@ final class SyncEngine {
             now.deleteAll = false
             // The server has none of her health rows now: every one here goes up again if she
             // backs them up (turning it back on queued them, but a pass may have marked some sent).
-            requeueHealth { _ in true }
+            try requeueHealth { _ in true }
         }
         // A row removed and imported again while its deletion waited (the same key, so the same
         // id) has just been deleted on the server: it goes up again.
         let deleted = Set(sent.values.joined())
-        if !deleted.isEmpty { requeueHealth { deleted.contains($0) } }
+        if !deleted.isEmpty { try requeueHealth { deleted.contains($0) } }
         for (table, ids) in sent {
             let done = Set(ids)
             now.ids[table] = now.ids[table]?.filter { !done.contains($0) }

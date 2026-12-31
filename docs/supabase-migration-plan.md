@@ -1567,7 +1567,11 @@ Confirm email checked 31 Dec; outcome below)**
     consent is recorded (her account, for §6) comes with its screen in P3c. Until then (third
     review): another phone of hers with the switch on keeps it on, still thinks its rows are on
     the server, and goes on uploading new imports. P3c's account-level consent must reach every
-    phone: off everywhere, and each phone's rows queued again if she turns it back on.
+    phone: off everywhere, and each phone's rows queued again if she turns it back on. Also
+    (fourth review): two iPhones give a day's reading the same id (measure, day, platform), and
+    health rows are never pulled, so removing imports on one phone deletes the copy another
+    phone thinks is backed up. P3c decides whether each phone's readings get their own key, or
+    a removal asks her other phones to upload theirs again.
   - After an upload, the pull brings her own rows back and applies them (the same time takes the
     server's copy), so the first upload also reschedules reminders.
   - Apple Health counts aren't compared: the server holds every platform's rows.
@@ -1625,6 +1629,10 @@ Confirm email checked 31 Dec; outcome below)**
     marked sent while a deletion waits; every row queued again after deleting them all) each
     covered for the other in the tests; each now has an assertion of its own, seen failing
     without it. The write-path guard's exception now excuses only the line that makes the owner.
+  - **Fourth review (of 17794f8):** sound; every ordering of a removal, a re-import and the
+    deletion was tried. Small follow-ups done: the requeue throws if it can't read the rows (so
+    the deletion stays queued), and the guard matches the exact expression and resolves
+    symlinked paths.
   - Not changed: the contract fixtures have no clock-far-ahead case (the stored time depends on
     the server's clock, so it can't be a fixed file); the fake's cap is tested against itself and
     P2's pgTAP test holds the server to it. Build 62's upgrade fixture was added afterwards

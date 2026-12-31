@@ -14,7 +14,7 @@ final class WritePathGuardTests: XCTestCase {
         // P3a re-review: rows stamped with this phone's id while she syncs never upload, and
         // sign-out then erases them unwarned. `env.ownerID()` is her account while she syncs.
         ("stamps a row with this phone's id instead of `env.ownerID()`", #"\bauth\??\.ownerID\b"#,
-         ["App/AppEnvironment.swift: OwnerIDProvider"]),   // only the line that makes `ownerID` from it
+         ["App/AppEnvironment.swift: sync?.accountID ?? auth?.ownerID"]),   // only the line that makes `ownerID` from it
     ].map { ($0.0, try! NSRegularExpression(pattern: $0.1), $0.2) }
 
     /// Files outside `Keel/Persistence/` that may, and why.
@@ -33,8 +33,8 @@ final class WritePathGuardTests: XCTestCase {
             for rule in rules {
                 // An exception is "file: text on the line", so it excuses that line and no other.
                 let excused = rule.except.contains { exception in
-                    let parts = exception.components(separatedBy: ": ")
-                    return parts[0] == file && code.contains(parts[1])
+                    let parts = exception.split(separator: ": ", maxSplits: 1).map(String.init)
+                    return parts.count == 2 && parts[0] == file && code.contains(parts[1])
                 }
                 guard !excused, rule.pattern.firstMatch(in: code, range: range) != nil else { continue }
                 found.append("\(file):\(i + 1): \(line.trimmingCharacters(in: .whitespaces)) (\(rule.what))")
@@ -46,12 +46,13 @@ final class WritePathGuardTests: XCTestCase {
     func testOnlyThePersistenceLayerWritesHerRecords() throws {
         let appDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Keel")
+            .appendingPathComponent("Keel").resolvingSymlinksInPath()
         XCTAssertTrue(FileManager.default.fileExists(atPath: appDir.path), "source dir not found: \(appDir.path)")
         var offenders: [String] = []
         var scanned = 0
         let files = FileManager.default.enumerator(at: appDir, includingPropertiesForKeys: nil)
-        while let url = files?.nextObject() as? URL {
+        while let next = files?.nextObject() as? URL {
+            let url = next.resolvingSymlinksInPath()
             guard url.pathExtension == "swift" else { continue }
             let relative = String(url.path.dropFirst(appDir.path.count + 1))
             guard !relative.hasPrefix("Persistence/"), Self.allowed[relative] == nil else { continue }
@@ -66,7 +67,7 @@ final class WritePathGuardTests: XCTestCase {
     func testEveryAllowedFileExists() {
         let appDir = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Keel")
+            .appendingPathComponent("Keel").resolvingSymlinksInPath()
         for file in Self.allowed.keys {
             XCTAssertTrue(FileManager.default.fileExists(atPath: appDir.appendingPathComponent(file).path), file)
         }
@@ -93,8 +94,9 @@ final class WritePathGuardTests: XCTestCase {
         let source = """
             let ownerID: OwnerIDProvider = { [weak auth, weak sync] in sync?.accountID ?? auth?.ownerID ?? "" }
             let owner = auth.ownerID
+            let deviceOwner: OwnerIDProvider = { auth.ownerID }
             """
         let found = Self.offenders(in: source, file: "App/AppEnvironment.swift")
-        XCTAssertEqual(found.map { $0.components(separatedBy: ":")[1] }, ["2"])
+        XCTAssertEqual(found.map { $0.components(separatedBy: ":")[1] }, ["2", "3"])
     }
 }
