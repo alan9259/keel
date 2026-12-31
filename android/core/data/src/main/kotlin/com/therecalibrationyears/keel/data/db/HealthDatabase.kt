@@ -176,13 +176,13 @@ interface HealthFlowDao {
  */
 @Dao
 interface HealthSyncDao {
-    @Query("SELECT * FROM health_sample WHERE ownerID = :owner AND syncStatusRaw = 'pendingUpload' AND deletedAt IS NULL")
+    @Query("SELECT * FROM health_sample WHERE ownerID = :owner AND syncStatusRaw = 'pendingUpload' AND deletedAt IS NULL AND dayKey != ''")
     suspend fun pendingSamples(owner: String): List<HealthSampleEntity>
 
-    @Query("SELECT * FROM health_activity_sample WHERE ownerID = :owner AND syncStatusRaw = 'pendingUpload' AND deletedAt IS NULL")
+    @Query("SELECT * FROM health_activity_sample WHERE ownerID = :owner AND syncStatusRaw = 'pendingUpload' AND deletedAt IS NULL AND dayKey != ''")
     suspend fun pendingActivity(owner: String): List<HealthActivitySampleEntity>
 
-    @Query("SELECT * FROM health_flow_sample WHERE ownerID = :owner AND syncStatusRaw = 'pendingUpload' AND deletedAt IS NULL")
+    @Query("SELECT * FROM health_flow_sample WHERE ownerID = :owner AND syncStatusRaw = 'pendingUpload' AND deletedAt IS NULL AND dayKey != ''")
     suspend fun pendingFlow(owner: String): List<HealthFlowSampleEntity>
 
     @Query("UPDATE health_sample SET syncStatusRaw = 'synced' WHERE id = :id AND updatedAt = :sent")
@@ -221,6 +221,14 @@ interface HealthSyncDao {
     @Query("UPDATE health_sample SET ownerID = :account") suspend fun adoptSamples(account: String): Int
     @Query("UPDATE health_activity_sample SET ownerID = :account") suspend fun adoptActivity(account: String): Int
     @Query("UPDATE health_flow_sample SET ownerID = :account") suspend fun adoptFlow(account: String): Int
+
+    /** Rows imported while she was signing in, with this phone's local id: hers too (each pass). */
+    @Transaction
+    suspend fun adoptStrays(account: String): Int = adoptStraySamples(account) + adoptStrayActivity(account) + adoptStrayFlow(account)
+
+    @Query("UPDATE health_sample SET ownerID = :account WHERE ownerID != :account") suspend fun adoptStraySamples(account: String): Int
+    @Query("UPDATE health_activity_sample SET ownerID = :account WHERE ownerID != :account") suspend fun adoptStrayActivity(account: String): Int
+    @Query("UPDATE health_flow_sample SET ownerID = :account WHERE ownerID != :account") suspend fun adoptStrayFlow(account: String): Int
 
     @Query("SELECT COUNT(*) FROM health_sample WHERE ownerID = :owner") suspend fun countSamples(owner: String): Int
     @Query("SELECT COUNT(*) FROM health_activity_sample WHERE ownerID = :owner") suspend fun countActivity(owner: String): Int

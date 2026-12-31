@@ -8,6 +8,10 @@ import SwiftData
 protocol HealthUploadable: Syncable {
     static var recordType: String { get }
     func healthFields() -> [String: RemoteValue]
+    /// The id its key gives it (measure, day, platform). It goes up only once it has it: a row
+    /// restored from an older backup keeps its random id until the launch step keys it, and
+    /// uploading it first would leave a copy on the server under an id nothing deletes.
+    var keyedID: UUID { get }
 }
 
 extension HealthUploadable {
@@ -19,6 +23,7 @@ extension HealthUploadable {
 
 extension HealthSample: HealthUploadable {
     static var recordType: String { RecordType.healthSample }
+    var keyedID: UUID { NaturalKeys.healthSampleID(typeID: typeID, day: dayKey) }
     func healthFields() -> [String: RemoteValue] {
         ["type_id": .string(typeID), "day": .string(dayKey), "value": .double(value), "unit": .string(unit),
          "platform": .string(NaturalKeys.applePlatform)]
@@ -27,6 +32,7 @@ extension HealthSample: HealthUploadable {
 
 extension HealthActivitySample: HealthUploadable {
     static var recordType: String { RecordType.healthActivitySample }
+    var keyedID: UUID { NaturalKeys.healthActivitySampleID(activityID: activityID, day: dayKey) }
     func healthFields() -> [String: RemoteValue] {
         ["activity_id": .string(activityID), "day": .string(dayKey), "amount": .double(amount),
          "platform": .string(NaturalKeys.applePlatform)]
@@ -35,6 +41,7 @@ extension HealthActivitySample: HealthUploadable {
 
 extension HealthFlowSample: HealthUploadable {
     static var recordType: String { RecordType.healthFlowSample }
+    var keyedID: UUID { NaturalKeys.healthFlowSampleID(day: dayKey) }
     func healthFields() -> [String: RemoteValue] {
         ["day": .string(dayKey), "flow_raw": .string(flowRaw), "platform": .string(NaturalKeys.applePlatform)]
     }

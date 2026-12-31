@@ -98,7 +98,7 @@ class BuiltInSymptomIdTests {
         val names = symptoms.associate { it.id to it.name }
         val ids = checkIns.map { it.id }.toSet()
         return links.filter { it.deletedAt == null && it.checkInID in ids }
-            .mapNotNull { link -> names[link.symptomID]?.let { link.checkInID to "$it ${link.severity}" } }
+            .mapNotNull { link -> link.checkInID?.let { checkIn -> names[link.symptomID]?.let { checkIn to "$it ${link.severity}" } } }
             .groupBy({ it.first }, { it.second }).mapValues { it.value.sorted() }
     }
 

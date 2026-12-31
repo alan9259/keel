@@ -269,34 +269,30 @@ class RemoteApplier(
     // Check-in symptom (a link)
 
     /**
-     * A link needs its check-in on this phone (the database won't hold one without it); its symptom
-     * may be missing (a built-in from a newer catalog), and then it's applied without it.
+     * A link whose check-in or symptom isn't on this phone is applied without it, as iOS does: a
+     * removed link pulled from another phone always (the server's copy is empty, and the counts must
+     * match), a live one counted as unlinked. Its check-in, if it comes later, doesn't relink it.
      */
     private suspend fun applyCheckInSymptom(r: RemoteRecord): Unit? {
         val checkInId = f(r, "check_in_id")?.asUuid
         val symptomId = f(r, "symptom_id")?.asUuid
-        val existing = dao.oneCheckInSymptom(r.id)
-        val parent = checkInId?.let { dao.oneCheckIn(it)?.id } ?: existing?.checkInID?.takeIf { r.deletedAt != null }
-        if (parent == null) {
-            if (r.deletedAt == null) unlink(r)
-            return null
-        }
+        val checkIn = checkInId?.let { dao.oneCheckIn(it)?.id }
         val symptom = symptomId?.let { dao.oneSymptom(it)?.id }
         val row = upsert(
-            r, existing,
+            r, dao.oneCheckInSymptom(r.id),
             make = { rec, e ->
-                CheckInSymptomEntity(id = rec.id, checkInID = parent, symptomID = symptom, ownerID = e.owner, createdAt = e.created, updatedAt = e.updated)
-                    .let { fillLink(it, rec, e, parent, symptom) }
+                CheckInSymptomEntity(id = rec.id, checkInID = checkIn, symptomID = symptom, ownerID = e.owner, createdAt = e.created, updatedAt = e.updated)
+                    .let { fillLink(it, rec, e, checkIn, symptom) }
             },
-            fill = { link, rec, e -> fillLink(link, rec, e, parent, symptom) },
+            fill = { link, rec, e -> fillLink(link, rec, e, checkIn, symptom) },
             envelope = ::envelopeLink,
         ) ?: return null
         dao.putCheckInSymptom(row)
-        if (r.deletedAt == null && symptomId != null && symptom == null) unlink(r)
+        if (r.deletedAt == null && ((checkInId != null && checkIn == null) || (symptomId != null && symptom == null))) unlink(r)
         return Unit
     }
 
-    private fun fillLink(link: CheckInSymptomEntity, r: RemoteRecord, e: Envelope, checkInId: String, symptomId: String?) = envelopeLink(
+    private fun fillLink(link: CheckInSymptomEntity, r: RemoteRecord, e: Envelope, checkInId: String?, symptomId: String?) = envelopeLink(
         link.copy(
             checkInID = checkInId,
             symptomID = symptomId,

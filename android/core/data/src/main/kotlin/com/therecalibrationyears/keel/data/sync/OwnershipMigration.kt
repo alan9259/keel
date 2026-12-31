@@ -25,4 +25,17 @@ object OwnershipMigration {
             // Kept on the phone only, but stamped too so every row has one owner.
             dao.adoptInsights(account)
     }
+
+    /**
+     * Rows that took this phone's local id while she was signing in (a write read the owner just
+     * before her account was recorded and saved just after the move): hers too. Each pass runs it
+     * first, in the transaction it reads her pending rows in. Returns how many it moved.
+     */
+    suspend fun adoptStrays(account: String, main: MainDatabase): Int {
+        if (account.isEmpty()) return 0
+        val dao = main.sync()
+        return dao.adoptStrayProfiles(account) + dao.adoptStrayCheckIns(account) + dao.adoptStraySymptoms(account) +
+            dao.adoptStraySymptomChoices(account) + dao.adoptStrayCheckInSymptoms(account) + dao.adoptStrayCycleEntries(account) +
+            dao.adoptStrayMedications(account) + dao.adoptStrayMedicationLogs(account) + dao.adoptStrayActivityLogs(account)
+    }
 }

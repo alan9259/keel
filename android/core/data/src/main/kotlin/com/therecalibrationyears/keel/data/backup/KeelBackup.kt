@@ -161,7 +161,7 @@ object BackupCodec {
     }
 
     private fun link(m: CheckInSymptomEntity) = obj {
-        str("id", m.id); str("checkInID", m.checkInID.ifEmpty { null }); str("symptomID", m.symptomID)
+        str("id", m.id); str("checkInID", m.checkInID?.ifEmpty { null }); str("symptomID", m.symptomID)
         int("severity", m.severity); str("sourceRaw", m.sourceRaw)
         envelope(m.ownerID, m.createdAt, m.updatedAt, m.deletedAt, m.syncStatusRaw)
     }
@@ -272,7 +272,7 @@ object BackupCodec {
     )
 
     private fun readLink(r: R) = CheckInSymptomEntity(
-        id = r.id("id"), checkInID = r.idOrNull("checkInID").orEmpty(), symptomID = r.idOrNull("symptomID"),
+        id = r.id("id"), checkInID = r.idOrNull("checkInID"), symptomID = r.idOrNull("symptomID"),
         severity = r.intOrNull("severity") ?: 1, // older archives, before severity
         sourceRaw = r.strOrNull("sourceRaw")?.takeIf { it in sources } ?: MANUAL,
         ownerID = r.str("ownerID"), createdAt = r.date("createdAt"), updatedAt = r.date("updatedAt"),

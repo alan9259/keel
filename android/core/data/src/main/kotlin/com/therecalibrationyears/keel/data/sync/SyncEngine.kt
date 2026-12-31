@@ -6,6 +6,7 @@ import com.therecalibrationyears.keel.data.db.HealthDatabase
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.data.db.RowCounts
 import com.therecalibrationyears.keel.domain.KeelClock
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import com.therecalibrationyears.keel.sync.HealthUploadQueue
 import com.therecalibrationyears.keel.sync.RecordType
 import com.therecalibrationyears.keel.sync.RemoteRecord
@@ -119,13 +120,16 @@ class SyncEngine(
         if (account.isEmpty() || mode() != SyncMode.CONNECTING) return
         // Lower case, as the server writes `owner_id`, so the rows a pull brings and hers are one owner.
         val account = account.lowercase()
-        health.sync().adopt(account)
-        main.withTransaction {
-            if (mode() != SyncMode.CONNECTING) return@withTransaction
+        val signedIn = main.withTransaction {
+            if (mode() != SyncMode.CONNECTING) return@withTransaction false
             states.setAccount(account)
             move(SyncMode.Event.SIGNED_IN)
             OwnershipMigration.adopt(account, main)
+            true
         }
+        // After her account is recorded, so an import from now on takes it; one that raced this is a
+        // stray, which every pass moves too.
+        if (signedIn) health.sync().adopt(account)
     }
 
     /**
@@ -267,7 +271,10 @@ class SyncEngine(
         val dropped = linkedMapOf<String, MutableList<String>>()
         // Every table's rows from one snapshot, before the first request: a check-in and its link
         // saved while check-ins are on their way both wait for the next pass, never the link alone.
-        val pending = main.withTransaction { Tables.entries.map { it to it.pending(main, account) } }
+        val pending = main.withTransaction {
+            OwnershipMigration.adoptStrays(account, main)
+            Tables.entries.map { it to it.pending(main, account) }
+        }
         for ((table, rows) in pending) {
             for (batch in rows.chunked(batchSize)) {
                 val stored = provider.push(table.name, batch).groupBy { it.id }.mapValues { it.value.first() }
@@ -276,12 +283,16 @@ class SyncEngine(
                 main.withTransaction {
                     for (sent in batch) {
                         val kept = stored[sent.id]
-                        // The server's time if her clock was far ahead (plan §10).
-                        if (!table.markSent(main, sent.id, sent.updatedAt, kept?.updatedAt ?: sent.updatedAt)) continue
-                        if (kept != null) report.pushed += 1 else {
+                        if (kept == null) {
+                            // The server kept a newer copy. It's fetched and applied below, which marks
+                            // the row synced (or leaves an edit she made since to go up). Not marked
+                            // here, so a fetch that's cut off loses nothing: it's sent again next pass.
                             dropped.getOrPut(table.name) { mutableListOf() } += sent.id
                             report.dropped += 1
+                            continue
                         }
+                        // The server's time if her clock was far ahead (plan §10).
+                        if (table.markSent(main, sent.id, sent.updatedAt, kept.updatedAt)) report.pushed += 1
                     }
                 }
             }
@@ -319,6 +330,7 @@ class SyncEngine(
     }
 
     private suspend fun syncHealth(provider: SyncProvider, account: String, report: SyncReport) {
+        health.sync().adoptStrays(account)
         sendHealthDeletions(provider, report)
         if (healthUploadOn()) {
             upload@ for (table in Tables.health) {
@@ -438,9 +450,20 @@ internal object Tables {
         Entry(RecordType.ACTIVITY_LOG, { m, a -> m.sync().pendingActivityLogs(a).map { it.toRemoteRecord() } }, { m, id, s, k -> m.sync().sentActivityLog(id, s, k) }, { m, a -> m.sync().countActivityLogs(a) }),
     )
 
+    /**
+     * A health row goes up only once it's on its key's id (measure, day, platform): one restored from
+     * an older backup keeps its random id and no day until the launch step keys it, and uploading it
+     * first would leave a copy on the server under an id nothing deletes.
+     */
     val health: List<Health> = listOf(
-        Health(RecordType.HEALTH_SAMPLE, { h, a -> h.sync().pendingSamples(a).map { it.toHealthRecord() } }, { h, id, s -> h.sync().sentSample(id, s) }),
-        Health(RecordType.HEALTH_ACTIVITY_SAMPLE, { h, a -> h.sync().pendingActivity(a).map { it.toHealthRecord() } }, { h, id, s -> h.sync().sentActivity(id, s) }),
-        Health(RecordType.HEALTH_FLOW_SAMPLE, { h, a -> h.sync().pendingFlow(a).map { it.toHealthRecord() } }, { h, id, s -> h.sync().sentFlow(id, s) }),
+        Health(RecordType.HEALTH_SAMPLE, { h, a ->
+            h.sync().pendingSamples(a).filter { it.id == NaturalKeys.healthSampleId(it.typeID, it.dayKey) }.map { it.toHealthRecord() }
+        }, { h, id, s -> h.sync().sentSample(id, s) }),
+        Health(RecordType.HEALTH_ACTIVITY_SAMPLE, { h, a ->
+            h.sync().pendingActivity(a).filter { it.id == NaturalKeys.healthActivitySampleId(it.activityID, it.dayKey) }.map { it.toHealthRecord() }
+        }, { h, id, s -> h.sync().sentActivity(id, s) }),
+        Health(RecordType.HEALTH_FLOW_SAMPLE, { h, a ->
+            h.sync().pendingFlow(a).filter { it.id == NaturalKeys.healthFlowSampleId(it.dayKey) }.map { it.toHealthRecord() }
+        }, { h, id, s -> h.sync().sentFlow(id, s) }),
     )
 }

@@ -11,6 +11,8 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.therecalibrationyears.keel.data.sync.SyncReport
+import com.therecalibrationyears.keel.sync.SyncMode
 import java.util.concurrent.TimeUnit
 
 /**
@@ -65,8 +67,9 @@ class WorkManagerSyncSchedule(private val context: Context) : SyncSchedule {
  */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val controller = (applicationContext as? KeelApplication)?.containerOrNull?.controller ?: return Result.success()
-        return outcome(controller.syncNow()?.failure, controller.unsentCount(), runAttemptCount)
+        val passes = passes(applicationContext) ?: return Result.success()
+        val report = passes.syncNow()
+        return outcome(report, passes.unsentCount(), runAttemptCount)
     }
 
     companion object {
@@ -75,13 +78,25 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         /** Tries before a request gives up; the hourly job and her next change start again. */
         const val ATTEMPTS = 8
 
+        /** The app's passes: its controller, or none while her databases won't open. Tests set their own. */
+        @Volatile var passes: (Context) -> SyncPasses? = { (it.applicationContext as? KeelApplication)?.containerOrNull?.controller }
+
         /**
-         * What a pass's result asks of WorkManager: again later if it failed or changes are still
-         * waiting, up to [ATTEMPTS]; done otherwise (or when nothing ran: local-only, no backend).
+         * What a pass's result asks of WorkManager: again later if it failed, didn't run because
+         * another was running, or left changes still waiting, up to [ATTEMPTS]. Done otherwise: when
+         * nothing is waiting (local-only, no backend), and when the server paused sync (the kill
+         * switch is there to shed load; the hourly job asks again).
          */
-        fun outcome(failure: String?, unsent: Int, attempt: Int): Result = when {
-            (failure != null || unsent > 0) && attempt + 1 < ATTEMPTS -> Result.retry()
+        fun outcome(report: SyncReport?, unsent: Int, attempt: Int): Result = when {
+            report?.mode == SyncMode.PAUSED -> Result.success()
+            (report?.failure != null || unsent > 0) && attempt + 1 < ATTEMPTS -> Result.retry()
             else -> Result.success()
         }
     }
+}
+
+/** What the background job needs from the app: one pass, and how much is still to go up. */
+interface SyncPasses {
+    suspend fun syncNow(): SyncReport?
+    suspend fun unsentCount(): Int
 }

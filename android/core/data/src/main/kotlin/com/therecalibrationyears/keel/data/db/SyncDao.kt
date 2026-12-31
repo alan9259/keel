@@ -179,6 +179,29 @@ interface SyncDao {
     @Query("UPDATE activity_log SET ownerID = :account, syncStatusRaw = 'pendingUpload'")
     suspend fun adoptActivityLogs(account: String): Int
 
+
+    // Strays: rows a write gave this phone's local id while she was signing in (it read the owner
+    // before her account was recorded and committed after the sign-in moved her rows). Each pass
+    // moves them too, queued, with their times kept (R9).
+    @Query("UPDATE user_profile SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayProfiles(account: String): Int
+    @Query("UPDATE symptom SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account AND isCustom = 1")
+    suspend fun adoptStraySymptoms(account: String): Int
+    @Query("UPDATE symptom_choice SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStraySymptomChoices(account: String): Int
+    @Query("UPDATE medication SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayMedications(account: String): Int
+    @Query("UPDATE check_in SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayCheckIns(account: String): Int
+    @Query("UPDATE check_in_symptom SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayCheckInSymptoms(account: String): Int
+    @Query("UPDATE cycle_entry SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayCycleEntries(account: String): Int
+    @Query("UPDATE medication_log SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayMedicationLogs(account: String): Int
+    @Query("UPDATE activity_log SET ownerID = :account, syncStatusRaw = 'pendingUpload' WHERE ownerID != :account")
+    suspend fun adoptStrayActivityLogs(account: String): Int
+
     /** Insights are worked out on this phone and never sync (R13), but carry one owner like every row. */
     @Query("UPDATE insight SET ownerID = :account")
     suspend fun adoptInsights(account: String): Int

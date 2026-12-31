@@ -2,7 +2,7 @@
   "formatVersion": 1,
   "database": {
     "version": 3,
-    "identityHash": "16fe57c497c363a61cb02e5bb55fd11e",
+    "identityHash": "602d459809f097d03d96515ff57b7c9f",
     "entities": [
       {
         "tableName": "user_profile",
@@ -289,7 +289,7 @@
       },
       {
         "tableName": "check_in_symptom",
-        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `checkInID` TEXT NOT NULL, `symptomID` TEXT, `severity` INTEGER NOT NULL, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`checkInID`) REFERENCES `check_in`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`symptomID`) REFERENCES `symptom`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `checkInID` TEXT, `symptomID` TEXT, `severity` INTEGER NOT NULL, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`checkInID`) REFERENCES `check_in`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`symptomID`) REFERENCES `symptom`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )",
         "fields": [
           {
             "fieldPath": "id",
@@ -300,8 +300,7 @@
           {
             "fieldPath": "checkInID",
             "columnName": "checkInID",
-            "affinity": "TEXT",
-            "notNull": true
+            "affinity": "TEXT"
           },
           {
             "fieldPath": "symptomID",
@@ -1084,7 +1083,7 @@
     ],
     "setupQueries": [
       "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
-      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '16fe57c497c363a61cb02e5bb55fd11e')"
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '602d459809f097d03d96515ff57b7c9f')"
     ]
   }
 }

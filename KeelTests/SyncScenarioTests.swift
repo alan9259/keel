@@ -1035,6 +1035,59 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(env.sync.unsentCount, 0)
     }
 
+    // MARK: Found by the P3b review (31 Dec 2026), shared with iOS, each failing before its fix
+
+    /// A row the server dropped for a newer copy, whose fetch was cut off, still comes back. Before
+    /// the fix it was marked synced before the fetch, so the phone kept its older copy for good.
+    func testADroppedRowWhoseFetchIsCutOffComesBack() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        let entry = a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        b.signIn(account)
+        await b.sync()
+        let onB = try XCTUnwrap(b.one(CheckIn.self, entry.id))
+        b.checkIns.update(onB, mood: .good, energy: 80, notes: nil, symptoms: [])
+        await b.sync()
+        await a.sync()   // A has B's 80, and its cursor is past it
+        entry.energy = 30
+        entry.touch(onB.updatedAt.addingTimeInterval(-60))   // A's clock is behind
+        try a.context.save()
+
+        a.provider.requestsLeft = 2   // config and the push; the fetch of the server's copy is cut off
+        let cut = try await a.synced()
+        XCTAssertNotNil(cut.failure)
+        a.provider.requestsLeft = nil
+        await a.sync()
+
+        XCTAssertEqual(entry.energy, 80)
+        XCTAssertEqual(entry.syncStatus, .synced)
+    }
+
+    /// A health row restored from an older backup keeps its random id until the launch step keys it,
+    /// and goes up only then. Before the fix it went up under that id, and once keyed the server kept
+    /// a copy under the old id that nothing deletes.
+    func testARestoredHealthRowWaitsForItsKey() async throws {
+        let a = phone()
+        a.signIn(account)
+        let day = Date(timeIntervalSince1970: 1_798_588_800)
+        let restored = UUID()
+        a.context.insert(HealthSample(id: restored, typeID: "hrv", day: day, value: 41, unit: "ms", ownerID: account, syncStatus: .pendingUpload))
+        try a.context.save()
+        a.engine.setHealthUpload(true)
+        let waiting = try await a.synced()
+        XCTAssertNil(waiting.failure)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthSample }?.live, 0)
+        XCTAssertNil(server.stored(RecordType.healthSample, owner: account, id: restored))
+
+        try HealthKeys.giveRowsTheirKeys(in: a.context)
+        try a.context.save()
+        await a.sync()
+        XCTAssertEqual(server.counts(as: account).first { $0.table == RecordType.healthSample }?.live, 1)
+        XCTAssertNotNil(server.stored(RecordType.healthSample, owner: account,
+                                      id: NaturalKeys.healthSampleID(typeID: "hrv", day: NaturalKeys.dayKey(day))))
+    }
+
     @discardableResult
     private func healthRow(_ p: Phone, _ activityID: String) -> HealthActivitySample {
         let day = Date(timeIntervalSince1970: 1_798_588_800)

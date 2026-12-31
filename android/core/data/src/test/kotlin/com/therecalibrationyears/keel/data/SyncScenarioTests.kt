@@ -736,7 +736,7 @@ class SyncScenarioTests {
         assertEquals(0, next.unlinked)
         val links = b.main.sync().pendingCheckInSymptoms(account) + b.main.checkIns().live().flatMap { b.main.checkIns().liveLinks(it.id) }
         assertEquals(1, links.size)
-        assertTrue(links.all { b.checkIn(it.checkInID) != null && it.symptomID != null })
+        assertTrue(links.all { link -> link.checkInID?.let { b.checkIn(it) } != null && link.symptomID != null })
     }
 
     /** A phone whose clock is far ahead doesn't win for ever: it takes the server's time. */
@@ -1012,6 +1012,112 @@ class SyncScenarioTests {
         assertTrue(reimported)
         assertEquals(1, server.counts(account).first { it.table == RecordType.HEALTH_ACTIVITY_SAMPLE }.live)
         assertEquals(0, a.engine.unsentCount())
+    }
+
+    // Found by the P3b review (31 Dec 2026), each failing before its fix
+
+    /**
+     * A symptom she took off a check-in (or a check-in she deleted) on one phone reaches the other
+     * as an empty tombstone with no check-in. Before the fix Android couldn't store it, so its counts
+     * never matched the server's and it stayed "backing up" for good.
+     */
+    @Test fun aRemovedLinkFirstSeenOnAnotherPhoneStillMatches() = runBlocking {
+        val a = phone()
+        val builtIn = a.main.symptoms().all().first { !it.isCustom && it.name == "Hot flushes" }
+        val entry = a.checkIns.create(Mood.LOW, 30, null, listOf(SymptomPick(builtIn.id, 2)), a.clock.now())
+        a.checkIns.update(entry.id, Mood.LOW, 30, null, emptyList())
+        val gone = a.checkIns.create(Mood.OKAY, 50, null, listOf(SymptomPick(builtIn.id, 1)), a.clock.now())
+        a.checkIns.delete(gone.id)
+        a.signIn()
+        a.sync()
+        assertEquals(SyncCount(0, 2), serverCounts()[RecordType.CHECK_IN_SYMPTOM])
+
+        val b = phone()
+        b.signIn()
+        val first = b.synced()
+        assertEquals(true, first.verified)
+        assertEquals(SyncMode.SYNCING, b.engine.mode())
+        assertEquals(SyncCount(0, 2), b.counts()[RecordType.CHECK_IN_SYMPTOM])
+        assertTrue(b.main.checkIns().live().flatMap { b.main.checkIns().liveLinks(it.id) }.isEmpty())
+    }
+
+    /**
+     * A write that read the owner while she was signing in, and saved just after her rows moved to
+     * her account, still uploads. Before the fix it kept this phone's id: never sent, not counted as
+     * unsent, and she showed as backed up.
+     */
+    @Test fun aWriteThatOverlapsSignInStillUploads() = runBlocking {
+        val a = phone()
+        a.engine.chooseToSync()
+        var raced = false
+        val racing = CheckInRepository(a.main.checkIns(), {
+            val owner = a.engine.accountId() ?: "local-phone"
+            if (!raced) {
+                raced = true
+                a.engine.signedIn(account)   // she finishes signing in while this write is under way
+            }
+            owner
+        }, a.clock)
+        val entry = racing.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        assertEquals("local-phone", a.checkIn(entry.id)!!.ownerID)
+
+        val report = a.synced()
+        assertEquals(true, report.verified)
+        assertEquals(account, a.checkIn(entry.id)!!.ownerID)
+        assertEquals(SyncCount(1, 0), serverCounts()[RecordType.CHECK_IN])
+        assertEquals(0, a.engine.unsentCount())
+    }
+
+    /**
+     * A row the server dropped for a newer copy, whose fetch was cut off, still comes back. Before
+     * the fix it was marked synced before the fetch, so the phone kept its older copy for good.
+     */
+    @Test fun aDroppedRowWhoseFetchIsCutOffComesBack() = runBlocking {
+        val a = phone()
+        val b = phone()
+        a.signIn()
+        val entry = a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        a.sync()
+        b.signIn()
+        b.sync()
+        b.checkIns.update(entry.id, Mood.GOOD, 80, null, emptyList())
+        b.sync()
+        a.sync()   // A has B's 80, and its cursor is past it
+        val older = b.checkIn(entry.id)!!.updatedAt.minusSeconds(60)
+        a.main.sync().putCheckIn(a.checkIn(entry.id)!!.copy(energy = 30, updatedAt = older, syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw))
+
+        a.provider.requestsLeft = 2   // config and the push; the fetch of the server's copy is cut off
+        assertNotNull(a.synced().failure)
+        a.provider.requestsLeft = null
+        a.sync()
+
+        assertEquals(80, a.checkIn(entry.id)!!.energy)
+        assertEquals(SyncStatus.SYNCED.raw, a.checkIn(entry.id)!!.syncStatusRaw)
+    }
+
+    /**
+     * A health row restored from an older backup (a random id, no day yet) waits for the launch step
+     * to key it. Before the fix it went up with an empty day, which the server refuses, and every pass
+     * failed until the app was opened again.
+     */
+    @Test fun aRestoredHealthRowWaitsForItsKey() = runBlocking {
+        val a = phone()
+        a.signIn()
+        val now = a.clock.now()
+        val start = LocalDate.of(2026, 12, 30).atStartOfDay(a.clock.zone()).toInstant()
+        a.health.sync().putSamples(listOf(HealthSampleEntity(
+            "1D5A0000-0000-4000-8000-0000000000AA", "hrv", start, 41.0, "ms", ownerID = account, createdAt = now, updatedAt = now,
+            syncStatusRaw = SyncStatus.PENDING_UPLOAD.raw,
+        )))
+        a.engine.setHealthUpload(true)
+        val waiting = a.synced()
+        assertNull(waiting.failure)
+        assertEquals(0, server.counts(account).first { it.table == RecordType.HEALTH_SAMPLE }.live)
+
+        com.therecalibrationyears.keel.data.sync.HealthKeys.giveRowsTheirKeys(a.health, a.clock.zone())
+        a.sync()
+        assertEquals(1, server.counts(account).first { it.table == RecordType.HEALTH_SAMPLE }.live)
+        assertNotNull(server.stored(RecordType.HEALTH_SAMPLE, account, NaturalKeys.healthSampleId("hrv", "2026-12-30")))
     }
 
     private suspend fun healthRow(p: Phone, activityId: String): HealthActivitySampleEntity {

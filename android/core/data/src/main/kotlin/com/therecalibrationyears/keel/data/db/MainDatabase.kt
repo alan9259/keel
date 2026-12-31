@@ -89,10 +89,26 @@ abstract class MainDatabase : RoomDatabase() {
 
         /**
          * Version 3 (P3b): where this phone is with sync, on `device_state` (plan §10): local-only
-         * until she chooses to back up and sync, so every phone that upgrades stays as it was.
+         * until she chooses to back up and sync, so every phone that upgrades stays as it was. And a
+         * symptom link may have no check-in (a removed link pulled from another phone, whose server
+         * copy is empty), so its column takes null: the table is copied, as SQLite can't change a
+         * column's NOT NULL, with every row, foreign key and index as they were.
          */
         private val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `check_in_symptom_v3` (`id` TEXT NOT NULL, `checkInID` TEXT, `symptomID` TEXT, " + // not-copy: SQL
+                        "`severity` INTEGER NOT NULL, `sourceRaw` TEXT NOT NULL, `ownerID` TEXT NOT NULL, `createdAt` INTEGER NOT NULL, " + // not-copy: SQL
+                        "`updatedAt` INTEGER NOT NULL, `deletedAt` INTEGER, `syncStatusRaw` TEXT NOT NULL, PRIMARY KEY(`id`), " + // not-copy: SQL
+                        "FOREIGN KEY(`checkInID`) REFERENCES `check_in`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , " + // not-copy: SQL
+                        "FOREIGN KEY(`symptomID`) REFERENCES `symptom`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )", // not-copy: SQL
+                )
+                val columns = "`id`, `checkInID`, `symptomID`, `severity`, `sourceRaw`, `ownerID`, `createdAt`, `updatedAt`, `deletedAt`, `syncStatusRaw`" // not-copy: SQL
+                db.execSQL("INSERT INTO `check_in_symptom_v3` ($columns) SELECT $columns FROM `check_in_symptom`") // not-copy: SQL
+                db.execSQL("DROP TABLE `check_in_symptom`") // not-copy: SQL
+                db.execSQL("ALTER TABLE `check_in_symptom_v3` RENAME TO `check_in_symptom`") // not-copy: SQL
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_check_in_symptom_checkInID` ON `check_in_symptom` (`checkInID`)") // not-copy: SQL
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_check_in_symptom_symptomID` ON `check_in_symptom` (`symptomID`)") // not-copy: SQL
                 db.execSQL("ALTER TABLE `device_state` ADD COLUMN `syncModeRaw` TEXT NOT NULL DEFAULT 'localOnly'") // not-copy: SQL
                 db.execSQL("ALTER TABLE `device_state` ADD COLUMN `accountID` TEXT") // not-copy: SQL
                 db.execSQL("ALTER TABLE `device_state` ADD COLUMN `syncCursorsJSON` TEXT") // not-copy: SQL

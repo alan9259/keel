@@ -146,7 +146,7 @@ class KeelAppController(
     val sync: SyncEngine? = null,
     /** Where sync passes run: WorkManager in the app ([WorkManagerSyncSchedule]). */
     private val syncSchedule: SyncSchedule = SyncSchedule.None,
-) : OnboardingActions {
+) : OnboardingActions, SyncPasses {
 
     private var launchWork: Job? = null
 
@@ -248,10 +248,10 @@ class KeelAppController(
     }
 
     /** One pass now ([SyncWorker]); null when none ran. */
-    suspend fun syncNow(): SyncReport? = sync?.syncNow()
+    override suspend fun syncNow(): SyncReport? = sync?.syncNow()
 
     /** Her changes not yet on the server. */
-    suspend fun unsentCount(): Int = sync?.unsentCount() ?: 0
+    override suspend fun unsentCount(): Int = sync?.unsentCount() ?: 0
 
     /**
      * A pull changed her records (iOS `afterPull`): medicines deleted or stopped on another phone

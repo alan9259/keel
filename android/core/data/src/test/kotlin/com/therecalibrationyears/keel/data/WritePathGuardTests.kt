@@ -35,10 +35,27 @@ class WritePathGuardTests {
         "app/src/main/kotlin/com/therecalibrationyears/keel/AppContainer.kt" to "builds the repositories from the DAOs (the composition root)",
     )
 
-    /** Each offending line in [source], as `file:line: code (what it does)`. */
+    /**
+     * Lines a rule excuses, as "file: text on the line", so the exception covers that line and no
+     * other (the composition root may make the owner from the local id, but nothing else there may).
+     */
+    private val excusedLines = mapOf(
+        "stamps a row with this phone's id instead of the sync-aware owner" to
+            listOf("app/src/main/kotlin/com/therecalibrationyears/keel/AppContainer.kt: { sync.accountId() ?: identity.ownerId() }"),
+    )
+
+    /** Each offending line in [source], as `file:line: code (what it does)`. Files in [allowed] skip every rule but the owner's. */
     private fun offenders(source: String, file: String): List<String> = source.lines().flatMapIndexed { i, line ->
         val code = line.substringBefore("//").takeUnless { line.trimStart().startsWith("*") || line.trimStart().startsWith("/*") }.orEmpty()
-        rules.filter { (_, pattern) -> pattern.containsMatchIn(code) }.map { (what, _) -> "$file:${i + 1}: ${line.trim()} ($what)" }
+        rules.filter { (what, pattern) ->
+            val ownerRule = what in excusedLines
+            if (file in allowed && !ownerRule) return@filter false
+            val excused = excusedLines[what].orEmpty().any { exception ->
+                val (f, text) = exception.split(": ", limit = 2)
+                f == file && code.contains(text)
+            }
+            !excused && pattern.containsMatchIn(code)
+        }.map { (what, _) -> "$file:${i + 1}: ${line.trim()} ($what)" }
     }
 
     /** Every shipping source set (main, release) of every module but core/data; debug and test sources don't ship. */
@@ -53,7 +70,7 @@ class WritePathGuardTests {
         assertTrue("the guard read almost nothing", files.size > 50)
         val found = files.flatMap { file ->
             val relative = file.relativeTo(android).path
-            if (relative in allowed) emptyList() else offenders(file.readText(), relative)
+            offenders(file.readText(), relative)
         }
         assertEquals("Write her records through a repository in core/data:\n" + found.joinToString("\n"), emptyList<String>(), found)
     }
@@ -76,5 +93,16 @@ class WritePathGuardTests {
             val logs = activities.observeAll()
         """.trimIndent()
         assertEquals(listOf("1", "2", "3", "4", "5"), offenders(planted, "Planted.kt").map { it.split(":")[1] })
+    }
+
+    /** The composition root may make the owner from the local id on that one line, and give no repository the local id directly. */
+    @Test fun theOwnerExceptionExcusesOnlyItsLine() {
+        val source = """
+            private val owner: suspend () -> String = { sync.accountId() ?: identity.ownerId() }
+            private val checkIns = CheckInRepository(database.checkIns(), identity::ownerId, clock)
+            val x = database.checkIns()
+        """.trimIndent()
+        val found = offenders(source, "app/src/main/kotlin/com/therecalibrationyears/keel/AppContainer.kt")
+        assertEquals(listOf("2"), found.map { it.split(":")[1] })
     }
 }

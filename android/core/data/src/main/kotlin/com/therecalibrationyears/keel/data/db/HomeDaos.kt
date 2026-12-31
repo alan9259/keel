@@ -16,7 +16,7 @@ interface CheckInDao {
     @Query(
         "SELECT l.id AS linkId, l.checkInID AS checkInID, s.name AS name, l.severity AS severity " +
             "FROM check_in_symptom l JOIN symptom s ON s.id = l.symptomID " +
-            "WHERE l.deletedAt IS NULL ORDER BY l.createdAt",
+            "WHERE l.deletedAt IS NULL AND l.checkInID IS NOT NULL ORDER BY l.createdAt",
     )
     fun observeLoggedSymptoms(): Flow<List<LoggedSymptom>>
 
@@ -27,7 +27,7 @@ interface CheckInDao {
     /** Live links with their catalog symptom's name and whether it's her own (GP summary). */
     @Query(
         "SELECT l.checkInID AS checkInID, s.name AS name, s.isCustom AS isCustom, l.severity AS severity " +
-            "FROM check_in_symptom l JOIN symptom s ON s.id = l.symptomID WHERE l.deletedAt IS NULL",
+            "FROM check_in_symptom l JOIN symptom s ON s.id = l.symptomID WHERE l.deletedAt IS NULL AND l.checkInID IS NOT NULL",
     )
     suspend fun liveSymptomLogs(): List<SymptomLog>
 

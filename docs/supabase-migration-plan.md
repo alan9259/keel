@@ -1683,12 +1683,12 @@ Confirm email checked 31 Dec; outcome below)**
   - **Contract:** core/sync `SyncContractTests` (15) on all 63 cases, and core/data
     `SyncRecordContractTests` (every entries case through a pull and back). Seen failing on a
     removed medicine column (4 failures, as on iOS).
-  - **L4:** core/data `SyncScenarioTests` (37): S1 to S21 by iOS's names and every P3a review
+  - **L4:** core/data `SyncScenarioTests` (41): S1 to S21 by iOS's names and every P3a review
     regression. S4 (R8), S5 after signing in (R9) and the pull order seen failing on the old
     behaviour; each review regression seen failing without its fix. App `KeelAppControllerTests`
     covers S13, S17 for the app, the Settings data option, a restore while syncing, and a medicine
     stopped elsewhere losing its armed alarms (iOS checks that as the pull's outcome).
-  - **L1 twice:** every Android test passes (977 at the gate, lint clean), and the app's 118 again
+  - **L1 twice:** every Android test passes (984 at the gate, lint clean), and the app's 120 again
     with every launch signed in to the fake (`-Pkeel.syncFake=true`; two skipped by design). Two
     tests needed telling what's expected while she syncs: new rows are her account's, and a
     restore merges (D11).
@@ -1709,6 +1709,23 @@ Confirm email checked 31 Dec; outcome below)**
   - As P3a: the screens are P3c's, and there's no network or real phone by design.
   - Health Connect consent is this phone's, as on iOS (see P3a's choices).
   - Release builds have the sync classes but never build a provider; the first network code is P3c.
+- **Independent review (31 Dec 2026):** six defects, none in the migrations, cascades or
+  constraints. Each is fixed with a test that fails first (Android 984, iOS 596 in both modes):
+  1. A symptom link removed on another phone arrives as an empty tombstone with no check-in, which
+     Android's schema couldn't hold, so a second phone's counts never matched ("backing up" for
+     good). Version 3 (unshipped, so amended) lets a link's check-in be null, and the applier stores
+     such links as iOS does.
+  2. A write that read the owner while she was signing in, and saved just after her rows moved,
+     kept this phone's id and never uploaded. Each pass now moves any such rows first, and health
+     rows move after her account is recorded.
+  3. A row the server dropped for a newer copy was marked synced before the copy was fetched; a
+     cut-off fetch left the phone's older copy for good. It now stays queued until the copy is
+     applied (iOS had the same structure and gets the same fix).
+  4. A health row restored from an older backup could go up with no day (the server refuses it) or
+     under its random id. A health row now goes up only once it's on its key's id (iOS too).
+  5. A paused pass (the kill switch) was retried 8 times per request. It's now left to the hourly job.
+  6. Tests: the write-path guard's AppContainer exception now covers only the line that makes the
+     owner, and the worker is tested through a seam that returns real pass results.
 
 **P3c: Supabase and accounts (internal builds only)**
 - iOS: supabase-swift (Keel's first third-party package, D7), only in `Sync/Supabase/`.

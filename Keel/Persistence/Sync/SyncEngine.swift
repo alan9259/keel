@@ -271,17 +271,20 @@ final class SyncEngine {
                                         uniquingKeysWith: { first, _ in first })
                 try stillHers(pass)
                 for (row, record) in zip(batch, sent) {
-                    // R8: a row she changed while it was on its way stays queued with her change.
-                    guard SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) else { continue }
-                    if let kept = stored[record.id] {
-                        // The server's time if her clock was far ahead (plan §10).
-                        row.syncable.updatedAt = kept.updatedAt
-                        report.pushed += 1
-                    } else {
+                    guard let kept = stored[record.id] else {
+                        // The server kept a newer copy. It's fetched and applied below, which marks
+                        // the row synced (or leaves an edit she made since to go up). Not marked
+                        // here, so a fetch that's cut off loses nothing: it's sent again next pass.
                         dropped[model.table, default: []].append(record.id)
                         report.dropped += 1
+                        continue
                     }
+                    // R8: a row she changed while it was on its way stays queued with her change.
+                    guard SyncTime.milliseconds(row.syncable.updatedAt) == SyncTime.milliseconds(record.updatedAt) else { continue }
+                    // The server's time if her clock was far ahead (plan §10).
+                    row.syncable.updatedAt = kept.updatedAt
                     row.syncable.syncStatus = .synced
+                    report.pushed += 1
                 }
                 try context.save()   // the checkpoint: this batch is done
             }
@@ -478,7 +481,7 @@ struct SyncModels {
         SyncModels(
             table: T.recordType,
             pending: { context, account in
-                rows(T.self, context, account).filter { $0.syncStatus == .pendingUpload && $0.deletedAt == nil }
+                rows(T.self, context, account).filter { $0.syncStatus == .pendingUpload && $0.deletedAt == nil && $0.id == $0.keyedID }
                     .map { Row(syncable: $0, record: $0.toHealthRecord()) }
             },
             count: { context, account in SyncCount(live: rows(T.self, context, account).count, tombstones: 0) })

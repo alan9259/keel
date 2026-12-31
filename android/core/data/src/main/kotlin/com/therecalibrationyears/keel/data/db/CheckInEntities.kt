@@ -66,7 +66,11 @@ data class SymptomEntity(
 )
 data class CheckInSymptomEntity(
     @PrimaryKey val id: String,
-    val checkInID: String,
+    /**
+     * Null only for a link pulled from another phone whose check-in isn't here: a removed link
+     * (the server empties a tombstone), so the counts still match hers (plan P3b, review).
+     */
+    val checkInID: String?,
     val symptomID: String?,
     /** 1 mild, 2 moderate, 3 severe. */
     val severity: Int = 1,
