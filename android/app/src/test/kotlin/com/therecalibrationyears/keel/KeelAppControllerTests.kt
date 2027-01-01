@@ -1032,6 +1032,10 @@ class KeelAppControllerTests {
         assertEquals(com.therecalibrationyears.keel.settings.LeaveOutcome.OFFLINE, actions.stopSyncing())
         assertEquals(1, db.checkIns().live().size)
         assertTrue("the deletion isn't settled", actions.status.first().deletionPending)
+        assertEquals(com.therecalibrationyears.keel.settings.KeepOutcome.OFFLINE, actions.keepAccount())
+        lastProvider!!.offline = false
+        assertEquals("nothing was deleted: kept", com.therecalibrationyears.keel.settings.KeepOutcome.KEPT, actions.keepAccount())
+        assertFalse(actions.status.first().deletionPending)
         assertTrue(actions.status.first().mode.name in setOf("SYNCING", "UPLOADING", "PAUSED"))
     }
 

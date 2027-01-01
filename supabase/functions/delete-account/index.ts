@@ -56,9 +56,23 @@ export default {
       return Response.json({ deleted: true, already: true })
     }
     if (error) {
-      // Deleting the user is one transaction: nothing was deleted, and the phone says so.
       console.error('delete-account: deleteUser failed', error.status, error.code)
-      return Response.json({ error: 'not_deleted' }, { status: 409 })
+      // Auth answered and refused: nothing was deleted, and the phone says so.
+      if (error.status >= 400 && error.status < 500) {
+        return Response.json({ error: 'not_deleted' }, { status: 409 })
+      }
+      // No answer, or a server error: the deletion may have gone through after all (a large account
+      // outlasting a timeout). Deleting is one transaction, so the account is either there or gone:
+      // look (P3c, third review).
+      const looked = await ctx.supabaseAdmin.auth.admin.getUserById(userId)
+      if (looked.error && (looked.error.status === 404 || looked.error.code === 'user_not_found')) {
+        return Response.json({ deleted: true })
+      }
+      if (!looked.error && looked.data?.user) {
+        return Response.json({ error: 'not_deleted' }, { status: 409 })
+      }
+      // Still can't tell: the phone keeps its ticket, and deletion-status settles it later.
+      return Response.json({ error: 'unknown' }, { status: 503 })
     }
     return Response.json({ deleted: true })
   }),

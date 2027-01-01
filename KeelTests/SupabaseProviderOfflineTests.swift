@@ -31,7 +31,9 @@ final class SupabaseProviderOfflineTests: XCTestCase {
         return nil
     }
 
-    private static let refreshRefused = #"{"error_code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}"#
+    /// As Auth answers today: with `X-Supabase-Api-Version` (the stub adds it to Auth's replies) and
+    /// the error in `code`.
+    private static let refreshRefused = #"{"code":"refresh_token_not_found","msg":"Invalid Refresh Token: Refresh Token Not Found"}"#
 
     // MARK: Her session
 
@@ -45,6 +47,14 @@ final class SupabaseProviderOfflineTests: XCTestCase {
         let deleting = await failure { try await provider.deleteAccount(ticket: DeletionTicket.make()) }
         XCTAssertEqual(deleting as? SyncError, .offline)
         XCTAssertFalse(StubServer.paths.contains("/functions/v1/delete-account"), "nothing was sent with a stale token")
+    }
+
+    /// A gateway's page instead of Auth's answer while renewing is no answer: offline.
+    func testAGatewayPageWhileRenewingIsOffline() async throws {
+        StubServer.answer = { request in request.url!.path.hasSuffix("/token") ? (403, "<html>blocked</html>") : (200, "[]") }
+        let backend = try backend(expired: true)
+        let counting = await failure { _ = try await SupabaseSyncProvider(backend: backend, account: account.uuidString).counts() }
+        XCTAssertEqual(counting as? SyncError, .offline)
     }
 
     func testNoConnectionWhileRenewingIsOffline() async throws {
@@ -167,13 +177,13 @@ final class SupabaseProviderOfflineTests: XCTestCase {
 
     func testSigningInHearsWhyNot() async throws {
         let accounts = SupabaseAccountProvider(backend: try backend(session: false))
-        StubServer.answer = { _ in (429, #"{"error_code":"over_request_rate_limit","msg":"Too many requests"}"#) }
+        StubServer.answer = { _ in (429, #"{"code":"over_request_rate_limit","msg":"Too many requests"}"#) }
         let limited = await failure { _ = try await accounts.signIn(email: "her@example.com", password: "pw") }
         XCTAssertEqual(limited as? SyncError, .offline, "too many tries: try again later")
-        StubServer.answer = { _ in (400, #"{"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#) }
+        StubServer.answer = { _ in (400, #"{"code":"invalid_credentials","msg":"Invalid login credentials"}"#) }
         let wrong = await failure { _ = try await accounts.signIn(email: "her@example.com", password: "pw") }
         guard case SyncError.refused = try XCTUnwrap(wrong) else { return XCTFail("\(String(describing: wrong))") }
-        StubServer.answer = { _ in (422, #"{"error_code":"weak_password","msg":"Password should be at least 6 characters.","weak_password":{"reasons":["length"]}}"#) }
+        StubServer.answer = { _ in (422, #"{"code":"weak_password","msg":"Password should be at least 6 characters.","weak_password":{"reasons":["length"]}}"#) }
         let weak = await failure { _ = try await accounts.signUp(email: "her@example.com", password: "pw") }
         XCTAssertEqual(weak as? SyncError, .weakPassword)
     }
@@ -223,8 +233,10 @@ final class StubServer: URLProtocol {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
             return
         }
-        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
-                                       headerFields: ["Content-Type": "application/json"])!
+        var headers = ["Content-Type": "application/json"]
+        // Auth says which error format it uses; with this, the SDK reads the error from `code`.
+        if request.url!.path.hasPrefix("/auth/v1/") { headers["X-Supabase-Api-Version"] = "2024-01-01" }
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
         client?.urlProtocolDidFinishLoading(self)

@@ -64,6 +64,17 @@ private class FakeBackupSync(mode: BackupSyncMode = BackupSyncMode.LOCAL_ONLY) :
     override suspend fun stopSyncing(): LeaveOutcome { calls += "stop"; if (leaves == LeaveOutcome.DONE) to(BackupSyncMode.LOCAL_ONLY); return leaves }
     override fun signOut() { calls += "signOut" }
     override suspend fun deleteAccount(): LeaveOutcome { calls += "delete"; return leaves }
+    var keeps = KeepOutcome.KEPT
+    override suspend fun keepAccount(): KeepOutcome {
+        calls += "keep"
+        when (keeps) {
+            KeepOutcome.KEPT -> status.value = status.value.copy(deletionPending = false)
+            KeepOutcome.ALREADY_DELETED -> status.value = status.value.copy(mode = BackupSyncMode.LOCAL_ONLY, deletionPending = false)
+            KeepOutcome.OFFLINE -> Unit
+        }
+        return keeps
+    }
+    override suspend fun stopSyncingHere(): LeaveOutcome { calls += "stopHere"; to(BackupSyncMode.LOCAL_ONLY); return LeaveOutcome.DONE }
 }
 
 /** Back up and sync (iOS `BackupSyncView`, plan P3c), driven as she would. */
@@ -126,7 +137,7 @@ class BackupSyncScreenTests {
         show(actions)
         fillIn("her@example.com", "secret")
         compose.onNode(hasText("Sign in") and hasClickAction() and isSelectable().not()).performClick()
-        compose.onNodeWithText("Keel couldn't reach the server. Check your connection and try again.").assertIsDisplayed()
+        compose.onNodeWithText("Keel couldn't reach the server. Check your connection, or try again in a moment.").assertIsDisplayed()
         actions.outcome = AccountOutcome.Refused
         compose.onNode(hasText("Sign in") and hasClickAction() and isSelectable().not()).performClick()
         compose.onNodeWithText("That email and password don't match an account, or the address isn't confirmed yet.").assertIsDisplayed()
@@ -194,7 +205,7 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected.")
             .performScrollTo().assertIsDisplayed()
         for ((outcome, text) in listOf(
-            LeaveOutcome.SIGNED_OUT to "Sign in again first. Nothing has been deleted.",
+            LeaveOutcome.SIGNED_OUT to "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone.",
             LeaveOutcome.REFUSED to "Nothing was deleted. Try again in a moment.",
         )) {
             actions.leaves = outcome
@@ -217,7 +228,7 @@ class BackupSyncScreenTests {
         actions.status.value = actions.status.value.copy(deletionPending = true)
         show(actions)
         compose.onNodeWithText("Deleting your account").assertIsDisplayed()
-        compose.onNodeWithText("Keel hasn't heard back from the server yet. Try again when you're connected.").assertIsDisplayed()
+        compose.onNodeWithText("Keel hasn't heard back from the server yet. When you're connected, try again below, or keep your account.").assertIsDisplayed()
         compose.onNodeWithText("Back up now").assertDoesNotExist()
         compose.onNodeWithText("Sign out").performScrollTo().performClick()
         compose.onNodeWithText("Your account may already be deleted. If you sign out now, the entries on this phone are deleted too, and there may be no other copy.")
@@ -249,6 +260,43 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("Create an account").performClick()
         fillIn("her@example.com", "pw")
         compose.onNode(hasText("Create account") and hasClickAction()).performClick()
-        compose.onNodeWithText("Choose a longer password, then try again.").assertIsDisplayed()
+        compose.onNodeWithText("Choose a stronger password, then try again.").assertIsDisplayed()
+    }
+
+    /** A deletion not settled: she can keep her account, and hears how that went. */
+    @Test fun keepingTheAccountSaysHowItWent() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING)
+        actions.status.value = actions.status.value.copy(deletionPending = true)
+        show(actions)
+        actions.keeps = KeepOutcome.OFFLINE
+        compose.onNodeWithText("Keep my account").performClick()
+        compose.onNodeWithText("Keel couldn't reach the server. Check your connection, or try again in a moment.").performScrollTo().assertIsDisplayed()
+        actions.keeps = KeepOutcome.KEPT
+        compose.onNodeWithText("Keep my account").performClick()
+        compose.onNodeWithText("Your account is kept, and backing up starts again.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Backed up").assertIsDisplayed()
+    }
+
+    @Test fun keepingAnAccountAlreadyDeletedSaysEverythingStays() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { keeps = KeepOutcome.ALREADY_DELETED }
+        actions.status.value = actions.status.value.copy(deletionPending = true)
+        show(actions)
+        compose.onNodeWithText("Keep my account").performClick()
+        compose.onNodeWithText("Your account had already been deleted. Everything stays on this phone.").assertIsDisplayed()
+        compose.onNodeWithText("They stay on this phone too, and you can stop at any time.").assertIsDisplayed()
+    }
+
+    /** Her session lost: Stop syncing says it can't delete the account, and keeps everything here. */
+    @Test fun aLostSessionCanStopSyncingKeepingEverything() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING)
+        actions.status.value = actions.status.value.copy(needsSignIn = true)
+        show(actions)
+        compose.onNodeWithText("Stop syncing").performScrollTo().performClick()
+        compose.onNodeWithText(
+            "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it.",
+        ).assertIsDisplayed()
+        dialogButton("Stop syncing").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("stopHere"), actions.calls)
     }
 }

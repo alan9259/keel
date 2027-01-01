@@ -233,7 +233,7 @@ class SyncEngine(
         } catch (e: SyncError.SignedOut) {
             // No session to ask with. If an earlier request with this ticket may have arrived, ask
             // whether its account is gone; offline, that throws and the ticket stays.
-            if (earlier != null && provider.deletionStatus(ticket) == DeletionStatus.DELETED) return
+            if (earlier != null && askAbout(ticket, provider) == DeletionStatus.DELETED) return
             states.setDeletionTicket(null)
             sessionLost.value = true
             throw e
@@ -245,6 +245,45 @@ class SyncEngine(
             states.setDeletionTicket(null)   // the server answered, and nothing was deleted
             throw e
         }
+    }
+
+    /**
+     * The server's answer about a ticket. Anything but an answer (no connection, the function missing,
+     * a garbled reply) is offline: the outcome is still unknown (P3c, third review).
+     */
+    private suspend fun askAbout(ticket: String, provider: SyncProvider): DeletionStatus = try {
+        provider.deletionStatus(ticket)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw SyncError.Offline()
+    }
+
+    /**
+     * She changed her mind about a deletion that hasn't been settled ("Keep my account"; iOS
+     * `keepAccount`). The server says whether it happened: if it didn't, the ticket goes and backups
+     * start again (false); if it did, there's no account to keep, and this phone leaves sync keeping
+     * everything (true). No answer throws offline and changes nothing.
+     */
+    suspend fun keepAccount(): Boolean = passes.withLock {
+        val ticket = states.get()?.deletionTicket ?: return@withLock false
+        if (askAbout(ticket, signedInProvider()) == DeletionStatus.DELETED) {
+            leaveLocally()
+            return@withLock true
+        }
+        states.setDeletionTicket(null)
+        false
+    }
+
+    /**
+     * Her session is gone and Keel can't tell whether her account is (it may have been deleted from
+     * another phone): this phone stops syncing and keeps everything (iOS `leaveWithoutAccount`). If
+     * the account still exists, its copy stays there until she signs in and deletes it. Without this,
+     * her only way out was Sign out, which erases the phone (P3c, third review).
+     */
+    suspend fun leaveWithoutAccount() = passes.withLock {
+        if (!mode().isSignedIn || !sessionLost.value) throw SyncError.Refused("her session is fine") // not-copy: error
+        leaveLocally()
     }
 
     /**

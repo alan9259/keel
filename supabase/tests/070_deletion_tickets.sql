@@ -26,6 +26,7 @@ declare
   mine text := encode(sha256('ticket-mine'::bytea), 'hex');
   theirs text := encode(sha256('ticket-theirs'::bytea), 'hex');
   stale text := encode(sha256('ticket-stale'::bytea), 'hex');
+  gone_long_ago text := encode(sha256('ticket-gone-long-ago'::bytea), 'hex');
 begin
   set local role service_role;
   return next is(public.deletion_status(mine), 'unknown', 'a ticket no request brought is unknown');
@@ -40,10 +41,12 @@ begin
   return next is(public.deletion_status(theirs), 'not_deleted', 'another account''s ticket is its own');
   reset role;
   insert into private.account_deletions (ticket_hash, account_id, requested_at) values (stale, other, now() - interval '31 days');
+  insert into private.account_deletions (ticket_hash, account_id, requested_at) values (gone_long_ago, her, now() - interval '400 days');
   set local role service_role;
-  return next is(public.deletion_status(stale), 'unknown', 'a ticket older than 30 days is gone');
+  return next is(public.deletion_status(stale), 'unknown', 'a failed request''s ticket goes after 30 days');
+  return next is(public.deletion_status(gone_long_ago), 'deleted', 'a deleted account''s ticket is kept, however long she was away');
   reset role;
-  return next is((select count(*) from private.account_deletions where account_id = her), 1::bigint,
+  return next is((select count(*) from private.account_deletions where account_id = her), 2::bigint,
                  'only a hash and the account id are kept');
 end $$;
 

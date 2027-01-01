@@ -19,6 +19,7 @@ import io.github.jan.supabase.auth.MemorySessionManager
 import io.github.jan.supabase.auth.SessionManager
 import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.exception.AuthRestException
 import io.github.jan.supabase.auth.exception.AuthWeakPasswordException
 import io.github.jan.supabase.auth.status.SessionStatus
 import io.github.jan.supabase.auth.user.UserSession
@@ -69,6 +70,10 @@ class SupabaseBackend(
             // Never tied to the app being on screen: with the SDK's lifecycle hooks the session reads
             // as gone whenever Keel is in the background, where the sync jobs run (P3c review).
             enableLifecycleCallbacks = false
+            // Renewing is validSession's alone: the SDK's own refresh forgets the session on any
+            // refusal outside its few "network" statuses (a rate limit included), and she'd read as
+            // signed out for a busy server (P3c, third review).
+            alwaysAutoRefresh = false
             if (sessionManager != null) {
                 // Nothing kept on the phone: the session and the sign-in code verifier in memory.
                 this.sessionManager = sessionManager
@@ -119,8 +124,10 @@ class SupabaseBackend(
         } catch (e: CancellationException) {
             throw e
         } catch (e: RestException) {
-            if (isOffline(e.statusCode)) throw SyncError.Offline()
-            client.auth.clearSession()   // the server refused it: that session is over
+            // Only Auth's own refusal (it names an error) ends the session; a server error, a rate
+            // limit or a gateway's page is no answer.
+            if (isOffline(e.statusCode) || e !is AuthRestException) throw SyncError.Offline()
+            client.auth.clearSession()
             throw SyncError.SignedOut()
         } catch (e: Exception) {
             throw SyncError.Offline()
@@ -199,6 +206,9 @@ class SupabaseSyncProvider(
         result.decodeList<JsonObject>().map(JsonValue::row)
 
     override suspend fun config(): SyncConfig = asSync {
+        // Her session first: with a token that expired the SDK renews inside the request, and a
+        // failure there says nothing about why (P3c, third review).
+        account()
         val row = client.from("app_config").select(Columns.list("sync_enabled", "min_app_version")).decodeSingle<JsonObject>()
         SyncConfig(
             syncEnabled = row["sync_enabled"]?.jsonPrimitive?.content == "true",

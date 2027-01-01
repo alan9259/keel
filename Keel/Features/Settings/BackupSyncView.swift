@@ -59,9 +59,14 @@ struct BackupSyncView: View {
                 .font(KeelFont.body).foregroundStyle(theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             KeelPrimaryButton("Back up and sync") {
+                message = nil
                 env.sync.chooseToSync()
             }
             .padding(.top, Spacing.xs)
+            if let message {
+                Text(message).font(KeelFont.caption).foregroundStyle(theme.attention)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -135,8 +140,8 @@ struct BackupSyncView: View {
 
     private func accountMessage(_ error: Error, signingIn: Bool) -> String {
         switch error {
-        case SyncError.offline: "Keel couldn't reach the server. Check your connection and try again."
-        case SyncError.weakPassword: "Choose a longer password, then try again."
+        case SyncError.offline: "Keel couldn't reach the server. Check your connection, or try again in a moment."
+        case SyncError.weakPassword: "Choose a stronger password, then try again."
         default: signingIn
             ? "That email and password don't match an account, or the address isn't confirmed yet."
             : "Keel couldn't make your account just now. Try again in a moment."
@@ -175,7 +180,9 @@ struct BackupSyncView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if env.sync.deletionPending {
-                EmptyView()   // passes wait; Stop syncing or Delete account below asks again
+                // Passes wait; Stop syncing or Delete account below asks again, or she keeps it.
+                KeelSecondaryButton("Keep my account") { keepAccount() }
+                    .disabled(leaving)
             } else if env.sync.needsSignIn {
                 VStack(alignment: .leading, spacing: 16) {
                     KeelTextField(label: "Email", placeholder: "you@example.com", text: $email,
@@ -258,7 +265,7 @@ struct BackupSyncView: View {
     }
 
     private var statusDetail: String {
-        if env.sync.deletionPending { return "Keel hasn't heard back from the server yet. Try again when you're connected." }
+        if env.sync.deletionPending { return "Keel hasn't heard back from the server yet. When you're connected, try again below, or keep your account." }
         if env.sync.needsSignIn { return "Keel can't reach your account until you sign in again. Your entries are safe on this phone." }
         switch env.sync.mode {
         case .paused:
@@ -273,6 +280,12 @@ struct BackupSyncView: View {
 
     private func alert(for question: Question) -> Alert {
         switch question {
+        case .stopSyncing where env.sync.needsSignIn && !env.sync.deletionPending:
+            // Her session is gone and her account may be too: stop here, keeping everything.
+            return Alert(title: Text("Stop syncing?"),
+                         message: Text("Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it."),
+                         primaryButton: .destructive(Text("Stop syncing")) { leave { try env.sync.leaveWithoutAccount() } },
+                         secondaryButton: .cancel())
         case .stopSyncing:
             return Alert(title: Text("Stop syncing?"),
                          message: Text("This deletes your Keel account and the copy in it. Everything stays on this phone."),
@@ -306,9 +319,26 @@ struct BackupSyncView: View {
             } catch SyncError.offline {
                 message = "Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected."
             } catch SyncError.signedOut {
-                message = "Sign in again first. Nothing has been deleted."
+                message = "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
             } catch {
                 message = "Nothing was deleted. Try again in a moment."
+            }
+        }
+    }
+
+    /// "Keep my account": the server says whether the deletion happened.
+    private func keepAccount() {
+        guard !leaving else { return }
+        leaving = true
+        Task {
+            defer { leaving = false }
+            do {
+                message = try await env.sync.keepAccount()
+                    ? "Your account had already been deleted. Everything stays on this phone."
+                    : "Your account is kept, and backing up starts again."
+                env.requestSync()
+            } catch {
+                message = "Keel couldn't reach the server. Check your connection, or try again in a moment."
             }
         }
     }

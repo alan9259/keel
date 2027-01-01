@@ -103,6 +103,46 @@ class SupabaseProviderOfflineTests {
         assertFalse("nothing was sent with a stale token", "/functions/v1/delete-account" in paths)
     }
 
+    /**
+     * As in the app: a session left to the client's own settings (it used to renew in the background
+     * and forget the session on a rate limit, so she read as signed out). The third review's finding.
+     */
+    private suspend fun backendLikeTheApp(expired: Boolean): SupabaseBackend {
+        val backend = SupabaseBackend.inMemory(url, "sb_publishable_offline-test")
+        backend.ready()
+        val now = Clock.System.now()
+        backend.client.auth.importSession(
+            UserSession(
+                accessToken = "test-access-token", refreshToken = "test-refresh-token", expiresIn = 3600, tokenType = "bearer",
+                user = UserInfo(aud = "authenticated", id = account),
+                expiresAt = if (expired) now - 60.seconds else now + 3600.seconds,
+            ),
+        )
+        return backend
+    }
+
+    @Test fun aRateLimitWhileRenewingIsOffline() = runBlocking {
+        answer = { uri -> if (uri.path.endsWith("/token")) 429 to """{"code":"over_request_rate_limit","msg":"Too many requests"}""" else 200 to "[]" }
+        val backend = backendLikeTheApp(expired = true)
+        kotlinx.coroutines.delay(300)   // time for a background renewal, if the client made one
+        assertTrue(failure { SupabaseSyncProvider(backend, account).counts() } is SyncError.Offline)
+        assertEquals("the session is kept", account, backend.accountId)
+    }
+
+    /** A gateway's page while renewing isn't Auth's answer: offline. */
+    @Test fun aGatewayPageWhileRenewingIsOffline() = runBlocking {
+        answer = { uri -> if (uri.path.endsWith("/token")) 403 to "<html>blocked</html>" else 200 to "[]" }
+        assertTrue(failure { SupabaseSyncProvider(backend(expired = true), account).counts() } is SyncError.Offline)
+    }
+
+    /** The pass's first request, the kill switch, checks her session too (the third review's finding). */
+    @Test fun theConfigReadChecksHerSessionFirst() = runBlocking {
+        answer = { uri -> if (uri.path.endsWith("/token")) 503 to "{}" else 200 to """[{"sync_enabled":true,"min_app_version":"1.0.0"}]""" }
+        assertTrue(failure { SupabaseSyncProvider(backend(expired = true), account).config() } is SyncError.Offline)
+        answer = { uri -> if (uri.path.endsWith("/token")) 400 to refreshRefused else 200 to "[]" }
+        assertTrue(failure { SupabaseSyncProvider(backend(expired = true), account).config() } is SyncError.SignedOut)
+    }
+
     @Test fun noConnectionWhileRenewingIsOffline() = runBlocking {
         val provider = SupabaseSyncProvider(backend(expired = true, url = "http://127.0.0.1:9"), account)
         assertTrue(failure { provider.counts() } is SyncError.Offline)

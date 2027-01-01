@@ -84,6 +84,7 @@ import com.therecalibrationyears.keel.settings.BackupActions
 import com.therecalibrationyears.keel.settings.BackupSyncActions
 import com.therecalibrationyears.keel.settings.BackupSyncMode
 import com.therecalibrationyears.keel.settings.BackupSyncStatus
+import com.therecalibrationyears.keel.settings.KeepOutcome
 import com.therecalibrationyears.keel.settings.LeaveOutcome
 import com.therecalibrationyears.keel.sync.AccountProvider
 import com.therecalibrationyears.keel.sync.SignUpResult
@@ -329,6 +330,20 @@ class KeelAppController(
         override suspend fun unsentCount() = engine.unsentCount()
 
         override suspend fun stopSyncing(): LeaveOutcome = leaving { engine.stopSyncing() }
+
+        override suspend fun stopSyncingHere(): LeaveOutcome = leaving { engine.leaveWithoutAccount() }
+
+        override suspend fun keepAccount(): KeepOutcome = scope.async {
+            try {
+                val left = engine.keepAccount()
+                requestSync()
+                if (left) KeepOutcome.ALREADY_DELETED else KeepOutcome.KEPT
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                KeepOutcome.OFFLINE
+            }
+        }.await()
 
         override fun signOut() {
             scope.launch {

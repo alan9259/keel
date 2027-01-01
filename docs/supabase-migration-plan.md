@@ -1878,6 +1878,40 @@ Confirm email checked 31 Dec; outcome below)**
   - Tests: iOS 625 in both modes, Android 1053 (lint clean) and 125 fake-attached; against dev, iOS
     28 and Android 25 scenarios (plus its 15 offline provider tests) pass, including asking twice and
     a lost reply settled by the ticket. Dev left with no test accounts, no rows, the switch off.
+- **Third review (of 91b080b, 1 Jan 2027):** deletion is safe in the direction that matters (only
+  a 2xx from `delete-account` or "deleted" from `deletion-status` erases or leaves); the findings
+  were ways she could be stuck. Fixed, each with a test seen failing first where one can be written:
+  1. Her account deleted from another phone (or her session revoked) left this phone unable to sign
+     in or prove anything, and "Nothing has been deleted" was false; her only exit, Sign out, erased
+     the phone. Now, when her session is gone, Stop syncing stops on this phone and keeps
+     everything (`leaveWithoutAccount`), saying it can't delete the account and that the account, if
+     it's still there, keeps its copy until she signs in and deletes it. The false line is gone.
+     A decision for the owner to confirm: this is a third way to leave (D5, D10, D14), offered only
+     when Keel can't reach her account.
+  2. `delete-account` version 4: "nothing deleted" (409) only for Auth's own refusal; after no
+     answer or a server error it looks the account up (gone: deleted; there: nothing deleted;
+     still unknown: 503, the phone keeps its ticket).
+  3. Tickets of deleted accounts are kept (migration `20270101034132`); only failed requests'
+     tickets go after 30 days. A phone back after months still hears "deleted".
+  4. "Keep my account" while a deletion isn't settled: the server says whether it happened; if not,
+     the ticket goes and backups start again; if so, this phone leaves sync keeping everything.
+  5. A `deletion-status` failure that isn't an answer (the function missing, a garbled reply) is
+     offline, never "the server said no".
+  6. Android: the SDK's own background renewal is off (it forgot the session on a rate limit), and
+     only Auth's own refusal (it names an error) ends a session; a gateway's page is offline, on
+     iOS too. The pass's first request (the kill switch) checks her session first.
+  7. Copy: "Choose a stronger password" (Auth's reasons aren't only length); "Check your connection,
+     or try again in a moment" (a busy server isn't her connection); the pending state says to try
+     again below, or keep the account.
+  8. iOS: erasing everything stops a pass under way and drops what the engine cached
+     (`forgetEverything`). Android erases inside the engine's own lock or restarts Keel.
+  9. Tests: the erase-while-connecting test skips rather than passes in the fake-attached run; the
+     stub answers as Auth does today (`X-Supabase-Api-Version`, the error in `code`).
+  - Not changed: a deleted account's unexpired token can still send new tickets for up to an hour;
+    recording them is what lets a retried request with a new ticket hear "deleted".
+  - Tests: iOS 632 in both modes, Android 1064 (lint clean) and 125 fake-attached, pgTAP 48;
+    against dev, iOS 28 and Android 25 scenarios (plus 18 offline provider tests), and P4's script
+    passes both ways again. Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

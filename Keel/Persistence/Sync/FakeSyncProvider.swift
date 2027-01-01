@@ -17,6 +17,10 @@ final class FakeSyncProvider: SyncProvider {
     var afterDeleteAccount: (() throws -> Void)?
     /// The server records the ticket, fails to delete, and says so (`delete-account`'s 409).
     var refuseDeletion = false
+    /// The server records the ticket, fails to delete, and the reply is lost.
+    var loseReplyAfterRecording = false
+    /// `deletion-status` fails without an answer (the function missing, a garbled reply).
+    var statusFails = false
     /// Requests that may still succeed; the next one fails, and every one after (S2).
     var requestsLeft: Int?
     /// Runs while a push is on its way, after the server has stored it (S4: an edit made then).
@@ -100,9 +104,9 @@ final class FakeSyncProvider: SyncProvider {
 
     func deleteAccount(ticket: String) async throws {
         try request("delete account")
-        if refuseDeletion {
+        if refuseDeletion || loseReplyAfterRecording {
             server.recordTicketOnly(ticket, for: account)
-            throw SyncError.refused("not_deleted")
+            throw loseReplyAfterRecording ? SyncError.offline : SyncError.refused("not_deleted")
         }
         server.deleteAccount(account, ticket: ticket)
         try afterDeleteAccount?()
@@ -111,6 +115,7 @@ final class FakeSyncProvider: SyncProvider {
     /// No session needed, so only the connection matters.
     func deletionStatus(ticket: String) async throws -> DeletionStatus {
         if offline { throw SyncError.offline }
+        if statusFails { throw SyncError.refused("deletion-status: 404") }
         requests.append("deletion status")
         return server.deletionStatus(ticket: ticket)
     }

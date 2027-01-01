@@ -79,8 +79,11 @@ func sessionError(_ error: Error) -> Error {
     switch auth {
     case .sessionMissing:
         return SyncError.signedOut
-    case .api(_, _, _, let response):
-        return syncError(status: response.statusCode) == .offline ? SyncError.offline : SyncError.signedOut
+    case .api(_, let code, _, let response):
+        // Auth's own refusal is an answer; a reply it didn't write (a gateway's page, which the SDK
+        // can't read) isn't, and neither is a server error or a rate limit (P3c, third review).
+        if syncError(status: response.statusCode) == .offline || code == .unexpectedFailure { return SyncError.offline }
+        return SyncError.signedOut
     case .refreshDiscarded:
         return SyncError.offline   // signed out or replaced while renewing: ask again
     default:

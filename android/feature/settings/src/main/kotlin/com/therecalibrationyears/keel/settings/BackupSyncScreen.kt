@@ -99,6 +99,16 @@ enum class LeaveOutcome {
     REFUSED,
 }
 
+/** How "Keep my account" went. */
+enum class KeepOutcome {
+    /** Nothing was deleted: backups start again. */
+    KEPT,
+    /** The server had deleted it: this phone stopped syncing, keeping everything. */
+    ALREADY_DELETED,
+    /** No answer: nothing changed. */
+    OFFLINE,
+}
+
 /** What Back up and sync asks of the app (plan P3c; the iOS screen reads `AppEnvironment`). */
 interface BackupSyncActions {
     val status: Flow<BackupSyncStatus>
@@ -119,20 +129,29 @@ interface BackupSyncActions {
     fun signOut()
     /** Deletes her account, its copy and this phone's. */
     suspend fun deleteAccount(): LeaveOutcome
+    /** A deletion not settled: she keeps her account after all, if it's still there. */
+    suspend fun keepAccount(): KeepOutcome
+    /**
+     * Her session is gone and her account may be too: this phone stops syncing and keeps everything;
+     * the account, if it's still there, keeps its copy until she signs in and deletes it.
+     */
+    suspend fun stopSyncingHere(): LeaveOutcome
 }
 
 private enum class AccountForm { SIGN_IN, CREATE_ACCOUNT }
 
 private sealed interface Question {
     data object StopSyncing : Question
+    /** Her session is gone: stopping here keeps everything and can't delete the account. */
+    data object StopSyncingHere : Question
     data class SignOut(val warning: String?) : Question
     data object DeleteAccount : Question
 }
 
 private fun accountMessage(outcome: AccountOutcome, signingIn: Boolean): String? = when (outcome) {
     AccountOutcome.SignedIn, AccountOutcome.ConfirmEmail -> null
-    AccountOutcome.Offline -> "Keel couldn't reach the server. Check your connection and try again."
-    AccountOutcome.WeakPassword -> "Choose a longer password, then try again."
+    AccountOutcome.Offline -> "Keel couldn't reach the server. Check your connection, or try again in a moment."
+    AccountOutcome.WeakPassword -> "Choose a stronger password, then try again."
     AccountOutcome.DifferentAccount -> "That's a different account. Sign in with the one you back up to."
     AccountOutcome.Refused -> if (signingIn) {
         "That email and password don't match an account, or the address isn't confirmed yet."
@@ -207,8 +226,24 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                 message = when (work()) {
                     LeaveOutcome.DONE -> null
                     LeaveOutcome.OFFLINE -> "Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected."
-                    LeaveOutcome.SIGNED_OUT -> "Sign in again first. Nothing has been deleted."
+                    LeaveOutcome.SIGNED_OUT -> "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
                     LeaveOutcome.REFUSED -> "Nothing was deleted. Try again in a moment."
+                }
+            } finally {
+                leaving = false
+            }
+        }
+    }
+
+    fun keepAccount() {
+        if (leaving) return
+        leaving = true
+        scope.launch {
+            try {
+                message = when (actions.keepAccount()) {
+                    KeepOutcome.KEPT -> "Your account is kept, and backing up starts again."
+                    KeepOutcome.ALREADY_DELETED -> "Your account had already been deleted. Everything stays on this phone."
+                    KeepOutcome.OFFLINE -> "Keel couldn't reach the server. Check your connection, or try again in a moment."
                 }
             } finally {
                 leaving = false
@@ -219,7 +254,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
     KeelScreen(title = "Back up and sync", onBack = onBack) {
         val current = status ?: return@KeelScreen
         when (current.mode) {
-            BackupSyncMode.LOCAL_ONLY -> Intro { scope.launch { actions.chooseToSync() } }
+            BackupSyncMode.LOCAL_ONLY -> Intro(message) { message = null; scope.launch { actions.chooseToSync() } }
             BackupSyncMode.CONNECTING -> AccountSection(
                 confirmSent = confirmSent,
                 form = form,
@@ -244,8 +279,11 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     SignInAgainForm(email, password, working, onEmail = { email = it }, onPassword = { password = it }, onSubmit = ::signInAgain)
                 },
                 onBackUpNow = actions::backUpNow,
+                onKeepAccount = ::keepAccount,
                 onHealth = { on -> scope.launch { actions.setHealthUpload(on); actions.backUpNow() } },
-                onStopSyncing = { asking = Question.StopSyncing },
+                onStopSyncing = {
+                    asking = if (current.needsSignIn && !current.deletionPending) Question.StopSyncingHere else Question.StopSyncing
+                },
                 onSignOut = {
                     scope.launch {
                         val unsent = actions.unsentCount()
@@ -272,6 +310,12 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
             Question.StopSyncing -> Confirm(
                 "Stop syncing?", "This deletes your Keel account and the copy in it. Everything stays on this phone.", "Stop syncing", dismiss,
             ) { leave(actions::stopSyncing) }
+            Question.StopSyncingHere -> Confirm(
+                "Stop syncing?",
+                "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it.",
+                "Stop syncing",
+                dismiss,
+            ) { leave(actions::stopSyncingHere) }
             is Question.SignOut -> Confirm(
                 "Sign out?",
                 question.warning ?: "Your entries leave this phone. They're safe in your account, and come back when you sign in again.",
@@ -291,7 +335,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
 // Local-only
 
 @Composable
-private fun Intro(onStart: () -> Unit) {
+private fun Intro(message: String?, onStart: () -> Unit) {
     val theme = LocalKeelTheme.current
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text(
@@ -300,6 +344,7 @@ private fun Intro(onStart: () -> Unit) {
         )
         Text("They stay on this phone too, and you can stop at any time.", style = KeelFont.body, color = theme.muted)
         KeelPrimaryButton("Back up and sync", Modifier.padding(top = 4.dp), onClick = onStart)
+        message?.let { Text(it, style = KeelFont.caption, color = theme.attention) }
     }
 }
 
@@ -386,6 +431,7 @@ private fun SignedIn(
     leaving: Boolean,
     signInAgain: @Composable () -> Unit,
     onBackUpNow: () -> Unit,
+    onKeepAccount: () -> Unit,
     onHealth: (Boolean) -> Unit,
     onStopSyncing: () -> Unit,
     onSignOut: () -> Unit,
@@ -402,7 +448,7 @@ private fun SignedIn(
         else -> "Backing up your entries"
     }
     val detail = when {
-        status.deletionPending -> "Keel hasn't heard back from the server yet. Try again when you're connected."
+        status.deletionPending -> "Keel hasn't heard back from the server yet. When you're connected, try again below, or keep your account."
         status.needsSignIn -> "Keel can't reach your account until you sign in again. Your entries are safe on this phone."
         else -> modeDetail(status, formats)
     }
@@ -412,7 +458,8 @@ private fun SignedIn(
             Text(detail, style = KeelFont.body, color = theme.muted)
         }
         when {
-            status.deletionPending -> Unit   // passes wait; Stop syncing or Delete account below asks again
+            // Passes wait; Stop syncing or Delete account below asks again, or she keeps it.
+            status.deletionPending -> KeelSecondaryButton("Keep my account", onClick = onKeepAccount)
             status.needsSignIn -> signInAgain()
             else -> KeelSecondaryButton("Back up now", onClick = onBackUpNow)
         }

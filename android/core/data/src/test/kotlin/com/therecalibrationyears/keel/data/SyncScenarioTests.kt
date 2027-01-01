@@ -1247,6 +1247,101 @@ class SyncScenarioTests {
         assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
     }
 
+    // Found by the third review (1 Jan 2027)
+
+    /** Port of testALostReplyThenNotDeletedAsksHerToSignIn. */
+    @Test fun aLostReplyThenNotDeletedAsksHerToSignIn() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.loseReplyAfterRecording = true
+        runCatching { a.engine.stopSyncing() }
+        assertTrue(a.state().deletionPending)
+        a.provider.loseReplyAfterRecording = false
+        a.provider.signedOut = true
+        try {
+            a.engine.stopSyncing()
+            fail("not deleted")
+        } catch (e: SyncError.SignedOut) {
+        }
+        assertFalse(a.state().deletionPending)
+        assertTrue(a.state().needsSignIn)
+        assertEquals(SyncMode.SYNCING, a.engine.mode())
+    }
+
+    /** Port of testAStatusThatIsntAnAnswerKeepsTheTicket. */
+    @Test fun aStatusThatIsntAnAnswerKeepsTheTicket() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.offline = true
+        runCatching { a.engine.stopSyncing() }
+        a.provider.offline = false
+        a.provider.signedOut = true
+        a.provider.statusFails = true
+        try {
+            a.engine.stopSyncing()
+            fail("no answer")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue(a.state().deletionPending)
+    }
+
+    /** Port of testKeepingTheAccountResumesBackups. */
+    @Test fun keepingTheAccountResumesBackups() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.offline = true
+        runCatching { a.engine.stopSyncing() }
+        try {
+            a.engine.keepAccount()
+            fail("offline")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue("no answer changes nothing", a.state().deletionPending)
+        a.provider.offline = false
+        assertFalse(a.engine.keepAccount())
+        assertFalse(a.state().deletionPending)
+        assertNotNull(a.engine.syncNow())
+    }
+
+    /** Port of testKeepingAnAccountAlreadyDeletedLeavesKeepingEverything. */
+    @Test fun keepingAnAccountAlreadyDeletedLeavesKeepingEverything() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        a.sync()
+        a.provider.afterDeleteAccount = {
+            a.provider.afterDeleteAccount = null
+            throw SyncError.Offline()
+        }
+        runCatching { a.engine.deleteAccount { fail("nothing erased") } }
+        assertTrue(a.engine.keepAccount())
+        assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+        assertEquals(1, a.checkIns.all().size)
+    }
+
+    /** Port of testAPhoneThatCantReachItsAccountCanStopSyncingKeepingEverything (the review's finding). */
+    @Test fun aPhoneThatCantReachItsAccountCanStopSyncingKeepingEverything() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        a.sync()
+        try {
+            a.engine.leaveWithoutAccount()
+            fail("only when her session is gone")
+        } catch (e: SyncError.Refused) {
+        }
+        server.deleteAccount(account)   // from her other phone
+        a.provider.signedOut = true
+        a.sync()
+        assertTrue(a.state().needsSignIn)
+        a.engine.leaveWithoutAccount()
+        assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+        assertEquals(1, a.checkIns.all().size)
+    }
+
     /** Port of testStopSyncingThatNeverReachedTheServerIsNotTakenAsDone. */
     @Test fun stopSyncingThatNeverReachedTheServerIsNotTakenAsDone() = runBlocking {
         val a = phone()

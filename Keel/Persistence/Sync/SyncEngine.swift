@@ -229,8 +229,8 @@ final class SyncEngine {
             try await provider.deleteAccount(ticket: ticket)
         } catch SyncError.signedOut {
             // No session to ask with. If an earlier request with this ticket may have arrived, ask
-            // whether its account is gone; offline, that throws and the ticket stays.
-            if earlier != nil, try await provider.deletionStatus(ticket: ticket) == .deleted { return }
+            // whether its account is gone; no answer throws offline and the ticket stays.
+            if earlier != nil, try await askAbout(ticket, provider) == .deleted { return }
             forgetDeletion()
             needsSignIn = true
             throw SyncError.signedOut
@@ -247,6 +247,51 @@ final class SyncEngine {
     private func forgetDeletion() {
         state.deletionTicket = nil
         try? context.save()
+        refresh()
+    }
+
+    /// The server's answer about a ticket. Anything but an answer (no connection, the function
+    /// missing, a garbled reply) is offline: the outcome is still unknown (P3c, third review).
+    private func askAbout(_ ticket: String, _ provider: SyncProvider) async throws -> DeletionStatus {
+        do { return try await provider.deletionStatus(ticket: ticket) } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw SyncError.offline
+        }
+    }
+
+    /// She changed her mind about a deletion that hasn't been settled ("Keep my account"). The
+    /// server says whether it happened: if it didn't, the ticket goes and backups start again
+    /// (false); if it did, there's no account to keep, and this phone leaves sync keeping
+    /// everything (true). No answer throws offline and changes nothing.
+    @discardableResult
+    func keepAccount() async throws -> Bool {
+        guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { return false }
+        let provider = try signedInProvider()
+        if try await askAbout(ticket, provider) == .deleted {
+            leaveLocally()
+            return true
+        }
+        forgetDeletion()
+        return false
+    }
+
+    /// Her session is gone and Keel can't tell whether her account is (it may have been deleted
+    /// from another phone): this phone stops syncing and keeps everything. If the account still
+    /// exists, its copy stays there until she signs in and deletes it. Without this, her only way
+    /// out was Sign out, which erases the phone (P3c, third review).
+    func leaveWithoutAccount() throws {
+        guard mode.isSignedIn, needsSignIn else { throw SyncError.refused("her session is fine") }
+        leaveLocally()
+    }
+
+    /// Everything on this phone was erased behind the engine's back (Delete all my data, or the
+    /// erase step of signing out): nothing of a pass under way may be applied, and nothing cached
+    /// is kept.
+    func forgetEverything() {
+        generation += 1
+        provider = nil
+        needsSignIn = false
         refresh()
     }
 
