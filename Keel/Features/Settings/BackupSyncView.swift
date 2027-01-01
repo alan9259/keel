@@ -229,8 +229,8 @@ struct BackupSyncView: View {
                 Text(message).font(KeelFont.caption).foregroundStyle(theme.attention)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if env.sync.isLeaving && message == nil {
-                // Under way, perhaps started before she left the screen and came back (Android the same).
+            if env.sync.isLeaving && !leaving {
+                // Started before she left the screen and came back (Android the same).
                 Text("Keel is still working on that.").font(KeelFont.caption).foregroundStyle(theme.muted)
             }
 
@@ -343,6 +343,7 @@ struct BackupSyncView: View {
         guard !leaving else { return }
         leaving = true
         offerStopHere = false
+        message = nil
         Task {
             defer { leaving = false }
             do {
@@ -369,6 +370,7 @@ struct BackupSyncView: View {
     private func keepAccount() {
         guard !leaving else { return }
         leaving = true
+        message = nil
         Task {
             defer { leaving = false }
             do {

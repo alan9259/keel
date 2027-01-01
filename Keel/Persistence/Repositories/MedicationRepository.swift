@@ -335,17 +335,19 @@ struct MedicationRepository: MedicationRepositoring {
                 // When it came due today (the day's start for a dose with no set time).
                 let due = slot.hour.flatMap { cal.date(bySettingHour: $0, minute: slot.minute ?? 0, second: 0, of: now) }
                     ?? cal.startOfDay(for: now)
-                // One she unticked after it came due (here, or on another phone and pulled) stays
-                // unticked: its removed record is under today's id. One removed before its time came
-                // (the dose moved later, a time zone west) logs when due, as its reminder says.
+                // One she unticked today (here, or on another phone and pulled) stays unticked: its
+                // removed record is under today's id. Unless she then moved the dose later (the
+                // medicine edited since, and the dose now due after her untick): then it logs when due,
+                // as its reminder says. A time zone west alone changes nothing (eighth review).
                 let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: id)
-                if let removed = NaturalKeys.medicationLog(key, in: context)?.deletedAt, removed >= due { continue }
+                if let removed = NaturalKeys.medicationLog(key, in: context)?.deletedAt,
+                   removed >= due || med.updatedAt <= removed { continue }
                 setTaken(med, on: now, slot: id, taken: true)
                 // Stamped with when it came due, not when this phone noticed: her untick, always
                 // after that, wins on every phone, even one that logs it before it pulls her untick
                 // (seventh review).
                 if let row = NaturalKeys.medicationLog(key, in: context) {
-                    if row.updatedAt > due { row.updatedAt = due }
+                    row.updatedAt = due   // due is never after `now`: it logs only once due
                     if row.createdAt > due { row.createdAt = due }
                 }
                 logged.append((med.id, id))

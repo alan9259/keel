@@ -148,9 +148,10 @@ final class MedicationRepositoryTests: XCTestCase {
         XCTAssertEqual(row.updatedAt, cal.date(bySettingHour: 1, minute: 0, second: 0, of: now))
     }
 
-    /// A dose removed before it came due (moved later that day, or a time zone west) logs when due,
-    /// as its reminder says: only an untick after it came due stays (seventh review).
-    func testADoseRemovedBeforeItCameDueLogsWhenDue() {
+    /// A dose she unticked and then moved later the same day (the medicine edited since, the dose
+    /// now due after her untick) logs when due, as its reminder says; without the edit it stays
+    /// unticked (seventh and eighth reviews).
+    func testADoseMovedLaterAfterHerUntickLogsWhenDue() {
         let med = makeMed(hour: 1, autoLog: true)
         let cal = Calendar.current
         let now = cal.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
@@ -158,8 +159,33 @@ final class MedicationRepositoryTests: XCTestCase {
         repo.setTaken(med, on: now, slot: logged[0].slot, taken: false)
         let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: logged[0].slot)
         NaturalKeys.medicationLog(key, in: context)?.deletedAt = cal.date(bySettingHour: 0, minute: 30, second: 0, of: now)
+        med.updatedAt = cal.date(bySettingHour: 0, minute: 10, second: 0, of: now)!   // not edited since
+        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 0, "before its due time, but not moved: it stays")
+        med.updatedAt = cal.date(bySettingHour: 0, minute: 45, second: 0, of: now)!   // moved after her untick
         XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 1)
         XCTAssertTrue(repo.isTaken(med, on: now, slot: logged[0].slot))
+    }
+
+    /// The eighth review's finding: flying west the same day made an untick she made after the dose
+    /// came due look like one before it, and the dose came back ticked (on every phone).
+    func testFlyingWestTheSameDayKeepsHerUntick() throws {
+        let zoneBefore = NSTimeZone.default
+        defer { NSTimeZone.default = zoneBefore }
+        NSTimeZone.default = TimeZone(identifier: "Australia/Sydney")!
+        let med = makeMed(hour: 9, autoLog: true)
+        med.updatedAt = Date(timeIntervalSince1970: 1_798_747_200)        // 31 Dec 2026 20:00Z
+        let inSydney = Date(timeIntervalSince1970: 1_798_755_000)         // 1 Jan 2027 09:10 AEDT
+        let logged = repo.autoLogTodaysDueDoses(now: inSydney)
+        XCTAssertEqual(logged.count, 1)
+        repo.setTaken(med, on: inSydney, slot: logged[0].slot, taken: false)
+        let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(inSydney), slot: logged[0].slot)
+        let removed = try XCTUnwrap(NaturalKeys.medicationLog(key, in: context))
+        removed.deletedAt = Date(timeIntervalSince1970: 1_798_756_200)   // 09:30 AEDT, after it came due
+        removed.updatedAt = removed.deletedAt!
+        NSTimeZone.default = TimeZone(identifier: "Australia/Perth")!
+        let inPerth = Date(timeIntervalSince1970: 1_798_779_600)          // 1 Jan 2027 13:00 AWST
+        XCTAssertEqual(NaturalKeys.dayKey(inPerth), NaturalKeys.dayKey(inSydney), "the same day")
+        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: inPerth).count, 0, "her untick stays")
     }
 
     func testAutoLogSkipsAFutureDoseToday() {

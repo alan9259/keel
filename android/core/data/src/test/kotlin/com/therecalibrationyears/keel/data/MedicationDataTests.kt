@@ -16,6 +16,8 @@ import java.io.File
 import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import com.therecalibrationyears.keel.domain.KeelClock
 import java.time.ZoneOffset
 import com.therecalibrationyears.keel.domain.NaturalKeys
 import kotlinx.coroutines.flow.first
@@ -156,12 +158,60 @@ class MedicationRepositoryTests {
         val med = makeMed(hour = 1, autoLog = true)
         val slot = repo.autoLogTodaysDueDoses().single().slot
         repo.setTaken(med, today, slot, taken = false)   // unticked at 10:00
+        clock.advanceSeconds(60)
         val moved = med.toDraft(ZoneOffset.UTC).let { d ->
             d.copy(schedule = d.schedule.copy(slots = d.schedule.slots.map { it.copy(hour = 21) }))
         }
         repo.update(med.id, moved)                         // the same dose, now at 21:00
         clock.instant = Instant.parse("2026-08-12T21:30:00Z")
         assertEquals("due again, as its reminder says", 1, repo.autoLogTodaysDueDoses().size)
+    }
+
+    /** Port of testFlyingWestTheSameDayKeepsHerUntick (the eighth review's finding). */
+    @Test fun flyingWestTheSameDayKeepsHerUntick() = runBlocking {
+        val travelling = object : KeelClock {
+            var instant: Instant = Instant.parse("2026-12-31T22:10:00Z")   // 1 Jan 09:10 in Sydney
+            var zone: ZoneId = ZoneId.of("Australia/Sydney")
+            override fun now() = instant
+            override fun zone() = zone
+        }
+        val here = MedicationRepository(db.medications(), { "test-owner" }, travelling, { Words })
+        val med = here.add(
+            TreatmentDraft(
+                name = "Estradiol gel", kind = TreatmentKind.SUPPLEMENT, autoLogDoses = true,
+                schedule = DoseSchedule(slots = listOf(DoseSlot(weekdays = (1..7).toSet(), hour = 9))),
+            ),
+        )
+        val day = LocalDate.of(2027, 1, 1)
+        val slot = here.autoLogTodaysDueDoses().single().slot
+        travelling.instant = Instant.parse("2026-12-31T22:30:00Z")        // 09:30, after it came due
+        here.setTaken(med, day, slot, taken = false)
+        travelling.zone = ZoneId.of("Australia/Perth")
+        travelling.instant = Instant.parse("2027-01-01T05:00:00Z")        // 1 Jan 13:00 in Perth
+        assertEquals("her untick stays", 0, here.autoLogTodaysDueDoses().size)
+        assertFalse(here.isTaken(med, day, slot))
+    }
+
+    /**
+     * A dose at a time the clocks skip (02:30 on the morning they go forward in Sydney) came due when
+     * they jumped, 03:00, as iOS reckons it: stamped then, not at whatever time it was logged (eighth
+     * review).
+     */
+    @Test fun aDoseInTheSkippedHourIsDueWhenTheClocksJump() = runBlocking {
+        val sydney = object : KeelClock {
+            override fun now() = Instant.parse("2026-10-03T16:05:00Z")      // 4 Oct 03:05 AEDT
+            override fun zone(): ZoneId = ZoneId.of("Australia/Sydney")
+        }
+        val here = MedicationRepository(db.medications(), { "test-owner" }, sydney, { Words })
+        val med = here.add(
+            TreatmentDraft(
+                name = "Estradiol gel", kind = TreatmentKind.SUPPLEMENT, autoLogDoses = true,
+                schedule = DoseSchedule(slots = listOf(DoseSlot(weekdays = (1..7).toSet(), hour = 2, minute = 30))),
+            ),
+        )
+        val slot = here.autoLogTodaysDueDoses().single().slot
+        val row = db.medications().logById(NaturalKeys.medicationLogId(med.id, LocalDate.of(2026, 10, 4), slot))!!
+        assertEquals(Instant.parse("2026-10-03T16:00:00Z"), row.updatedAt)
     }
 
     @Test fun autoLogSkipsAFutureDoseToday() = runBlocking {

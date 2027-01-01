@@ -191,15 +191,14 @@ class MedicationRepository(
             val taken = loggedSlots(m, today).toSet()
             val schedule = m.schedule(zone)
             // When each dose came due today (the day's start for a dose with no set time).
-            val due = schedule.slots.associate { s ->
-                s.id to (s.hour?.let { today.atTime(it, s.minute ?: 0).atZone(zone).toInstant() } ?: EntryDays.start(today, zone))
-            }
-            // One she unticked after it came due (here, or on another phone and pulled) stays unticked:
-            // its removed record is under today's id. One removed before its time came (the dose moved
-            // later, a time zone west) logs when due, as its reminder says (iOS the same).
+            val due = schedule.slots.associate { s -> s.id to (s.hour?.let { dueAt(today, it, s.minute ?: 0, zone) } ?: EntryDays.start(today, zone)) }
+            // One she unticked today (here, or on another phone and pulled) stays unticked: its removed
+            // record is under today's id. Unless she then moved the dose later (the medicine edited
+            // since, and the dose now due after her untick): then it logs when due, as its reminder
+            // says. A time zone west alone changes nothing (eighth review; iOS the same).
             val unticked = schedule.slots.map { it.id }.filter { id ->
                 val removed = dao.logById(NaturalKeys.medicationLogId(m.id, today, id))?.deletedAt
-                removed != null && removed >= due.getValue(id)
+                removed != null && (removed >= due.getValue(id) || m.updatedAt <= removed)
             }.toSet()
             val slots = MedicationSchedules.autoLogSlots(schedule, here) { it in taken || it in unticked }
             slots.forEach { slot ->
@@ -230,6 +229,15 @@ class MedicationRepository(
      * Records taken or not for one dose (or the whole day when [slot] is null). Unticking
      * removes the record (soft delete), so it's no longer on the log (iOS `setTaken`).
      */
+    /**
+     * When a dose at [hour]:[minute] came due on [day] where the phone is. In the hour skipped when
+     * clocks go forward, the moment they jump (as iOS's `date(bySettingHour:)`), not an hour later.
+     */
+    private fun dueAt(day: LocalDate, hour: Int, minute: Int, zone: ZoneId): Instant {
+        val wall = day.atTime(hour, minute)
+        return zone.rules.getTransition(wall)?.takeIf { it.isGap }?.instant ?: wall.atZone(zone).toInstant()
+    }
+
     suspend fun setTaken(
         medication: MedicationEntity,
         day: LocalDate,

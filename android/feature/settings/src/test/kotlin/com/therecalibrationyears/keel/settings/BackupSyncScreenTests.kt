@@ -345,9 +345,11 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("Delete account").performScrollTo().performClick()
         compose.waitForIdle()
         compose.onNode(hasText("Delete account") and hasAnyAncestor(isDialog())).assertDoesNotExist()
-        actions.status.value = actions.status.value.copy(mode = BackupSyncMode.LOCAL_ONLY, leaving = false)
+        actions.status.value = actions.status.value.copy(leaving = false)   // done, still signed in
         compose.waitForIdle()
         compose.onNodeWithText("Keel is still working on that.").assertDoesNotExist()
+        compose.onNodeWithText("Delete account").performScrollTo().performClick()
+        dialogButton("Delete account").assertExists()
     }
 
     /** The offer to stop on this phone survives a rotation (the state is null for a moment after). */

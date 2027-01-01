@@ -242,6 +242,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
         if (leaving) return
         leaving = true
         offerStopHere = false
+        message = null
         scope.launch {
             try {
                 val outcome = work()
@@ -267,6 +268,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
     fun keepAccount() {
         if (leaving) return
         leaving = true
+        message = null
         scope.launch {
             try {
                 message = when (actions.keepAccount()) {
@@ -310,7 +312,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                 },
             )
             else -> SignedIn(
-                current, actions.zone, message, leaving || current.leaving,
+                current, actions.zone, message, leaving || current.leaving, ownLeaving = leaving,
                 stopHere = if (offerStopHere && current.needsSignIn && !current.deletionPending) {
                     {
                         StopHereCard(current.healthDeletionQueued, leaving, onStop = { leave(work = actions::stopSyncingHere) }) { offerStopHere = false }
@@ -464,6 +466,7 @@ private fun SignedIn(
     zone: ZoneId,
     message: String?,
     leaving: Boolean,
+    ownLeaving: Boolean,
     stopHere: (@Composable () -> Unit)?,
     signInAgain: @Composable () -> Unit,
     onBackUpNow: () -> Unit,
@@ -499,7 +502,7 @@ private fun SignedIn(
             status.needsSignIn -> signInAgain()
             else -> KeelSecondaryButton("Back up now", onClick = onBackUpNow)
         }
-        HealthAndAccount(status, message, leaving, stopHere, onHealth, onStopSyncing, onSignOut, onDeleteAccount)
+        HealthAndAccount(status, message, leaving, ownLeaving, stopHere, onHealth, onStopSyncing, onSignOut, onDeleteAccount)
     }
 }
 
@@ -536,6 +539,8 @@ private fun HealthAndAccount(
     status: BackupSyncStatus,
     message: String?,
     leaving: Boolean,
+    /** This screen's own action is under way (not one started before she came back). */
+    ownLeaving: Boolean,
     stopHere: (@Composable () -> Unit)?,
     onHealth: (Boolean) -> Unit,
     onStopSyncing: () -> Unit,
@@ -560,8 +565,8 @@ private fun HealthAndAccount(
         }
 
         message?.let { Text(it, style = KeelFont.caption, color = theme.attention) }
-        // Started from this screen before she left it and came back (iOS the same).
-        if (status.leaving && message == null) Text("Keel is still working on that.", style = KeelFont.caption, color = theme.muted)
+        // Started before she left the screen and came back (iOS the same).
+        if (status.leaving && !ownLeaving) Text("Keel is still working on that.", style = KeelFont.caption, color = theme.muted)
 
         // As iOS: after the Health group and the message, before her account's rows.
         stopHere?.invoke()

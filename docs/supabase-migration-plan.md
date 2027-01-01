@@ -2009,6 +2009,20 @@ Confirm email checked 31 Dec; outcome below)**
   4. Android's card survives a rotation (the state is empty for a moment after).
   - Tests: iOS 642 in both modes, Android 1079 (lint clean) and 126 fake-attached; against dev, iOS
     28 and Android 25 scenarios, and the P4 script both ways (0 differences). Dev left clean.
+- **Eighth review (of 4dedaf9, 1 Jan 2027):** the due-time stamp is sound; the tombstone rule wasn't.
+  Fixed, each with a test seen failing first:
+  1. "Due" is reckoned where the phone is now, so flying west the same day made an untick she made
+     after the dose came due look like one before it, and the dose came back ticked on every phone.
+     Now an untick holds unless she then moved the dose later (the medicine edited since, and the dose
+     now due after her untick), which is the case the reminder's wording promises.
+  2. Android reckoned a dose at a time the clocks skip (02:30 as they go forward) as due an hour late;
+     it's the moment they jump now, as iOS reckons it.
+  3. iOS set the stamp only when it lowered the time, so it read the wall clock; it's set directly.
+  4. "Keel is still working on that." shows only for an action started before she came back to the
+     screen, and a retry clears the last message. The engines' leaving state is tested while an
+     action waits on the server and after it throws.
+  - Tests: iOS 643 in both modes, Android 1081 (lint clean) and 126 fake-attached; against dev, iOS
+    28 and Android 25 scenarios, and the P4 script both ways (0 differences). Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

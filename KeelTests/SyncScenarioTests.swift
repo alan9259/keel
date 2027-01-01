@@ -1388,12 +1388,17 @@ final class SyncScenarioTests: XCTestCase {
         a.signIn(account)
         await a.sync()
         var second: Error?
+        var leavingMeanwhile = false
         a.provider.duringDeleteAccount = { [unowned a] in
+            leavingMeanwhile = a.engine.isLeaving
             do { try await a.engine.keepAccount() } catch { second = error }
         }
         a.provider.loseReplyAfterRecording = true
+        XCTAssertFalse(a.engine.isLeaving)
         do { try await a.engine.stopSyncing() } catch {}
         XCTAssertEqual(second as? SyncError, .alreadyLeaving)
+        XCTAssertTrue(leavingMeanwhile, "a screen sees it's under way")
+        XCTAssertFalse(a.engine.isLeaving, "and that it's over, though it threw")
         XCTAssertTrue(a.engine.deletionPending, "the ticket of the request that may have arrived stays")
     }
 

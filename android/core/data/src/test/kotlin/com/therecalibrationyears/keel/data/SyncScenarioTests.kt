@@ -1374,12 +1374,17 @@ class SyncScenarioTests {
         a.signIn()
         a.sync()
         var second: Throwable? = null
+        var leavingMeanwhile = false
         a.provider.afterDeleteAccount = {
             a.provider.afterDeleteAccount = null
+            leavingMeanwhile = a.state().leaving
             // Bounded: queued behind the first (the old behaviour) it would wait for ever.
             second = runCatching { withTimeout(2_000) { a.engine.keepAccount() } }.exceptionOrNull()
         }
+        assertFalse(a.state().leaving)
         a.engine.stopSyncing()
+        assertTrue("a screen sees it's under way", leavingMeanwhile)
+        assertFalse("and that it's over", a.state().leaving)
         assertTrue("$second", second is SyncError.AlreadyLeaving)
         assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
     }
