@@ -112,7 +112,7 @@ class CompareTests(unittest.TestCase):
 
     def test_only_catalog_built_ins_may_be_extra(self):
         built_in = copy.deepcopy(self.row("symptoms", lambda r: not r["isCustom"]))
-        built_in.update(id="2031E307-6B2D-57CE-A285-CF82F7161F47", name="Trouble sleeping")
+        built_in.update(id="2031E307-6B2D-57CE-A285-CF82F7161F47", name="Trouble sleeping", categoryRaw="sleep", isArchived=False)
         self.export["symptoms"].append(built_in)
         self.assertEqual([], self.diff())
         twin = copy.deepcopy(built_in)
@@ -131,6 +131,24 @@ class CompareTests(unittest.TestCase):
         built_in.update(id="2031E307-6B2D-57CE-A285-CF82F7161F47", name="Trouble sleeping", isArchived=True)
         self.export["symptoms"].append(built_in)
         self.assertNotEqual([], self.diff(), "her choice about it would have had to travel")
+
+    def test_an_extra_built_in_moved_to_another_group_is_a_difference(self):
+        built_in = copy.deepcopy(self.row("symptoms", lambda r: not r["isCustom"]))
+        built_in.update(id="2031E307-6B2D-57CE-A285-CF82F7161F47", name="Trouble sleeping", isArchived=False, categoryRaw="mood")
+        self.export["symptoms"].append(built_in)
+        self.assertNotEqual([], self.diff(), "her move would have had to travel")
+        built_in["categoryRaw"] = "sleep"
+        self.assertEqual([], self.diff(), "in its catalog group it's untouched")
+
+    def test_agreeing_phones_may_not_lose_a_built_in_she_moved(self):
+        a = copy.deepcopy(self.golden)
+        b = copy.deepcopy(self.golden)
+        b["symptoms"] = [r for r in b["symptoms"] if r["name"] != "Palpitations"]   # moved to mood in the golden
+        self.assertNotEqual([], differences(a, b, agree=True))
+
+    def test_a_health_sample_id_must_be_the_goldens_or_a_natural_key(self):
+        self.export["healthSamples"][0]["id"] = "11111111-2222-4333-8444-555555555555"   # random, not name-based
+        self.assertNotEqual([], self.diff(pulled=False))
 
     def test_agreeing_phones_may_not_lose_a_built_in_she_changed(self):
         a = copy.deepcopy(self.golden)

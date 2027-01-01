@@ -1368,6 +1368,35 @@ class SyncScenarioTests {
         assertTrue("Keep my account doesn't forget a deletion that may still happen", a.state().deletionPending)
     }
 
+    /** Port of testASecondLeavingActionIsRefusedWhileTheFirstRuns (the sixth review: Android queued it). */
+    @Test fun aSecondLeavingActionIsRefusedWhileTheFirstRuns() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        var second: Throwable? = null
+        a.provider.afterDeleteAccount = {
+            a.provider.afterDeleteAccount = null
+            // Bounded: queued behind the first (the old behaviour) it would wait for ever.
+            second = runCatching { withTimeout(2_000) { a.engine.keepAccount() } }.exceptionOrNull()
+        }
+        a.engine.stopSyncing()
+        assertEquals("already leaving", (second as? SyncError.Refused)?.message)
+        assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+    }
+
+    /** Port of testKeepingWithNothingPendingMakesNoClaim. */
+    @Test fun keepingWithNothingPendingMakesNoClaim() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        try {
+            a.engine.keepAccount()
+            fail("nothing to keep")
+        } catch (e: SyncError.Refused) {
+            assertEquals("nothing pending", e.message)
+        }
+    }
+
     /** Port of testLeavingWithoutTheAccountWaitsForAPendingDeletion. */
     @Test fun leavingWithoutTheAccountWaitsForAPendingDeletion() = runBlocking {
         val a = phone()

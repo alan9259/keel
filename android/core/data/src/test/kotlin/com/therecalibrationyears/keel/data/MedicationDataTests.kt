@@ -130,6 +130,18 @@ class MedicationRepositoryTests {
         assertEquals("already-logged dose must not double-log", 0, repo.autoLogTodaysDueDoses().size)
     }
 
+    /** Port of testAutoLogLeavesADoseSheUntickedUnticked (the sixth P3c review's finding). */
+    @Test fun autoLogLeavesADoseSheUntickedUnticked() = runBlocking {
+        val med = makeMed(hour = 1, autoLog = true)
+        val logged = repo.autoLogTodaysDueDoses()
+        assertEquals(1, logged.size)
+        repo.setTaken(med, today, logged[0].slot, taken = false)   // she unticks it
+        assertEquals("back in Keel: it stays unticked", 0, repo.autoLogTodaysDueDoses().size)
+        assertFalse(repo.isTaken(med, today, logged[0].slot))
+        repo.setTaken(med, today, logged[0].slot, taken = true)    // she can still tick it herself
+        assertTrue(repo.isTaken(med, today, logged[0].slot))
+    }
+
     @Test fun autoLogSkipsAFutureDoseToday() = runBlocking {
         makeMed(hour = 23, autoLog = true)
         assertEquals(0, repo.autoLogTodaysDueDoses().size)

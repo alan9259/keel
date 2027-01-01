@@ -74,7 +74,8 @@ class MainActivity : FragmentActivity() {
         installSplashScreen().setKeepOnScreenCondition { !controller.isReady }
         super.onCreate(savedInstanceState)
         DebugHarness.apply(intent, firstCreation = savedInstanceState == null)
-        lifecycleScope.launch { DebugHarness.seed(container) }
+        // In the app's scope: a recreated activity mustn't cut the launch actions off part way.
+        container.appScope.launch(kotlinx.coroutines.Dispatchers.Main) { DebugHarness.seed(container) }
         if (savedInstanceState == null) handleReminderTap(intent)
         container.biometrics.attach(this)
         container.healthPermissions.attach(this)

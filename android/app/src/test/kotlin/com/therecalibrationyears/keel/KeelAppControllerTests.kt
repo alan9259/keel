@@ -1018,6 +1018,24 @@ class KeelAppControllerTests {
         assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.SignedIn, actions.signInAgain("her@example.com", "pw"))
     }
 
+    /** A deletion still running, and Keep my account with nothing pending, reach the screen as such. */
+    @Test fun aDeletionStillRunningReachesTheScreenAsSuch() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val app = launch(makeAccount = { FakeAccount() })
+        val actions = app.backupSyncActions!!
+        actions.chooseToSync()
+        actions.signIn("her@example.com", "pw")
+        app.syncNow()   // builds the provider
+        assertEquals(com.therecalibrationyears.keel.settings.KeepOutcome.NOTHING_PENDING, actions.keepAccount())
+        lastProvider!!.loseReplyAfterRecording = true
+        assertEquals(com.therecalibrationyears.keel.settings.LeaveOutcome.OFFLINE, actions.stopSyncing())
+        lastProvider!!.loseReplyAfterRecording = false
+        lastProvider!!.signedOut = true
+        lastProvider!!.statusPending = true
+        assertEquals(com.therecalibrationyears.keel.settings.LeaveOutcome.NOT_SETTLED, actions.stopSyncing())
+        assertEquals(com.therecalibrationyears.keel.settings.KeepOutcome.NOT_SETTLED, actions.keepAccount())
+    }
+
     /** Deleting the account with no connection deletes nothing, here or there, and says so. */
     @Test fun deletingTheAccountOfflineDeletesNothing() = runBlocking {
         org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)

@@ -293,7 +293,8 @@ final class SyncEngine {
     @discardableResult
     func keepAccount() async throws -> Bool {
         try await oneAtATime {
-            guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { return false }
+            // Nothing pending (another action settled it meanwhile): nothing to keep, and no claim.
+            guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { throw SyncError.refused("nothing pending") }
             let provider = try signedInProvider()
             if try await askAbout(ticket, provider) == .deleted {
                 leaveLocally()

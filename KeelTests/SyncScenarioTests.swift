@@ -1382,8 +1382,8 @@ final class SyncScenarioTests: XCTestCase {
     }
 
     /// One leaving action at a time: Keep my account while Stop syncing waits on the server is
-    /// refused, and the ticket the first one needs stays (fifth review).
-    func testASecondLeavingActionWaitsForTheFirst() async throws {
+    /// refused (not queued), and the ticket the first one needs stays (fifth review).
+    func testASecondLeavingActionIsRefusedWhileTheFirstRuns() async throws {
         let a = phone()
         a.signIn(account)
         await a.sync()
@@ -1395,6 +1395,17 @@ final class SyncScenarioTests: XCTestCase {
         do { try await a.engine.stopSyncing() } catch {}
         XCTAssertEqual(second as? SyncError, .refused("already leaving"))
         XCTAssertTrue(a.engine.deletionPending, "the ticket of the request that may have arrived stays")
+    }
+
+    /// Keep my account with nothing pending (settled meanwhile) makes no claim (sixth review).
+    func testKeepingWithNothingPendingMakesNoClaim() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        do {
+            try await a.engine.keepAccount()
+            XCTFail("nothing to keep")
+        } catch SyncError.refused(let why) where why == "nothing pending" {}
     }
 
     /// Leaving without the account waits while a deletion isn't settled.

@@ -70,7 +70,7 @@ private class FakeBackupSync(mode: BackupSyncMode = BackupSyncMode.LOCAL_ONLY) :
         when (keeps) {
             KeepOutcome.KEPT -> status.value = status.value.copy(deletionPending = false)
             KeepOutcome.ALREADY_DELETED -> status.value = status.value.copy(mode = BackupSyncMode.LOCAL_ONLY, deletionPending = false)
-            KeepOutcome.OFFLINE, KeepOutcome.NOT_SETTLED -> Unit
+            KeepOutcome.OFFLINE, KeepOutcome.NOT_SETTLED, KeepOutcome.ALREADY_LEAVING, KeepOutcome.NOTHING_PENDING -> Unit
         }
         return keeps
     }
@@ -228,7 +228,7 @@ class BackupSyncScreenTests {
         actions.status.value = actions.status.value.copy(deletionPending = true)
         show(actions)
         compose.onNodeWithText("Deleting your account").assertIsDisplayed()
-        compose.onNodeWithText("Keel hasn't heard back from the server yet. When you're connected, try again below, or keep your account.").assertIsDisplayed()
+        compose.onNodeWithText("Keel hasn't heard yet whether your account was deleted. Try again below, or keep your account.").assertIsDisplayed()
         compose.onNodeWithText("Back up now").assertDoesNotExist()
         compose.onNodeWithText("Sign out").performScrollTo().performClick()
         compose.onNodeWithText("Your account may already be deleted. If you sign out now, the entries on this phone are deleted too, and there may be no other copy.")
@@ -316,6 +316,30 @@ class BackupSyncScreenTests {
             .performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(listOf("stop", "stopHere"), actions.calls)
+    }
+
+    /** The offer to stop on this phone goes once her session is back (sixth review). */
+    @Test fun theOfferToStopHereGoesWhenHerSessionIsBack() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { leaves = LeaveOutcome.SIGNED_OUT }
+        actions.status.value = actions.status.value.copy(needsSignIn = true)
+        show(actions)
+        compose.onNodeWithText("Stop syncing").performScrollTo().performClick()
+        dialogButton("Stop syncing").performClick()
+        compose.onNodeWithText("Stop syncing on this phone?").performScrollTo().assertIsDisplayed()
+        actions.status.value = actions.status.value.copy(needsSignIn = false)   // signed in again
+        compose.waitForIdle()
+        actions.status.value = actions.status.value.copy(needsSignIn = true)    // lost again, later
+        compose.waitForIdle()
+        compose.onNodeWithText("Stop syncing on this phone?").assertDoesNotExist()
+    }
+
+    /** A second tap while one is under way says so, not that nothing was deleted. */
+    @Test fun aSecondTapWhileLeavingSaysKeelIsStillWorking() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { leaves = LeaveOutcome.ALREADY_LEAVING }
+        show(actions)
+        compose.onNodeWithText("Delete account").performScrollTo().performClick()
+        dialogButton("Delete account").performClick()
+        compose.onNodeWithText("Keel is still working on that.").performScrollTo().assertIsDisplayed()
     }
 
     /** Keeping the account while her session is lost says she signs in again, not that backups start. */

@@ -122,6 +122,20 @@ final class MedicationRepositoryTests: XCTestCase {
         XCTAssertEqual(second.count, 0, "already-logged dose must not double-log")
     }
 
+    /// A dose she unticked today stays unticked: coming back to Keel used to tick it again (found
+    /// by the sixth P3c review, 1 Jan 2027).
+    func testAutoLogLeavesADoseSheUntickedUnticked() {
+        let med = makeMed(hour: 1, autoLog: true)
+        let now = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
+        let logged = repo.autoLogTodaysDueDoses(now: now)
+        XCTAssertEqual(logged.count, 1)
+        repo.setTaken(med, on: now, slot: logged[0].slot, taken: false)   // she unticks it
+        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 0, "back in Keel: it stays unticked")
+        XCTAssertFalse(repo.isTaken(med, on: now, slot: logged[0].slot))
+        repo.setTaken(med, on: now, slot: logged[0].slot, taken: true)    // she can still tick it herself
+        XCTAssertTrue(repo.isTaken(med, on: now, slot: logged[0].slot))
+    }
+
     func testAutoLogSkipsAFutureDoseToday() {
         // Dose at 23:00; "now" at 10:00 → not due yet today, so nothing is logged.
         // (Regression: a `[String?]` compactMap kept the ternary's nil as an

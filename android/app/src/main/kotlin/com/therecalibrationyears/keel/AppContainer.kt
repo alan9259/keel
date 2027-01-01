@@ -62,7 +62,8 @@ class AppContainer(
     /** Imported health readings, kept apart from her records (plan §1.4). */
     private val healthDatabase: HealthDatabase,
 ) {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /** Internal so the debug harness's launch actions outlive the activity that started them. */
+    internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val clock: KeelClock = KeelClock.System
 
     internal val identity = LocalIdentity(preferences)

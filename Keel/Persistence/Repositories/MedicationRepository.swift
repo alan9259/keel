@@ -332,6 +332,10 @@ struct MedicationRepository: MedicationRepositoring {
             where !slot.hasTime || slot.minutesIntoDay <= nowMinutes {
                 let id = slot.id.uuidString
                 guard !isTaken(med, on: now, slot: id) else { continue }
+                // One she unticked today (here or on another phone) stays unticked: its removed
+                // record is under today's id. Before, coming back to Keel ticked it again.
+                let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: id)
+                if let earlier = NaturalKeys.medicationLog(key, in: context), earlier.deletedAt != nil { continue }
                 setTaken(med, on: now, slot: id, taken: true)
                 logged.append((med.id, id))
             }

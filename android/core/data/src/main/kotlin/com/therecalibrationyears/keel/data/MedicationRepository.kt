@@ -189,7 +189,11 @@ class MedicationRepository(
         val logged = mutableListOf<LoggedDose>()
         for (m in active().filter { it.autoLogDoses }) {
             val taken = loggedSlots(m, today).toSet()
-            val slots = MedicationSchedules.autoLogSlots(m.schedule(zone), here) { it in taken }
+            // One she unticked today (here or on another phone) stays unticked: its removed record is
+            // under today's id. Before, coming back to Keel ticked it again (iOS the same).
+            val unticked = m.schedule(zone).slots.map { it.id }
+                .filter { dao.logById(NaturalKeys.medicationLogId(m.id, today, it))?.deletedAt != null }.toSet()
+            val slots = MedicationSchedules.autoLogSlots(m.schedule(zone), here) { it in taken || it in unticked }
             slots.forEach { slot ->
                 setTaken(m, today, slot, taken = true)
                 logged += LoggedDose(m.id, slot)

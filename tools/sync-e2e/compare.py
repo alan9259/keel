@@ -16,11 +16,13 @@ Crossing the server changes some things by design, and only those are allowed:
   - built-in symptoms: they never travel (every phone has the catalog), only her choices about them
     do. A built-in the golden has must match on what she can change; an extra one is allowed only
     if it's a catalog entry (its id is the catalog's id for its name,
-    fixtures/sync/builtin-symptom-ids.json) the golden doesn't list, and she hasn't archived it;
+    fixtures/sync/builtin-symptom-ids.json) the golden doesn't list, and she hasn't touched it (not
+    archived, still in its catalog group, read from Keel/Persistence/SymptomCatalog.swift);
   - the Looking back cards: every launch makes them afresh from her entries (R13);
   - an imported health sample's id: a restored one takes its natural-key id at the next launch, so
     it can upload (P3b), so health samples are matched by that key (measure, day, source), which must
-    be unique, and compared on everything else;
+    be unique, and compared on everything else; the id must be the golden's or a name-based one
+    (a version 5 UUID, as natural keys are);
   - an automatically logged medicine's dose for today (or tomorrow, if the run crosses midnight),
     logged by the phone itself at launch (D22): only for a live medicine set to log itself, at one of
     its dose times, taken, not removed, and only one per medicine, day and time of day (S20);
@@ -38,6 +40,7 @@ Prints one line per difference and exits 1 if there are any.
 import datetime
 import json
 import os
+import re
 import sys
 
 PHONE_FIELDS = {"healthKitAuthorized", "localeID", "timeZoneID", "appVersion", "deviceModel", "osVersion"}
@@ -48,15 +51,20 @@ BUILT_IN_CHANGEABLE = {"id", "name", "categoryRaw", "isArchived", "isCustom"}
 TOMBSTONE_KEPT = {"id", "createdAt", "updatedAt", "deletedAt"}
 
 _catalog = None
+REPO = os.path.join(os.path.dirname(__file__), "..", "..")
 
 
 def catalog():
-    """The built-in symptoms' ids by name (the same on every phone, plan P1b)."""
+    """The built-in symptoms by name: their id (the same on every phone, plan P1b) and catalog group."""
     global _catalog
     if _catalog is None:
-        path = os.path.join(os.path.dirname(__file__), "..", "..", "fixtures", "sync", "builtin-symptom-ids.json")
-        with open(path, encoding="utf-8") as f:
-            _catalog = {b["name"]: b["id"] for b in json.load(f)["builtIns"]}
+        with open(os.path.join(REPO, "fixtures", "sync", "builtin-symptom-ids.json"), encoding="utf-8") as f:
+            ids = {b["name"]: b["id"] for b in json.load(f)["builtIns"]}
+        with open(os.path.join(REPO, "Keel", "Persistence", "SymptomCatalog.swift"), encoding="utf-8") as f:
+            source = f.read()
+        built_in = re.search(r"static let builtIn: \[Entry\] = \[(.*?)\n    \]", source, re.S).group(1)
+        groups = {name: group for group, name in re.findall(r'\.init\(\.(\w+), "([^"]+)"', built_in)}
+        _catalog = {name: (id_, groups.get(name)) for name, id_ in ids.items()}
     return _catalog
 
 
@@ -69,8 +77,11 @@ def is_built_in(table, row):
     return table == "symptoms" and row.get("isCustom") is False and not row.get("ownerID")
 
 
-def is_catalog_entry(row):
-    return catalog().get(row.get("name")) == row.get("id")
+def is_untouched_catalog_entry(row):
+    """A catalog built-in as every phone has it: its catalog id, not archived, in its catalog group."""
+    entry = catalog().get(row.get("name"))
+    return (entry is not None and entry[0] == row.get("id") and row.get("isArchived") is not True
+            and row.get("categoryRaw") == entry[1])
 
 
 def row_key(table, row):
@@ -100,8 +111,8 @@ def rows(archive, table, problems, label, pulled):
             keep = {k: v for k, v in keep.items() if k in TOMBSTONE_KEPT}
         if is_built_in(table, row):
             keep = {k: v for k, v in keep.items() if k in BUILT_IN_CHANGEABLE}
-            # A catalog entry she hasn't archived: one any phone may hold without it travelling.
-            keep["_catalog"] = is_catalog_entry(row) and row.get("isArchived") is not True
+            # A catalog entry she hasn't touched: one any phone may hold without it travelling.
+            keep["_catalog"] = is_untouched_catalog_entry(row)
         by_id[rid] = keep
     return by_id
 
@@ -180,6 +191,11 @@ def differences(expected, actual, pulled=False, today=None, agree=False):
                         lines.append(f"{key} {rid}.{field}: {x.get(field)!r} became {y.get(field)!r}")
         elif not same(a, b):
             lines.append(f"{key}: {a!r} became {b!r}")
+    golden_sample_ids = {r.get("id") for r in expected.get("healthSamples") or []}
+    for row in actual.get("healthSamples") or []:
+        rid = row.get("id") or ""
+        if rid not in golden_sample_ids and not (len(rid) == 36 and rid[14] == "5"):
+            lines.append(f"healthSamples {rid}: an id that's neither the golden's nor a natural key")
     if pulled and not agree:
         for profile in actual.get("profiles") or []:
             if profile.get("appleUserID") is not None:

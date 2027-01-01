@@ -1973,6 +1973,27 @@ Confirm email checked 31 Dec; outcome below)**
   - Tests: iOS 637 in both modes, Android 1069 (lint clean) and 125 fake-attached, pgTAP 49,
     test_compare 21; against dev, iOS 28 and Android 25 scenarios, and the P4 script both ways with
     all eight comparisons at 0 differences. Dev left clean.
+- **Sixth review (of af54d35, 1 Jan 2027):** no data loss; fixed, each with a test seen failing first
+  where one can be written:
+  1. Android queued a second leaving action (from a screen she came back to) behind the first, so it
+     ran against what the first left and said something untrue ("Your account is kept" after the
+     deletion; "Nothing was deleted"). It's refused now, as on iOS, and both say "Keel is still
+     working on that."; Keep my account with nothing pending makes no claim.
+  2. The "Stop syncing on this phone?" card could come back later in the same visit: it goes once her
+     session is back, or when any leaving action starts, and survives a rotation on Android. It sits
+     after the Health group on both platforms.
+  3. The pending status line no longer says "when you're connected" (the server answered): "Keel
+     hasn't heard yet whether your account was deleted. Try again below, or keep your account."
+  4. The check: an extra built-in counts as untouched only if it's also in its catalog group (read
+     from the iOS catalog); a health sample's id must be the golden's or a name-based one.
+  5. Debug: Android's launch actions run in the app's scope (a recreated activity no longer cuts them
+     off); "sync now" retries until a pass runs.
+  6. Found by the review outside sync, fixed on both platforms: auto-log ticked again a dose she had
+     unticked, each time she came back to Keel (its removed record was brought back). It now leaves
+     a dose unticked when today's record was removed; she can still tick it herself.
+  - Tests: iOS 639 in both modes, Android 1075 (lint clean) and 126 fake-attached, test_compare 24;
+    against dev, iOS 28 and Android 25 scenarios, and the P4 script both ways (eight comparisons, 0
+    differences). Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

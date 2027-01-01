@@ -51,6 +51,9 @@ struct BackupSyncView: View {
         .background(theme.background.ignoresSafeArea())
         .keelFeatureScreen()
         .alert(item: $asking) { question in alert(for: question) }
+        // The offer to stop on this phone is for the Stop syncing that just found her session gone;
+        // once her session is back (or she's left), it goes (sixth review).
+        .onChange(of: env.sync.needsSignIn) { _, lost in if !lost { offerStopHere = false } }
     }
 
     // MARK: Local-only
@@ -295,7 +298,7 @@ struct BackupSyncView: View {
     }
 
     private var statusDetail: String {
-        if env.sync.deletionPending { return "Keel hasn't heard back from the server yet. When you're connected, try again below, or keep your account." }
+        if env.sync.deletionPending { return "Keel hasn't heard yet whether your account was deleted. Try again below, or keep your account." }
         if env.sync.needsSignIn { return "Keel can't reach your account until you sign in again. Your entries are safe on this phone." }
         switch env.sync.mode {
         case .paused:
@@ -335,6 +338,7 @@ struct BackupSyncView: View {
     private func leave(stopping: Bool = false, _ work: @escaping () async throws -> Void) {
         guard !leaving else { return }
         leaving = true
+        offerStopHere = false
         Task {
             defer { leaving = false }
             do {
@@ -348,7 +352,7 @@ struct BackupSyncView: View {
             } catch SyncError.notSettled {
                 message = "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
             } catch SyncError.refused(let why) where why == "already leaving" {
-                // One is still under way (she came back to the screen): it will say how it went.
+                message = "Keel is still working on that."   // one is under way (she came back to the screen)
             } catch SyncError.signedOut {
                 message = "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
             } catch {
@@ -374,6 +378,10 @@ struct BackupSyncView: View {
                 }
             } catch SyncError.notSettled {
                 message = "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
+            } catch SyncError.refused(let why) where why == "already leaving" {
+                message = "Keel is still working on that."
+            } catch SyncError.refused(let why) where why == "nothing pending" {
+                message = nil   // settled meanwhile: the screen shows where things are
             } catch {
                 message = "Keel hasn't heard back from the server yet. Try again in a moment."
             }

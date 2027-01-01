@@ -22,6 +22,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,6 +102,8 @@ enum class LeaveOutcome {
     REFUSED,
     /** The server answered that the deletion may still be running. */
     NOT_SETTLED,
+    /** Another leaving action is still under way (she came back to the screen). */
+    ALREADY_LEAVING,
 }
 
 /** How "Keep my account" went. */
@@ -113,6 +116,10 @@ enum class KeepOutcome {
     OFFLINE,
     /** The deletion may still be running: nothing changed. */
     NOT_SETTLED,
+    /** Another leaving action is still under way. */
+    ALREADY_LEAVING,
+    /** Nothing was pending any more (another action settled it): nothing to say. */
+    NOTHING_PENDING,
 }
 
 /** What Back up and sync asks of the app (plan P3c; the iOS screen reads `AppEnvironment`). */
@@ -183,7 +190,10 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     // Stop syncing found her session gone and couldn't delete the account: offer to stop on this
     // phone, on the screen (as iOS, where a second dialog could be lost; fifth review).
-    var offerStopHere by remember { mutableStateOf(false) }
+    var offerStopHere by rememberSaveable { mutableStateOf(false) }
+    // The offer is for the Stop syncing that just found her session gone: once it's back (or she's
+    // left), it goes (sixth review).
+    LaunchedEffect(status?.needsSignIn) { if (status?.needsSignIn != true) offerStopHere = false }
     var confirmSent by rememberSaveable { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<Question?>(null) }
 
@@ -228,6 +238,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
     fun leave(stopping: Boolean = false, work: suspend () -> LeaveOutcome) {
         if (leaving) return
         leaving = true
+        offerStopHere = false
         scope.launch {
             try {
                 val outcome = work()
@@ -242,6 +253,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     LeaveOutcome.SIGNED_OUT -> "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
                     LeaveOutcome.REFUSED -> "Nothing was deleted. Try again in a moment."
                     LeaveOutcome.NOT_SETTLED -> "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
+                    LeaveOutcome.ALREADY_LEAVING -> "Keel is still working on that."
                 }
             } finally {
                 leaving = false
@@ -263,6 +275,8 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     KeepOutcome.ALREADY_DELETED -> "Your account had already been deleted. Everything stays on this phone."
                     KeepOutcome.OFFLINE -> "Keel hasn't heard back from the server yet. Try again in a moment."
                     KeepOutcome.NOT_SETTLED -> "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
+                    KeepOutcome.ALREADY_LEAVING -> "Keel is still working on that."
+                    KeepOutcome.NOTHING_PENDING -> null
                 }
             } finally {
                 leaving = false
@@ -467,7 +481,7 @@ private fun SignedIn(
         else -> "Backing up your entries"
     }
     val detail = when {
-        status.deletionPending -> "Keel hasn't heard back from the server yet. When you're connected, try again below, or keep your account."
+        status.deletionPending -> "Keel hasn't heard yet whether your account was deleted. Try again below, or keep your account."
         status.needsSignIn -> "Keel can't reach your account until you sign in again. Your entries are safe on this phone."
         else -> modeDetail(status, formats)
     }
@@ -482,8 +496,7 @@ private fun SignedIn(
             status.needsSignIn -> signInAgain()
             else -> KeelSecondaryButton("Back up now", onClick = onBackUpNow)
         }
-        stopHere?.invoke()
-        HealthAndAccount(status, message, leaving, onHealth, onStopSyncing, onSignOut, onDeleteAccount)
+        HealthAndAccount(status, message, leaving, stopHere, onHealth, onStopSyncing, onSignOut, onDeleteAccount)
     }
 }
 
@@ -520,6 +533,7 @@ private fun HealthAndAccount(
     status: BackupSyncStatus,
     message: String?,
     leaving: Boolean,
+    stopHere: (@Composable () -> Unit)?,
     onHealth: (Boolean) -> Unit,
     onStopSyncing: () -> Unit,
     onSignOut: () -> Unit,
@@ -543,6 +557,9 @@ private fun HealthAndAccount(
         }
 
         message?.let { Text(it, style = KeelFont.caption, color = theme.attention) }
+
+        // As iOS: after the Health group and the message, before her account's rows.
+        stopHere?.invoke()
 
         Group("Your account") {
             ActionRow("Stop syncing", "Delete your account and its copy. Everything stays on this phone.", !leaving, onStopSyncing)

@@ -215,7 +215,7 @@ class SyncEngine(
      * Stop syncing (D10, S16): the account and the server copy go, this phone keeps everything and
      * is local-only again. Needs the server; offline it throws and changes nothing.
      */
-    suspend fun stopSyncing() = passes.withLock {
+    suspend fun stopSyncing() = oneAtATime {
         deleteTheAccount()
         leaveLocally()
     }
@@ -274,14 +274,32 @@ class SyncEngine(
      * start again (false); if it did, there's no account to keep, and this phone leaves sync keeping
      * everything (true). No answer throws offline and changes nothing.
      */
-    suspend fun keepAccount(): Boolean = passes.withLock {
-        val ticket = states.get()?.deletionTicket ?: return@withLock false
+    suspend fun keepAccount(): Boolean = oneAtATime {
+        // Nothing pending (another action settled it meanwhile): nothing to keep, and no claim.
+        val ticket = states.get()?.deletionTicket ?: throw SyncError.Refused("nothing pending") // not-copy: error
         if (askAbout(ticket, signedInProvider()) == DeletionStatus.DELETED) {
             leaveLocally()
-            return@withLock true
+            true
+        } else {
+            states.setDeletionTicket(null)
+            false
         }
-        states.setDeletionTicket(null)
-        false
+    }
+
+    /**
+     * One leaving action at a time, refused rather than queued (iOS `oneAtATime`): a second one
+     * waiting for the first would run against what the first left, a deleted account included, and
+     * say something untrue (sixth review).
+     */
+    private val leavingNow = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    private suspend fun <T> oneAtATime(work: suspend () -> T): T {
+        if (!leavingNow.compareAndSet(false, true)) throw SyncError.Refused("already leaving") // not-copy: error
+        try {
+            return passes.withLock { work() }
+        } finally {
+            leavingNow.set(false)
+        }
     }
 
     /**
@@ -290,7 +308,7 @@ class SyncEngine(
      * the account still exists, its copy stays there until she signs in and deletes it. Without this,
      * her only way out was Sign out, which erases the phone (P3c, third review).
      */
-    suspend fun leaveWithoutAccount() = passes.withLock {
+    suspend fun leaveWithoutAccount() = oneAtATime {
         if (!mode().isSignedIn || !sessionLost.value) throw SyncError.Refused("her session is fine") // not-copy: error
         if (states.get()?.deletionTicket != null) throw SyncError.Refused("a deletion isn't settled") // not-copy: error
         leaveLocally()
@@ -300,7 +318,7 @@ class SyncEngine(
      * Delete account (D14, S13): the account, the server copy, then this phone's data, back to
      * onboarding. Offline it throws and deletes nothing.
      */
-    suspend fun deleteAccount(erase: suspend () -> Unit) = passes.withLock {
+    suspend fun deleteAccount(erase: suspend () -> Unit) = oneAtATime {
         deleteTheAccount()
         erase()
         leaveLocally()
