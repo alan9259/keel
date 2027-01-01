@@ -17,6 +17,7 @@ import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import com.therecalibrationyears.keel.domain.NaturalKeys
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -140,6 +141,27 @@ class MedicationRepositoryTests {
         assertFalse(repo.isTaken(med, today, logged[0].slot))
         repo.setTaken(med, today, logged[0].slot, taken = true)    // she can still tick it herself
         assertTrue(repo.isTaken(med, today, logged[0].slot))
+    }
+
+    /** Port of testAnAutoLoggedDoseIsStampedWithItsDueTime. */
+    @Test fun anAutoLoggedDoseIsStampedWithItsDueTime() = runBlocking {
+        val med = makeMed(hour = 1, autoLog = true)
+        val logged = repo.autoLogTodaysDueDoses()
+        val row = db.medications().logById(NaturalKeys.medicationLogId(med.id, today, logged[0].slot))!!
+        assertEquals(Instant.parse("2026-08-12T01:00:00Z"), row.updatedAt)
+    }
+
+    /** Port of testADoseRemovedBeforeItCameDueLogsWhenDue: moved later the same day, it logs when due. */
+    @Test fun aDoseRemovedBeforeItCameDueLogsWhenDue() = runBlocking {
+        val med = makeMed(hour = 1, autoLog = true)
+        val slot = repo.autoLogTodaysDueDoses().single().slot
+        repo.setTaken(med, today, slot, taken = false)   // unticked at 10:00
+        val moved = med.toDraft(ZoneOffset.UTC).let { d ->
+            d.copy(schedule = d.schedule.copy(slots = d.schedule.slots.map { it.copy(hour = 21) }))
+        }
+        repo.update(med.id, moved)                         // the same dose, now at 21:00
+        clock.instant = Instant.parse("2026-08-12T21:30:00Z")
+        assertEquals("due again, as its reminder says", 1, repo.autoLogTodaysDueDoses().size)
     }
 
     @Test fun autoLogSkipsAFutureDoseToday() = runBlocking {

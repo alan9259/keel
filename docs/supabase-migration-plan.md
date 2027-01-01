@@ -1990,10 +1990,25 @@ Confirm email checked 31 Dec; outcome below)**
      off); "sync now" retries until a pass runs.
   6. Found by the review outside sync, fixed on both platforms: auto-log ticked again a dose she had
      unticked, each time she came back to Keel (its removed record was brought back). It now leaves
-     a dose unticked when today's record was removed; she can still tick it herself.
+     a dose unticked when today's record was removed; she can still tick it herself. (The seventh
+     review completed this across phones.)
   - Tests: iOS 639 in both modes, Android 1075 (lint clean) and 126 fake-attached, test_compare 24;
     against dev, iOS 28 and Android 25 scenarios, and the P4 script both ways (eight comparisons, 0
     differences). Dev left clean.
+- **Seventh review (of cedce74, 1 Jan 2027):** no data loss; fixed, each with a test seen failing first:
+  1. Last round's auto-log fix missed the other phone: a phone that auto-logged before pulling her
+     untick stamped its row later and won, so the dose came back ticked on both. An auto-logged dose
+     is now stamped with when it came due (both its times), so her untick, always after that, wins
+     everywhere (a two-phone scenario on both platforms).
+  2. A tombstone only counts if she unticked after the dose's current due time: a dose moved later the
+     same day (or a time zone west) logs when due again, as its reminder promises.
+  3. "Keel is still working on that." came from a stored message and could outlast the action. The
+     engine's leaving state is now observed (iOS `isLeaving`, Android in its state), the line is
+     derived from it, and the account rows are off while it's true. "Already leaving" and "nothing
+     pending" are their own error types, not matched strings.
+  4. Android's card survives a rotation (the state is empty for a moment after).
+  - Tests: iOS 642 in both modes, Android 1079 (lint clean) and 126 fake-attached; against dev, iOS
+    28 and Android 25 scenarios, and the P4 script both ways (0 differences). Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

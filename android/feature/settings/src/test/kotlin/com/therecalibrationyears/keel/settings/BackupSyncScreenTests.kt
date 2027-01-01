@@ -333,13 +333,34 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("Stop syncing on this phone?").assertDoesNotExist()
     }
 
-    /** A second tap while one is under way says so, not that nothing was deleted. */
-    @Test fun aSecondTapWhileLeavingSaysKeelIsStillWorking() {
-        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { leaves = LeaveOutcome.ALREADY_LEAVING }
+    /**
+     * A leaving action under way (started before she left the screen and came back): the screen
+     * says so while it runs, with the rows off, and stops saying so when it's done (seventh review).
+     */
+    @Test fun aLeavingActionUnderWaySaysSoWhileItRuns() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING)
+        actions.status.value = actions.status.value.copy(leaving = true)
         show(actions)
-        compose.onNodeWithText("Delete account").performScrollTo().performClick()
-        dialogButton("Delete account").performClick()
         compose.onNodeWithText("Keel is still working on that.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Delete account").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNode(hasText("Delete account") and hasAnyAncestor(isDialog())).assertDoesNotExist()
+        actions.status.value = actions.status.value.copy(mode = BackupSyncMode.LOCAL_ONLY, leaving = false)
+        compose.waitForIdle()
+        compose.onNodeWithText("Keel is still working on that.").assertDoesNotExist()
+    }
+
+    /** The offer to stop on this phone survives a rotation (the state is null for a moment after). */
+    @Test fun theOfferToStopHereSurvivesARotation() {
+        val restoration = androidx.compose.ui.test.junit4.StateRestorationTester(compose)
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { leaves = LeaveOutcome.SIGNED_OUT }
+        actions.status.value = actions.status.value.copy(needsSignIn = true)
+        restoration.setContent { KeelThemeProvider { BackupSyncScreen(actions, onBack = {}) } }
+        compose.onNodeWithText("Stop syncing").performScrollTo().performClick()
+        dialogButton("Stop syncing").performClick()
+        compose.onNodeWithText("Stop syncing on this phone?").performScrollTo().assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        compose.onNodeWithText("Stop syncing on this phone?").performScrollTo().assertIsDisplayed()
     }
 
     /** Keeping the account while her session is lost says she signs in again, not that backups start. */

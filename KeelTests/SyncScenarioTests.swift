@@ -1393,8 +1393,34 @@ final class SyncScenarioTests: XCTestCase {
         }
         a.provider.loseReplyAfterRecording = true
         do { try await a.engine.stopSyncing() } catch {}
-        XCTAssertEqual(second as? SyncError, .refused("already leaving"))
+        XCTAssertEqual(second as? SyncError, .alreadyLeaving)
         XCTAssertTrue(a.engine.deletionPending, "the ticket of the request that may have arrived stays")
+    }
+
+    /// The seventh review's finding: an untick on one phone stays, even when the other phone
+    /// auto-logs the dose before it has pulled the untick. Before, its later stamp won and the dose
+    /// came back ticked on both.
+    func testAnUntickStaysWhenTheOtherPhoneAutoLogsBeforePulling() async throws {
+        let a = phone(), b = phone()
+        a.signIn(account)
+        b.signIn(account)
+        let medicine = a.medications.add(name: "Estradiol gel", dosage: "2 pumps", timing: "Morning", method: nil)
+        medicine.autoLogDoses = true
+        medicine.schedule = DoseSchedule(kind: .weekly, slots: [DoseSlot(weekdays: Set(1...7), hour: 0)])
+        medicine.touch()
+        try a.context.save()
+        await a.sync()
+        await b.sync()
+        let today = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
+        XCTAssertEqual(a.medications.autoLogTodaysDueDoses(now: today).count, 1)
+        a.medications.clearTaken(medicine, on: today)   // she unticks it on A
+        await a.sync()
+        let onB = try XCTUnwrap(b.medications.active().first)
+        XCTAssertEqual(b.medications.autoLogTodaysDueDoses(now: today.addingTimeInterval(3600)).count, 1, "B hasn't pulled it yet")
+        await b.sync()
+        await a.sync()
+        XCTAssertFalse(a.medications.isTaken(medicine, on: today, slot: medicine.schedule.slots[0].id.uuidString), "A: it stays unticked")
+        XCTAssertFalse(b.medications.isTaken(onB, on: today, slot: onB.schedule.slots[0].id.uuidString), "B: so does it there")
     }
 
     /// Keep my account with nothing pending (settled meanwhile) makes no claim (sixth review).
@@ -1405,7 +1431,7 @@ final class SyncScenarioTests: XCTestCase {
         do {
             try await a.engine.keepAccount()
             XCTFail("nothing to keep")
-        } catch SyncError.refused(let why) where why == "nothing pending" {}
+        } catch SyncError.nothingPending {}
     }
 
     /// Leaving without the account waits while a deletion isn't settled.

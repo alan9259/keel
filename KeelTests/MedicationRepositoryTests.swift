@@ -136,6 +136,32 @@ final class MedicationRepositoryTests: XCTestCase {
         XCTAssertTrue(repo.isTaken(med, on: now, slot: logged[0].slot))
     }
 
+    /// An auto-logged dose is stamped with when it came due, not when the phone noticed, so her
+    /// later untick wins on every phone (seventh review).
+    func testAnAutoLoggedDoseIsStampedWithItsDueTime() {
+        let med = makeMed(hour: 1, autoLog: true)
+        let cal = Calendar.current
+        let now = cal.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
+        let logged = repo.autoLogTodaysDueDoses(now: now)
+        let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: logged[0].slot)
+        let row = try! XCTUnwrap(NaturalKeys.medicationLog(key, in: context))
+        XCTAssertEqual(row.updatedAt, cal.date(bySettingHour: 1, minute: 0, second: 0, of: now))
+    }
+
+    /// A dose removed before it came due (moved later that day, or a time zone west) logs when due,
+    /// as its reminder says: only an untick after it came due stays (seventh review).
+    func testADoseRemovedBeforeItCameDueLogsWhenDue() {
+        let med = makeMed(hour: 1, autoLog: true)
+        let cal = Calendar.current
+        let now = cal.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
+        let logged = repo.autoLogTodaysDueDoses(now: now)
+        repo.setTaken(med, on: now, slot: logged[0].slot, taken: false)
+        let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: logged[0].slot)
+        NaturalKeys.medicationLog(key, in: context)?.deletedAt = cal.date(bySettingHour: 0, minute: 30, second: 0, of: now)
+        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 1)
+        XCTAssertTrue(repo.isTaken(med, on: now, slot: logged[0].slot))
+    }
+
     func testAutoLogSkipsAFutureDoseToday() {
         // Dose at 23:00; "now" at 10:00 → not due yet today, so nothing is logged.
         // (Regression: a `[String?]` compactMap kept the ternary's nil as an

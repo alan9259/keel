@@ -1380,8 +1380,35 @@ class SyncScenarioTests {
             second = runCatching { withTimeout(2_000) { a.engine.keepAccount() } }.exceptionOrNull()
         }
         a.engine.stopSyncing()
-        assertEquals("already leaving", (second as? SyncError.Refused)?.message)
+        assertTrue("$second", second is SyncError.AlreadyLeaving)
         assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+    }
+
+    /** Port of testAnUntickStaysWhenTheOtherPhoneAutoLogsBeforePulling (the seventh review's finding). */
+    @Test fun anUntickStaysWhenTheOtherPhoneAutoLogsBeforePulling() = runBlocking {
+        val a = phone()
+        val b = phone()
+        a.signIn()
+        b.signIn()
+        val medicine = a.medications.add(
+            TreatmentDraft(
+                name = "Estradiol gel", kind = TreatmentKind.SUPPLEMENT, autoLogDoses = true,
+                schedule = DoseSchedule(slots = listOf(DoseSlot(weekdays = (1..7).toSet(), hour = 0))),
+            ),
+        )
+        a.sync()
+        b.sync()
+        val today = a.clock.now().atZone(a.clock.zone()).toLocalDate()
+        assertEquals(1, a.medications.autoLogTodaysDueDoses().size)
+        a.medications.clearTaken(medicine, today)   // she unticks it on A
+        a.sync()
+        val onB = b.medications.active().single()
+        assertEquals("B hasn't pulled it yet", 1, b.medications.autoLogTodaysDueDoses().size)
+        b.sync()
+        a.sync()
+        val slot = medicine.schedule(a.clock.zone()).slots.single().id
+        assertFalse("A: it stays unticked", a.medications.isTaken(medicine, today, slot))
+        assertFalse("B: so does it there", b.medications.isTaken(onB, today, slot))
     }
 
     /** Port of testKeepingWithNothingPendingMakesNoClaim. */
@@ -1392,8 +1419,7 @@ class SyncScenarioTests {
         try {
             a.engine.keepAccount()
             fail("nothing to keep")
-        } catch (e: SyncError.Refused) {
-            assertEquals("nothing pending", e.message)
+        } catch (e: SyncError.NothingPending) {
         }
     }
 

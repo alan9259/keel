@@ -268,13 +268,14 @@ final class SyncEngine {
     }
 
     /// A deletion or "Keep my account" is under way: one at a time, whatever the screens do (a
-    /// second one could forget a ticket the first still needs; fourth review).
-    private var leavingNow = false
+    /// second one could forget a ticket the first still needs; fourth review). Observed, so a
+    /// screen she comes back to knows (seventh review).
+    private(set) var isLeaving = false
 
     private func oneAtATime<T>(_ work: () async throws -> T) async throws -> T {
-        guard !leavingNow else { throw SyncError.refused("already leaving") }
-        leavingNow = true
-        defer { leavingNow = false }
+        guard !isLeaving else { throw SyncError.alreadyLeaving }
+        isLeaving = true
+        defer { isLeaving = false }
         return try await work()
     }
 
@@ -294,7 +295,7 @@ final class SyncEngine {
     func keepAccount() async throws -> Bool {
         try await oneAtATime {
             // Nothing pending (another action settled it meanwhile): nothing to keep, and no claim.
-            guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { throw SyncError.refused("nothing pending") }
+            guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { throw SyncError.nothingPending }
             let provider = try signedInProvider()
             if try await askAbout(ticket, provider) == .deleted {
                 leaveLocally()
@@ -310,7 +311,8 @@ final class SyncEngine {
     /// exists, its copy stays there until she signs in and deletes it. Without this, her only way
     /// out was Sign out, which erases the phone (P3c, third review).
     func leaveWithoutAccount() throws {
-        guard mode.isSignedIn, needsSignIn, !leavingNow else { throw SyncError.refused("her session is fine") }
+        guard !isLeaving else { throw SyncError.alreadyLeaving }
+        guard mode.isSignedIn, needsSignIn else { throw SyncError.refused("her session is fine") }
         guard savedState?.deletionTicket == nil else { throw SyncError.refused("a deletion isn't settled") }
         leaveLocally()
     }

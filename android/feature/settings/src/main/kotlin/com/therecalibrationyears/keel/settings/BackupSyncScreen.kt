@@ -75,6 +75,8 @@ data class BackupSyncStatus(
     val needsSignIn: Boolean = false,
     /** Health Connect deletions she asked for that haven't reached the server. */
     val healthDeletionQueued: Boolean = false,
+    /** A leaving action is under way (perhaps started before she left the screen and came back). */
+    val leaving: Boolean = false,
 )
 
 /** How signing in or making an account went. */
@@ -193,7 +195,8 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
     var offerStopHere by rememberSaveable { mutableStateOf(false) }
     // The offer is for the Stop syncing that just found her session gone: once it's back (or she's
     // left), it goes (sixth review).
-    LaunchedEffect(status?.needsSignIn) { if (status?.needsSignIn != true) offerStopHere = false }
+    // Keyed on a known false: the state is null for a moment after a rotation, which must keep it.
+    LaunchedEffect(status?.needsSignIn) { if (status?.needsSignIn == false) offerStopHere = false }
     var confirmSent by rememberSaveable { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<Question?>(null) }
 
@@ -253,7 +256,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     LeaveOutcome.SIGNED_OUT -> "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
                     LeaveOutcome.REFUSED -> "Nothing was deleted. Try again in a moment."
                     LeaveOutcome.NOT_SETTLED -> "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
-                    LeaveOutcome.ALREADY_LEAVING -> "Keel is still working on that."
+                    LeaveOutcome.ALREADY_LEAVING -> null   // one is under way: the line above the rows says so
                 }
             } finally {
                 leaving = false
@@ -275,7 +278,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     KeepOutcome.ALREADY_DELETED -> "Your account had already been deleted. Everything stays on this phone."
                     KeepOutcome.OFFLINE -> "Keel hasn't heard back from the server yet. Try again in a moment."
                     KeepOutcome.NOT_SETTLED -> "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
-                    KeepOutcome.ALREADY_LEAVING -> "Keel is still working on that."
+                    KeepOutcome.ALREADY_LEAVING -> null
                     KeepOutcome.NOTHING_PENDING -> null
                 }
             } finally {
@@ -307,7 +310,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                 },
             )
             else -> SignedIn(
-                current, actions.zone, message, leaving,
+                current, actions.zone, message, leaving || current.leaving,
                 stopHere = if (offerStopHere && current.needsSignIn && !current.deletionPending) {
                     {
                         StopHereCard(current.healthDeletionQueued, leaving, onStop = { leave(work = actions::stopSyncingHere) }) { offerStopHere = false }
@@ -492,7 +495,7 @@ private fun SignedIn(
         }
         when {
             // Passes wait; Stop syncing or Delete account below asks again, or she keeps it.
-            status.deletionPending -> KeelSecondaryButton("Keep my account", onClick = onKeepAccount)
+            status.deletionPending -> KeelSecondaryButton("Keep my account", onClick = { if (!leaving) onKeepAccount() })
             status.needsSignIn -> signInAgain()
             else -> KeelSecondaryButton("Back up now", onClick = onBackUpNow)
         }
@@ -557,6 +560,8 @@ private fun HealthAndAccount(
         }
 
         message?.let { Text(it, style = KeelFont.caption, color = theme.attention) }
+        // Started from this screen before she left it and came back (iOS the same).
+        if (status.leaving && message == null) Text("Keel is still working on that.", style = KeelFont.caption, color = theme.muted)
 
         // As iOS: after the Health group and the message, before her account's rows.
         stopHere?.invoke()

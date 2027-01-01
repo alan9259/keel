@@ -105,6 +105,10 @@ sealed class SyncError(message: String) : Exception(message) {
     class WeakPassword : SyncError("weak password") // not-copy: error
     /** A deletion she asked for may still be running on the server: no answer yet, for a while. */
     class NotSettled : SyncError("not settled") // not-copy: error
+    /** Another leaving action (Stop syncing, Delete account, Keep my account) is under way. */
+    class AlreadyLeaving : SyncError("already leaving") // not-copy: error
+    /** Keep my account with no deletion pending (another action settled it meanwhile). */
+    class NothingPending : SyncError("nothing pending") // not-copy: error
     /** The server refused the request. */
     class Refused(reason: String) : SyncError(reason)
 }

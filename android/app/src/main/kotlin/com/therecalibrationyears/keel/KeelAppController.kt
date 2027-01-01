@@ -275,7 +275,10 @@ class KeelAppController(
 
     private inner class BackupSync(private val engine: SyncEngine) : BackupSyncActions {
         override val status = engine.observeState().map {
-            BackupSyncStatus(BackupSyncMode.valueOf(it.mode.name), it.healthUploadOn, it.lastSyncedAt, it.deletionPending, it.needsSignIn, it.healthDeletionQueued)
+            BackupSyncStatus(
+                BackupSyncMode.valueOf(it.mode.name), it.healthUploadOn, it.lastSyncedAt, it.deletionPending, it.needsSignIn,
+                it.healthDeletionQueued, it.leaving,
+            )
         }
         override val zone: ZoneId get() = clock.zone()
         override suspend fun chooseToSync() = engine.chooseToSync()
@@ -345,12 +348,10 @@ class KeelAppController(
                 throw e
             } catch (e: SyncError.NotSettled) {
                 KeepOutcome.NOT_SETTLED
-            } catch (e: SyncError.Refused) {
-                when (e.message) {
-                    "already leaving" -> KeepOutcome.ALREADY_LEAVING // not-copy: error
-                    "nothing pending" -> KeepOutcome.NOTHING_PENDING // not-copy: error
-                    else -> KeepOutcome.OFFLINE
-                }
+            } catch (e: SyncError.AlreadyLeaving) {
+                KeepOutcome.ALREADY_LEAVING
+            } catch (e: SyncError.NothingPending) {
+                KeepOutcome.NOTHING_PENDING
             } catch (e: Exception) {
                 KeepOutcome.OFFLINE
             }
@@ -382,8 +383,8 @@ class KeelAppController(
                 LeaveOutcome.SIGNED_OUT
             } catch (e: SyncError.NotSettled) {
                 LeaveOutcome.NOT_SETTLED
-            } catch (e: SyncError.Refused) {
-                if (e.message == "already leaving") LeaveOutcome.ALREADY_LEAVING else LeaveOutcome.REFUSED // not-copy: error
+            } catch (e: SyncError.AlreadyLeaving) {
+                LeaveOutcome.ALREADY_LEAVING
             } catch (e: Exception) {
                 LeaveOutcome.REFUSED
             }

@@ -89,6 +89,10 @@ enum SyncError: Error, Equatable {
     case weakPassword
     /// A deletion she asked for may still be running on the server: no answer yet, for a while.
     case notSettled
+    /// Another leaving action (Stop syncing, Delete account, Keep my account) is under way.
+    case alreadyLeaving
+    /// Keep my account with no deletion pending (another action settled it meanwhile).
+    case nothingPending
     /// The server refused the request.
     case refused(String)
 }

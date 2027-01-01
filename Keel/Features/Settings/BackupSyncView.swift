@@ -190,7 +190,7 @@ struct BackupSyncView: View {
             if env.sync.deletionPending {
                 // Passes wait; Stop syncing or Delete account below asks again, or she keeps it.
                 KeelSecondaryButton("Keep my account") { keepAccount() }
-                    .disabled(leaving)
+                    .disabled(leaving || env.sync.isLeaving)
             } else if env.sync.needsSignIn {
                 VStack(alignment: .leading, spacing: 16) {
                     KeelTextField(label: "Email", placeholder: "you@example.com", text: $email,
@@ -229,6 +229,10 @@ struct BackupSyncView: View {
                 Text(message).font(KeelFont.caption).foregroundStyle(theme.attention)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if env.sync.isLeaving && message == nil {
+                // Under way, perhaps started before she left the screen and came back (Android the same).
+                Text("Keel is still working on that.").font(KeelFont.caption).foregroundStyle(theme.muted)
+            }
 
             if offerStopHere && env.sync.needsSignIn && !env.sync.deletionPending {
                 stopHereCard
@@ -247,8 +251,8 @@ struct BackupSyncView: View {
                     asking = .deleteAccount
                 }
             }
-            .disabled(leaving)
-            .opacity(leaving ? 0.5 : 1)
+            .disabled(leaving || env.sync.isLeaving)
+            .opacity(leaving || env.sync.isLeaving ? 0.5 : 1)
         }
     }
 
@@ -351,8 +355,8 @@ struct BackupSyncView: View {
                 offerStopHere = true   // it couldn't delete the account: offer to stop here
             } catch SyncError.notSettled {
                 message = "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
-            } catch SyncError.refused(let why) where why == "already leaving" {
-                message = "Keel is still working on that."   // one is under way (she came back to the screen)
+            } catch SyncError.alreadyLeaving {
+                message = nil   // one is under way (she came back to the screen): the line above says so
             } catch SyncError.signedOut {
                 message = "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
             } catch {
@@ -378,10 +382,8 @@ struct BackupSyncView: View {
                 }
             } catch SyncError.notSettled {
                 message = "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
-            } catch SyncError.refused(let why) where why == "already leaving" {
-                message = "Keel is still working on that."
-            } catch SyncError.refused(let why) where why == "nothing pending" {
-                message = nil   // settled meanwhile: the screen shows where things are
+            } catch SyncError.alreadyLeaving, SyncError.nothingPending {
+                message = nil   // under way, or settled meanwhile: the screen shows where things are
             } catch {
                 message = "Keel hasn't heard back from the server yet. Try again in a moment."
             }

@@ -189,13 +189,23 @@ class MedicationRepository(
         val logged = mutableListOf<LoggedDose>()
         for (m in active().filter { it.autoLogDoses }) {
             val taken = loggedSlots(m, today).toSet()
-            // One she unticked today (here or on another phone) stays unticked: its removed record is
-            // under today's id. Before, coming back to Keel ticked it again (iOS the same).
-            val unticked = m.schedule(zone).slots.map { it.id }
-                .filter { dao.logById(NaturalKeys.medicationLogId(m.id, today, it))?.deletedAt != null }.toSet()
-            val slots = MedicationSchedules.autoLogSlots(m.schedule(zone), here) { it in taken || it in unticked }
+            val schedule = m.schedule(zone)
+            // When each dose came due today (the day's start for a dose with no set time).
+            val due = schedule.slots.associate { s ->
+                s.id to (s.hour?.let { today.atTime(it, s.minute ?: 0).atZone(zone).toInstant() } ?: EntryDays.start(today, zone))
+            }
+            // One she unticked after it came due (here, or on another phone and pulled) stays unticked:
+            // its removed record is under today's id. One removed before its time came (the dose moved
+            // later, a time zone west) logs when due, as its reminder says (iOS the same).
+            val unticked = schedule.slots.map { it.id }.filter { id ->
+                val removed = dao.logById(NaturalKeys.medicationLogId(m.id, today, id))?.deletedAt
+                removed != null && removed >= due.getValue(id)
+            }.toSet()
+            val slots = MedicationSchedules.autoLogSlots(schedule, here) { it in taken || it in unticked }
             slots.forEach { slot ->
-                setTaken(m, today, slot, taken = true)
+                // Stamped with when it came due, not when this phone noticed: her untick, always after
+                // that, wins on every phone, even one that logs it before it pulls her untick.
+                setTaken(m, today, slot, taken = true, stampedAt = due[slot])
                 logged += LoggedDose(m.id, slot)
             }
         }
@@ -220,8 +230,15 @@ class MedicationRepository(
      * Records taken or not for one dose (or the whole day when [slot] is null). Unticking
      * removes the record (soft delete), so it's no longer on the log (iOS `setTaken`).
      */
-    suspend fun setTaken(medication: MedicationEntity, day: LocalDate, slot: String?, taken: Boolean) = writes.withLock {
-        val now = clock.now()
+    suspend fun setTaken(
+        medication: MedicationEntity,
+        day: LocalDate,
+        slot: String?,
+        taken: Boolean,
+        /** Auto-log only: the dose's due time, stamped instead of now when it's earlier. */
+        stampedAt: Instant? = null,
+    ) = writes.withLock {
+        val now = stampedAt?.takeIf { it < clock.now() } ?: clock.now()
         val existing = logsOn(medication, day).firstOrNull { it.slot == slot }
         when {
             existing != null && taken ->

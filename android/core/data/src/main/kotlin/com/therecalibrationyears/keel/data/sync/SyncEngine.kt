@@ -87,12 +87,13 @@ class SyncEngine(
     fun observeMode(): Flow<SyncMode> = states.observe().map { SyncMode.fromRaw(it?.syncModeRaw) }.distinctUntilChanged()
 
     /** What Back up and sync shows, as it changes: from local-only on a fresh install with no record yet. */
-    fun observeState(): Flow<SyncState> = combine(states.observe(), sessionLost) { state, lost ->
+    fun observeState(): Flow<SyncState> = combine(states.observe(), sessionLost, leavingState) { state, lost, leaving ->
         val mode = SyncMode.fromRaw(state?.syncModeRaw)
         val queue = HealthUploadQueue.of(state?.healthDeletionsJSON)
         SyncState(
             mode, state?.healthUploadOn ?: false, state?.lastSyncedAt, state?.deletionTicket != null, lost && mode.isSignedIn,
             healthDeletionQueued = queue.deleteAll || queue.ids.values.any { it.isNotEmpty() },
+            leaving = leaving,
         )
     }.distinctUntilChanged()
 
@@ -276,7 +277,7 @@ class SyncEngine(
      */
     suspend fun keepAccount(): Boolean = oneAtATime {
         // Nothing pending (another action settled it meanwhile): nothing to keep, and no claim.
-        val ticket = states.get()?.deletionTicket ?: throw SyncError.Refused("nothing pending") // not-copy: error
+        val ticket = states.get()?.deletionTicket ?: throw SyncError.NothingPending()
         if (askAbout(ticket, signedInProvider()) == DeletionStatus.DELETED) {
             leaveLocally()
             true
@@ -292,13 +293,17 @@ class SyncEngine(
      * say something untrue (sixth review).
      */
     private val leavingNow = java.util.concurrent.atomic.AtomicBoolean(false)
+    /** The same, observed: a screen she comes back to knows one is under way (seventh review). */
+    private val leavingState = MutableStateFlow(false)
 
     private suspend fun <T> oneAtATime(work: suspend () -> T): T {
-        if (!leavingNow.compareAndSet(false, true)) throw SyncError.Refused("already leaving") // not-copy: error
+        if (!leavingNow.compareAndSet(false, true)) throw SyncError.AlreadyLeaving()
+        leavingState.value = true
         try {
             return passes.withLock { work() }
         } finally {
             leavingNow.set(false)
+            leavingState.value = false
         }
     }
 
@@ -540,6 +545,8 @@ data class SyncState(
     val needsSignIn: Boolean = false,
     /** Health Connect deletions she asked for that haven't reached the server. */
     val healthDeletionQueued: Boolean = false,
+    /** A leaving action (Stop syncing, Delete account, Keep my account) is under way. */
+    val leaving: Boolean = false,
 )
 
 /** What one pass did. */
