@@ -1927,6 +1927,29 @@ Confirm email checked 31 Dec; outcome below)**
     nothing and doubles no per-day record (S20, S7).
   - Every run: counts verified, nothing lost.
 
+**P4 progress (1 Jan 2027): the script, passing both ways against dev.**
+- `tools/sync-e2e/run.sh <simulator>` (with `compare.py` and its 9 tests, `test_compare.py`): the
+  simulator restores the golden, signs in to a fresh test account and backs up; a fresh emulator
+  signs in and pulls; both export; then the same the other way round on a second account. Both
+  phones run on Sydney time, the golden's (the emulator's zone is put back after). Each export is
+  compared with the golden by the suites' rules, and crossing the server may change only what it
+  changes by design: owner and sync status; a removed record's content on the phone that pulled
+  (the server empties tombstones); imported health samples and `appleUserID` there (never on the
+  server); the Looking back cards (made at every launch); today's dose of an automatically logged
+  medicine (made by each phone at launch, under one id).
+- First run, on Brisbane time: 17 and 43 differences, every one of them by design or the time zone:
+  per-day `date`s and two imported health samples' `day`s are where the day starts on the phone,
+  which differ between Sydney and Brisbane. No record was lost, doubled or changed. Noted for the
+  owner, not changed (restore semantics): an imported health sample restored in another time zone
+  lands on the day its moment falls on there.
+- On Sydney time: PASS both ways. 53 rows backed up with the counts verified, all 53 pulled on the
+  other platform, and 0 differences from the golden on all four phones. The iPhone pulled the
+  Android phone's automatic dose for today rather than logging a second (S20).
+- `--tamper` (shown once): one note changed in the last export by hand; the comparison names it
+  and the run fails.
+- Still to come: the real phones (the upgrade with a week of real use, a second phone of each
+  platform, an iPhone with an Android phone), which are the owner's (L7).
+
 **P5: compliance and rollout**
 - **Wording and store listings:** privacy policy; Your privacy on both platforms, describing
   both modes; App Store privacy label; Play Data safety; Health Connect declaration.
