@@ -124,9 +124,10 @@ class SupabaseBackend(
         } catch (e: CancellationException) {
             throw e
         } catch (e: RestException) {
-            // Only Auth's own refusal (it names an error) ends the session; a server error, a rate
-            // limit or a gateway's page is no answer.
-            if (isOffline(e.statusCode) || e !is AuthRestException) throw SyncError.Offline()
+            // Only Auth's own refusal ends the session: it names an error in snake case. A server
+            // error, a rate limit or a gateway's page is no answer; the SDK reads an unreadable body
+            // as an AuthRestException named "Unknown error" (fourth review).
+            if (isOffline(e.statusCode) || e !is AuthRestException || !AUTH_CODE.matches(e.error)) throw SyncError.Offline()
             client.auth.clearSession()
             throw SyncError.SignedOut()
         } catch (e: Exception) {
@@ -153,6 +154,9 @@ class SupabaseBackend(
         fun inMemory(url: String, key: String) = SupabaseBackend(url, key, MemorySessionManager())
     }
 }
+
+/** How Auth names its errors (refresh_token_not_found, session_not_found, …). */
+private val AUTH_CODE = Regex("^[a-z][a-z0-9_]*$")
 
 /** A status that means the server didn't answer the question: try again later. */
 internal fun isOffline(status: Int): Boolean = status == 401 || status == 408 || status == 429 || status in 500..599

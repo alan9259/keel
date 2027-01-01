@@ -89,7 +89,11 @@ class SyncEngine(
     /** What Back up and sync shows, as it changes: from local-only on a fresh install with no record yet. */
     fun observeState(): Flow<SyncState> = combine(states.observe(), sessionLost) { state, lost ->
         val mode = SyncMode.fromRaw(state?.syncModeRaw)
-        SyncState(mode, state?.healthUploadOn ?: false, state?.lastSyncedAt, state?.deletionTicket != null, lost && mode.isSignedIn)
+        val queue = HealthUploadQueue.of(state?.healthDeletionsJSON)
+        SyncState(
+            mode, state?.healthUploadOn ?: false, state?.lastSyncedAt, state?.deletionTicket != null, lost && mode.isSignedIn,
+            healthDeletionQueued = queue.deleteAll || queue.ids.values.any { it.isNotEmpty() },
+        )
     }.distinctUntilChanged()
 
     /**
@@ -251,12 +255,17 @@ class SyncEngine(
      * The server's answer about a ticket. Anything but an answer (no connection, the function missing,
      * a garbled reply) is offline: the outcome is still unknown (P3c, third review).
      */
-    private suspend fun askAbout(ticket: String, provider: SyncProvider): DeletionStatus = try {
-        provider.deletionStatus(ticket)
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        throw SyncError.Offline()
+    private suspend fun askAbout(ticket: String, provider: SyncProvider): DeletionStatus {
+        val status = try {
+            provider.deletionStatus(ticket)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw SyncError.Offline()
+        }
+        // "Pending": the deletion may still be running, so no answer yet (fourth review).
+        if (status == DeletionStatus.PENDING) throw SyncError.Offline()
+        return status
     }
 
     /**
@@ -283,6 +292,7 @@ class SyncEngine(
      */
     suspend fun leaveWithoutAccount() = passes.withLock {
         if (!mode().isSignedIn || !sessionLost.value) throw SyncError.Refused("her session is fine") // not-copy: error
+        if (states.get()?.deletionTicket != null) throw SyncError.Refused("a deletion isn't settled") // not-copy: error
         leaveLocally()
     }
 
@@ -510,6 +520,8 @@ data class SyncState(
     val lastSyncedAt: Instant?,
     val deletionPending: Boolean = false,
     val needsSignIn: Boolean = false,
+    /** Health Connect deletions she asked for that haven't reached the server. */
+    val healthDeletionQueued: Boolean = false,
 )
 
 /** What one pass did. */

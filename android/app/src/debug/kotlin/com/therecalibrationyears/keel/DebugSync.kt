@@ -41,11 +41,15 @@ object DebugSync {
 
     fun accountFactory(): (() -> AccountProvider)? = { SupabaseAccountProvider(dev) }
 
-    /** `--es uitRestore <path>` (P4's script; iOS `-uitRestore`): a backup restored as the restore screen does. */
+    /**
+     * `--es uitRestore <path>` (P4's script; iOS `-uitRestore`): a backup restored as the restore screen
+     * does, the path relative to Keel's files folder unless absolute.
+     */
     suspend fun restore(container: AppContainer, path: String) {
         fun say(line: String) { Log.i("KEEL_RESTORE", line) } // not-copy: log
         val actions = container.controller.backupActions
-        val bytes = withContext(Dispatchers.IO) { File(path).readBytes() }
+        val file = File(path).let { if (it.isAbsolute) it else File(container.appContext.filesDir, path) }
+        val bytes = withContext(Dispatchers.IO) { runCatching { file.readBytes() } }.getOrElse { return say("restore failed: $it") }
         actions.read(bytes) ?: return say("restore failed: not a Keel backup")
         when (val outcome = actions.restorePending()) {
             is RestoreOutcome.Done -> say("restored checkIns=${outcome.summary.checkIns} medications=${outcome.summary.medications}")

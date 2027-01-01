@@ -47,6 +47,9 @@ enum DeletionStatus: String, Decodable {
     case notDeleted = "not_deleted"
     /// No request with this ticket arrived.
     case unknown
+    /// The request arrived and the account is still there, but it may still be deleting (a slow
+    /// deletion outlasting the phone's wait): no answer yet.
+    case pending
 }
 
 /// A deletion ticket: 32 random bytes, base64url without padding (43 characters).

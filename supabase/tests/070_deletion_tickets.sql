@@ -11,6 +11,8 @@ begin
                         'signed in can''t record a ticket');
   return next throws_ok(format('select public.deletion_status(%L)', ticket), '42501', null,
                         'signed in can''t ask about one');
+  return next throws_ok(format('select public.record_deletion_outcome(%L, %L)', ticket, 'not_deleted'), '42501', null,
+                        'signed in can''t record an outcome');
   return next throws_ok('select count(*) from private.account_deletions', '42501', null,
                         'signed in can''t read the tickets');
   perform keel_tests.act_as_anon();
@@ -27,12 +29,19 @@ declare
   theirs text := encode(sha256('ticket-theirs'::bytea), 'hex');
   stale text := encode(sha256('ticket-stale'::bytea), 'hex');
   gone_long_ago text := encode(sha256('ticket-gone-long-ago'::bytea), 'hex');
+  gone_too_long text := encode(sha256('ticket-gone-too-long'::bytea), 'hex');
 begin
   set local role service_role;
   return next is(public.deletion_status(mine), 'unknown', 'a ticket no request brought is unknown');
   perform public.record_deletion_request(mine, her);
   perform public.record_deletion_request(theirs, other);
-  return next is(public.deletion_status(mine), 'not_deleted', 'recorded, the account still there');
+  return next is(public.deletion_status(mine), 'pending', 'recorded just now, the account still there: it may still be deleting');
+  perform public.record_deletion_outcome(theirs, 'not_deleted');
+  return next is(public.deletion_status(theirs), 'not_deleted', 'the function said nothing was deleted');
+  reset role;
+  update private.account_deletions set requested_at = now() - interval '11 minutes' where ticket_hash = mine;
+  set local role service_role;
+  return next is(public.deletion_status(mine), 'not_deleted', 'no outcome, but long past any deletion in progress');
   perform public.record_deletion_request(mine, other);
   reset role;
   delete from auth.users where id = her;
@@ -42,9 +51,11 @@ begin
   reset role;
   insert into private.account_deletions (ticket_hash, account_id, requested_at) values (stale, other, now() - interval '31 days');
   insert into private.account_deletions (ticket_hash, account_id, requested_at) values (gone_long_ago, her, now() - interval '400 days');
+  insert into private.account_deletions (ticket_hash, account_id, requested_at) values (gone_too_long, her, now() - interval '731 days');
   set local role service_role;
   return next is(public.deletion_status(stale), 'unknown', 'a failed request''s ticket goes after 30 days');
-  return next is(public.deletion_status(gone_long_ago), 'deleted', 'a deleted account''s ticket is kept, however long she was away');
+  return next is(public.deletion_status(gone_long_ago), 'deleted', 'a deleted account''s ticket is kept for months');
+  return next is(public.deletion_status(gone_too_long), 'unknown', 'and goes after two years');
   reset role;
   return next is((select count(*) from private.account_deletions where account_id = her), 2::bigint,
                  'only a hash and the account id are kept');

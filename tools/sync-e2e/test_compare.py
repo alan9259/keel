@@ -9,6 +9,7 @@ import unittest
 from compare import differences
 
 GOLDEN = os.path.join(os.path.dirname(__file__), "..", "..", "fixtures", "sync", "golden.keelbackup")
+TODAY = "2027-01-01"
 
 
 class CompareTests(unittest.TestCase):
@@ -20,8 +21,24 @@ class CompareTests(unittest.TestCase):
     def row(self, table, pred):
         return next(r for r in self.export[table] if pred(r))
 
+    def diff(self, pulled=True):
+        if pulled:
+            # The phone that pulled has none of the never-pulled data.
+            self.export["healthSamples"] = []
+            for p in self.export["profiles"]:
+                p.pop("appleUserID", None)
+        return differences(self.golden, self.export, pulled=pulled, today=TODAY)
+
+    def auto_dose(self, **changes):
+        auto = next(m for m in self.golden["medications"] if m.get("autoLogDoses") and m.get("isActive") and not m.get("deletedAt"))
+        dose = copy.deepcopy(next(r for r in self.golden["medicationLogs"] if r["medicationID"] == auto["id"]))
+        dose.update(id="28DB98B0-B25B-5515-B753-8BB9547E16F2", day=TODAY, taken=True)
+        dose.pop("deletedAt", None)
+        dose.update(changes)
+        return dose
+
     def test_the_golden_matches_itself(self):
-        self.assertEqual([], differences(self.golden, self.export, pulled=False))
+        self.assertEqual([], differences(self.golden, self.export, today=TODAY))
 
     def test_her_account_and_sent_rows_are_by_design(self):
         for table, rows in self.export.items():
@@ -30,54 +47,104 @@ class CompareTests(unittest.TestCase):
                     if r.get("ownerID"):   # her rows move to her account; built-ins have no owner anywhere
                         r["ownerID"] = "4fdbb896-1cf4-4a5e-a73a-974f8ea7e0fd"
                     r["syncStatusRaw"] = "synced"
-        self.assertEqual([], differences(self.golden, self.export, pulled=False))
+        self.assertEqual([], self.diff(pulled=False))
 
     def test_a_changed_entry_is_a_difference(self):
-        self.export["checkIns"][0]["notes"] = "changed by hand"
-        self.assertEqual(1, len(differences(self.golden, self.export, pulled=True)))
+        self.row("checkIns", lambda r: not r.get("deletedAt"))["notes"] = "changed by hand"
+        self.assertEqual(1, len(self.diff()))
 
-    def test_a_missing_or_extra_entry_is_a_difference(self):
+    def test_a_missing_extra_or_doubled_entry_is_a_difference(self):
         extra = copy.deepcopy(self.export["checkIns"][0])
         extra["id"] = "601DE000-0000-4000-8000-0000000000FF"
-        self.export["checkIns"] = self.export["checkIns"][1:] + [extra]
-        found = differences(self.golden, self.export, pulled=True)
+        self.export["checkIns"] = self.export["checkIns"][1:] + [extra, copy.deepcopy(extra)]
+        found = self.diff()
         self.assertTrue(any(line.endswith(": missing") for line in found), found)
         self.assertTrue(any(line.endswith(": extra") for line in found), found)
+        self.assertTrue(any(line.endswith("two rows with this id") for line in found), found)
+
+    def test_an_extra_removed_row_is_a_difference(self):
+        gone = copy.deepcopy(self.row("checkIns", lambda r: r.get("deletedAt")))
+        gone["id"] = "601DE000-0000-4000-8000-0000000000FE"
+        self.export["checkIns"].append(gone)
+        self.assertNotEqual([], self.diff())
+
+    def test_a_bool_is_never_a_number(self):
+        self.row("medicationLogs", lambda r: r.get("taken") is True)["taken"] = 1
+        self.assertNotEqual([], self.diff(pulled=False), "iOS can't read a number where a bool belongs")
+
+    def test_ids_compare_exactly(self):
+        row = self.row("checkIns", lambda r: not r.get("deletedAt"))
+        row["id"] = row["id"].lower()
+        self.assertNotEqual([], self.diff(pulled=False))
+
+    def test_a_format_change_is_a_difference(self):
+        self.export["version"] = 2
+        self.assertEqual(["version: 1 became 2"], self.diff(pulled=False))
 
     def test_an_emptied_tombstone_matches_only_on_the_phone_that_pulled(self):
         gone = self.row("checkIns", lambda r: r.get("deletedAt"))
         gone["notes"], gone["energy"] = None, 0
-        self.assertEqual([], differences(self.golden, self.export, pulled=True))
-        self.assertNotEqual([], differences(self.golden, self.export, pulled=False))
+        self.assertEqual([], self.diff())
+        self.assertNotEqual([], self.diff(pulled=False))
         gone["deletedAt"] = "2027-01-01T00:00:00Z"
-        self.assertNotEqual([], differences(self.golden, self.export, pulled=True), "its removal time still counts")
+        self.assertNotEqual([], self.diff(), "its removal time still counts")
 
     def test_a_live_entry_emptied_is_a_difference_even_when_pulled(self):
-        live = self.row("checkIns", lambda r: not r.get("deletedAt"))
-        live["notes"] = None
-        self.assertNotEqual([], differences(self.golden, self.export, pulled=True))
+        self.row("checkIns", lambda r: not r.get("deletedAt"))["notes"] = None
+        self.assertNotEqual([], self.diff())
 
-    def test_a_dose_the_phone_logged_itself_since_is_allowed_but_not_an_old_one(self):
-        dose = copy.deepcopy(self.export["medicationLogs"][0])
-        dose.update(id="28DB98B0-B25B-5515-B753-8BB9547E16F2", day="2027-01-01", deletedAt=None)
-        self.export["medicationLogs"].append(dose)
-        self.assertEqual([], differences(self.golden, self.export, pulled=True))
-        dose["day"] = "2026-10-01"
-        self.assertNotEqual([], differences(self.golden, self.export, pulled=True))
+    def test_todays_automatic_dose_is_allowed(self):
+        self.export["medicationLogs"].append(self.auto_dose())
+        self.assertEqual([], self.diff())
 
-    def test_untouched_built_ins_may_be_extra_but_her_choices_about_them_count(self):
+    def test_a_second_automatic_dose_for_the_same_slot_is_a_difference(self):
+        self.export["medicationLogs"] += [self.auto_dose(), self.auto_dose(id="28DB98B0-0000-5000-8000-000000000002")]
+        self.assertEqual(1, len([l for l in self.diff() if l.endswith(": extra")]))
+
+    def test_other_extra_doses_are_differences(self):
+        other = next(m for m in self.golden["medications"] if not m.get("autoLogDoses"))
+        for changes in (dict(day="2026-10-01"), dict(day="2099-01-01"), dict(medicationID=other["id"]),
+                        dict(taken=False), dict(deletedAt="2027-01-01T01:00:00Z")):
+            self.export = copy.deepcopy(self.golden)
+            self.export["medicationLogs"].append(self.auto_dose(**changes))
+            self.assertNotEqual([], self.diff(), changes)
+
+    def test_only_catalog_built_ins_may_be_extra(self):
         built_in = copy.deepcopy(self.row("symptoms", lambda r: not r["isCustom"]))
-        built_in.update(id="11111111-1111-5111-8111-111111111111", name="Brain fog")
+        built_in.update(id="2031E307-6B2D-57CE-A285-CF82F7161F47", name="Trouble sleeping")
         self.export["symptoms"].append(built_in)
-        self.assertEqual([], differences(self.golden, self.export, pulled=True))
-        self.row("symptoms", lambda r: r.get("isArchived") and not r["isCustom"])["isArchived"] = False
-        self.assertNotEqual([], differences(self.golden, self.export, pulled=True))
+        self.assertEqual([], self.diff())
+        twin = copy.deepcopy(built_in)
+        twin.update(id="11111111-1111-5111-8111-111111111111")   # not the catalog's id for its name
+        self.export["symptoms"].append(twin)
+        self.assertNotEqual([], self.diff())
 
-    def test_what_never_syncs_is_left_out_only_for_the_phone_that_pulled(self):
-        self.export["healthSamples"] = []
-        self.export["profiles"][0]["appleUserID"] = None
-        self.assertEqual([], differences(self.golden, self.export, pulled=True))
-        self.assertNotEqual([], differences(self.golden, self.export, pulled=False))
+    def test_a_second_hot_flushes_is_a_difference(self):
+        twin = copy.deepcopy(self.row("symptoms", lambda r: r["name"] == "Hot flushes"))
+        twin["id"] = "22222222-2222-5222-8222-222222222222"
+        self.export["symptoms"].append(twin)
+        self.assertNotEqual([], self.diff())
+
+    def test_her_choices_about_built_ins_count(self):
+        self.row("symptoms", lambda r: r.get("isArchived") and not r["isCustom"])["isArchived"] = False
+        self.assertNotEqual([], self.diff())
+
+    def test_never_pulled_data_must_be_absent_on_the_phone_that_pulled(self):
+        self.assertEqual([], self.diff())
+        found = differences(self.golden, copy.deepcopy(self.golden), pulled=True, today=TODAY)
+        self.assertTrue(any("healthSamples" in l for l in found), found)
+        self.assertTrue(any("appleUserID" in l for l in found), found)
+
+    def test_two_phones_must_agree_exactly_on_doses(self):
+        a = copy.deepcopy(self.golden)
+        b = copy.deepcopy(self.golden)
+        b["healthSamples"] = []
+        b["profiles"][0].pop("appleUserID", None)
+        a["medicationLogs"].append(self.auto_dose())
+        b["medicationLogs"].append(self.auto_dose())
+        self.assertEqual([], differences(a, b, agree=True))
+        b["medicationLogs"][-1]["id"] = "28DB98B0-0000-5000-8000-000000000003"
+        self.assertNotEqual([], differences(a, b, agree=True), "the same dose under two ids")
 
 
 if __name__ == "__main__":

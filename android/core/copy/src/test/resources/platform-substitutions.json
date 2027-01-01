@@ -334,5 +334,11 @@
     "android": "A copy of what Keel reads from Health Connect",
     "approvedByOwner": false,
     "note": "Back up and sync (iOS BackupSyncView, plan P3c). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. The iOS wording itself awaits the owner's sign-off."
+  },
+  {
+    "ios": " That includes the copy of your Apple Health data you asked to delete.",
+    "android": " That includes the copy of your Health Connect data you asked to delete.",
+    "approvedByOwner": false,
+    "note": "Back up and sync, Stop syncing on this phone (iOS BackupSyncView, P3c fourth review). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. The iOS wording itself awaits the owner's sign-off."
   }
 ]

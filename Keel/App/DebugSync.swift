@@ -74,10 +74,12 @@ enum DebugSync {
         }
     }
 
-    /// `-uitRestore <path>` (P4's script): restores a backup file as the restore screen does here,
-    /// with the phone local-only, and keeps her onboarded.
+    /// `-uitRestore <path>` (P4's script): restores a backup file as the restore screen does on a
+    /// local-only phone (replacing), and keeps her onboarded. Signed in, the screen merges instead;
+    /// this route refuses rather than replace under her account.
     static func restore(env: AppEnvironment, path: String) {
         func say(_ line: String) { print("KEEL_RESTORE \(line)"); fflush(stdout) }
+        guard env.sync.mode == .localOnly else { return say("restore failed: signed in (this route restores only on a local-only phone)") }
         do {
             let summary = try BackupService.restore(data: Data(contentsOf: URL(fileURLWithPath: path)), into: env.context)
             env.markOnboarded()

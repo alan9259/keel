@@ -21,6 +21,8 @@ final class FakeSyncProvider: SyncProvider {
     var loseReplyAfterRecording = false
     /// `deletion-status` fails without an answer (the function missing, a garbled reply).
     var statusFails = false
+    /// `deletion-status` answers "pending": the deletion may still be running.
+    var statusPending = false
     /// Requests that may still succeed; the next one fails, and every one after (S2).
     var requestsLeft: Int?
     /// Runs while a push is on its way, after the server has stored it (S4: an edit made then).
@@ -116,6 +118,7 @@ final class FakeSyncProvider: SyncProvider {
     func deletionStatus(ticket: String) async throws -> DeletionStatus {
         if offline { throw SyncError.offline }
         if statusFails { throw SyncError.refused("deletion-status: 404") }
+        if statusPending { requests.append("deletion status"); return .pending }
         requests.append("deletion status")
         return server.deletionStatus(ticket: ticket)
     }

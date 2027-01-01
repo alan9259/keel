@@ -275,7 +275,7 @@ class KeelAppController(
 
     private inner class BackupSync(private val engine: SyncEngine) : BackupSyncActions {
         override val status = engine.observeState().map {
-            BackupSyncStatus(BackupSyncMode.valueOf(it.mode.name), it.healthUploadOn, it.lastSyncedAt, it.deletionPending, it.needsSignIn)
+            BackupSyncStatus(BackupSyncMode.valueOf(it.mode.name), it.healthUploadOn, it.lastSyncedAt, it.deletionPending, it.needsSignIn, it.healthDeletionQueued)
         }
         override val zone: ZoneId get() = clock.zone()
         override suspend fun chooseToSync() = engine.chooseToSync()
@@ -331,7 +331,10 @@ class KeelAppController(
 
         override suspend fun stopSyncing(): LeaveOutcome = leaving { engine.stopSyncing() }
 
-        override suspend fun stopSyncingHere(): LeaveOutcome = leaving { engine.leaveWithoutAccount() }
+        override suspend fun stopSyncingHere(): LeaveOutcome = leaving {
+            engine.leaveWithoutAccount()
+            account?.signOut()   // the session kept here is no use to a phone that's stopped
+        }
 
         override suspend fun keepAccount(): KeepOutcome = scope.async {
             try {

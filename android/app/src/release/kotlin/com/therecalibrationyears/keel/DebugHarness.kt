@@ -32,7 +32,7 @@ object DebugHarness {
     suspend fun seed(container: AppContainer) = Unit
 
     @Suppress("UNUSED_PARAMETER")
-    fun apply(intent: Intent) = Unit
+    fun apply(intent: Intent, firstCreation: Boolean = true) = Unit
 
     @Suppress("UNUSED_PARAMETER")
     fun reviewAsked(started: Boolean) = Unit

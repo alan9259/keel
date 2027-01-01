@@ -205,8 +205,10 @@ final class SyncEngine {
     /// Stop syncing (D10, S16): the account and the server copy go, this phone keeps everything
     /// and is local-only again. Needs the server; offline it throws and changes nothing.
     func stopSyncing() async throws {
-        try await deleteTheAccount()
-        leaveLocally()
+        try await oneAtATime {
+            try await deleteTheAccount()
+            leaveLocally()
+        }
     }
 
     /// Asks the server to delete her account, with a ticket kept from before the request goes until
@@ -251,13 +253,36 @@ final class SyncEngine {
     }
 
     /// The server's answer about a ticket. Anything but an answer (no connection, the function
-    /// missing, a garbled reply) is offline: the outcome is still unknown (P3c, third review).
+    /// missing, a garbled reply) is offline: the outcome is still unknown (P3c, third review). So is
+    /// "pending": the deletion may still be running (fourth review).
     private func askAbout(_ ticket: String, _ provider: SyncProvider) async throws -> DeletionStatus {
-        do { return try await provider.deletionStatus(ticket: ticket) } catch is CancellationError {
+        let status: DeletionStatus
+        do { status = try await provider.deletionStatus(ticket: ticket) } catch is CancellationError {
             throw CancellationError()
         } catch {
             throw SyncError.offline
         }
+        if status == .pending { throw SyncError.offline }
+        return status
+    }
+
+    /// A deletion or "Keep my account" is under way: one at a time, whatever the screens do (a
+    /// second one could forget a ticket the first still needs; fourth review).
+    private var leavingNow = false
+
+    private func oneAtATime<T>(_ work: () async throws -> T) async throws -> T {
+        guard !leavingNow else { throw SyncError.refused("already leaving") }
+        leavingNow = true
+        defer { leavingNow = false }
+        return try await work()
+    }
+
+    /// Apple Health deletions she asked for (her consent turned off, a row removed) that haven't
+    /// reached the server: leaving without her account can't send them.
+    var healthDeletionQueued: Bool {
+        guard let state = savedState else { return false }
+        let queue = HealthUploadQueue(json: state.healthDeletionsJSON)
+        return queue.deleteAll || queue.ids.values.contains { !$0.isEmpty }
     }
 
     /// She changed her mind about a deletion that hasn't been settled ("Keep my account"). The
@@ -266,14 +291,16 @@ final class SyncEngine {
     /// everything (true). No answer throws offline and changes nothing.
     @discardableResult
     func keepAccount() async throws -> Bool {
-        guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { return false }
-        let provider = try signedInProvider()
-        if try await askAbout(ticket, provider) == .deleted {
-            leaveLocally()
-            return true
+        try await oneAtATime {
+            guard mode.isSignedIn, let ticket = savedState?.deletionTicket else { return false }
+            let provider = try signedInProvider()
+            if try await askAbout(ticket, provider) == .deleted {
+                leaveLocally()
+                return true
+            }
+            forgetDeletion()
+            return false
         }
-        forgetDeletion()
-        return false
     }
 
     /// Her session is gone and Keel can't tell whether her account is (it may have been deleted
@@ -281,7 +308,8 @@ final class SyncEngine {
     /// exists, its copy stays there until she signs in and deletes it. Without this, her only way
     /// out was Sign out, which erases the phone (P3c, third review).
     func leaveWithoutAccount() throws {
-        guard mode.isSignedIn, needsSignIn else { throw SyncError.refused("her session is fine") }
+        guard mode.isSignedIn, needsSignIn, !leavingNow else { throw SyncError.refused("her session is fine") }
+        guard savedState?.deletionTicket == nil else { throw SyncError.refused("a deletion isn't settled") }
         leaveLocally()
     }
 
@@ -298,9 +326,11 @@ final class SyncEngine {
     /// Delete account (D14, S13): the account, the server copy, then this phone's data, back to
     /// onboarding. Offline it throws and deletes nothing.
     func deleteAccount(erase: () -> Void) async throws {
-        try await deleteTheAccount()
-        erase()
-        leaveLocally()
+        try await oneAtATime {
+            try await deleteTheAccount()
+            erase()
+            leaveLocally()
+        }
     }
 
     private func signedInProvider() throws -> SyncProvider {

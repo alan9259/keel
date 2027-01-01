@@ -1912,6 +1912,40 @@ Confirm email checked 31 Dec; outcome below)**
   - Tests: iOS 632 in both modes, Android 1064 (lint clean) and 125 fake-attached, pgTAP 48;
     against dev, iOS 28 and Android 25 scenarios (plus 18 offline provider tests), and P4's script
     passes both ways again. Dev left clean.
+- **Fourth review (of 0798506, 1 Jan 2027):** no path loses data on the phone; fixed, each with a
+  test seen failing first:
+  1. Android still read a real gateway page (nginx, a Cloudflare challenge, an empty body) while
+     renewing as Auth's refusal (the SDK names an unreadable body "Unknown error"): now only a
+     snake-case Auth code ends a session.
+  2. "Keep my account", and `delete-account` after no answer, could call a deletion still running
+     "not deleted". The ticket now records the outcome when the function knows nothing was deleted,
+     and `deletion-status` answers "pending" while the account exists, no outcome is recorded and the
+     request is under ten minutes old (migration `20270101041416`, `delete-account` version 5: 409 only
+     for Auth's refusal, 503 while unsure, "already gone" only on Auth's `user_not_found`). The apps
+     treat "pending" as no answer: the ticket stays.
+  3. Stop syncing always tries to delete the account first, and offers to stop on this phone keeping
+     everything only when that finds her session gone (it no longer chooses from a cached flag, and
+     the row's subtitle stays true). That offer names a Health deletion she asked for that it can't
+     send, and it signs the stored session out. It waits while a deletion isn't settled.
+  4. iOS runs one leaving action at a time in the engine (a second could forget a ticket the first
+     still needed); Android already did, in its pass lock.
+  5. Keep my account says "Sign in again" when her session is lost too; with no answer it says Keel
+     hasn't heard back.
+  6. Tickets of deleted accounts are kept two years, not for ever (an index on the request time).
+  7. The erase test drives the app's own `eraseAllData` (it passed with the old `refresh()`).
+- **The P4 script's review (of 10801aa and 1fc5288, 1 Jan 2027):** the comparison could pass what it
+  shouldn't. Fixed: a failed iOS build stops the run (it ran the last build); each pass must report
+  no failure, and the phone that backs up its counts verified; extra doses only as one automatic
+  dose per medicine, day and time of day, today or yesterday; a bool never equals a number; ids
+  compare exactly; on the phone that pulled, health samples and `appleUserID` must be absent, not
+  skipped; an extra built-in only if it's the catalog's id for its name; `--tamper` changes a chosen
+  live check-in; the first phone syncs again and the two phones must agree exactly (`--agree`); the
+  emulator's zone goes back even if it had none (GMT); Android debug routes don't run again when
+  the activity is recreated, and a missing restore file is logged, not a crash; iOS `-uitRestore`
+  refuses on a signed-in phone (the screen merges there). `test_compare.py` has 18 tests.
+  - Tests: iOS 635 in both modes, Android 1068 (lint clean) and 125 fake-attached, pgTAP 48; against
+    dev, iOS 28 and Android 25 scenarios, and the P4 script both ways with the two phones agreeing;
+    `--tamper` caught twice. Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and
@@ -1932,8 +1966,9 @@ Confirm email checked 31 Dec; outcome below)**
   Android `--es uitRestore`, `uitSignInEmail`/`uitSignInPassword`, `--ez uitSyncNow true`,
   `--es uitExportTo`), each logging a `KEEL_` line. Against dev, with one test account:
   - the simulator seeded a week, signed in and backed up 18 rows, the counts verified;
-  - the kill switch off (S11): the next pass paused, sent nothing, and the screen said "Backup is
-    paused"; switched back on, the 4 rows queued meanwhile went up, verified;
+  - dev's `sync_enabled` turned off (S11, the kill switch on): the next pass paused, sent nothing,
+    and the screen said "Backup is paused"; turned back on, the 4 rows queued meanwhile went up,
+    verified;
   - the emulator, fresh, signed in to the same account and pulled all 22 rows; the two phones'
     exports have the same counts in every table and the same check-in ids (a first look at P4's
     comparison, which also compares every field).
@@ -1964,13 +1999,16 @@ Confirm email checked 31 Dec; outcome below)**
 **P4 progress (1 Jan 2027): the script, passing both ways against dev.**
 - `tools/sync-e2e/run.sh <simulator>` (with `compare.py` and its 9 tests, `test_compare.py`): the
   simulator restores the golden, signs in to a fresh test account and backs up; a fresh emulator
-  signs in and pulls; both export; then the same the other way round on a second account. Both
-  phones run on Sydney time, the golden's (the emulator's zone is put back after). Each export is
-  compared with the golden by the suites' rules, and crossing the server may change only what it
-  changes by design: owner and sync status; a removed record's content on the phone that pulled
-  (the server empties tombstones); imported health samples and `appleUserID` there (never on the
-  server); the Looking back cards (made at every launch); today's dose of an automatically logged
-  medicine (made by each phone at launch, under one id).
+  signs in and pulls; the first phone syncs again; all export; then the same the other way round
+  on a second account. Both phones run on Sydney time, the golden's (the emulator's zone is put back
+  after). Each pass must report no failure, and the phone that backs up its counts verified. Each
+  export is compared with the golden by the suites' rules (see the script review below for the
+  details), and the two phones' last exports with each other. Crossing the server may change only
+  what it changes by design: owner and sync status; a removed record's content on the phone that
+  pulled (the server empties tombstones); the Looking back cards (made at every launch); today's
+  dose of an automatically logged medicine (one per medicine, day and time of day). On the phone
+  that pulled, imported health samples (only ever sent, never pulled) and `appleUserID` (not on the
+  server) must be absent.
 - First run, on Brisbane time: 17 and 43 differences, every one of them by design or the time zone:
   per-day `date`s and two imported health samples' `day`s are where the day starts on the phone,
   which differ between Sydney and Brisbane. No record was lost, doubled or changed. Noted for the

@@ -129,10 +129,22 @@ class SupabaseProviderOfflineTests {
         assertEquals("the session is kept", account, backend.accountId)
     }
 
-    /** A gateway's page while renewing isn't Auth's answer: offline. */
+    /**
+     * A gateway's page while renewing isn't Auth's answer: offline, and the session is kept. Real ones
+     * (the fourth review found the SDK reads these as an Auth error named "Unknown error").
+     */
     @Test fun aGatewayPageWhileRenewingIsOffline() = runBlocking {
-        answer = { uri -> if (uri.path.endsWith("/token")) 403 to "<html>blocked</html>" else 200 to "[]" }
-        assertTrue(failure { SupabaseSyncProvider(backend(expired = true), account).counts() } is SyncError.Offline)
+        val pages = listOf(
+            "<html>\r\n<head><title>403 Forbidden</title></head>\r\n<body>\r\n<center><h1>403 Forbidden</h1></center>\r\n<hr><center>nginx</center>\r\n</body>\r\n</html>\r\n",
+            "<!DOCTYPE html><html lang=\"en-US\"><head><title>Just a moment...</title></head><body><noscript>Enable JavaScript and cookies to continue</noscript></body></html>",
+            "",
+        )
+        for (page in pages) {
+            answer = { uri -> if (uri.path.endsWith("/token")) 403 to page else 200 to "[]" }
+            val backend = backend(expired = true)
+            assertTrue(page.take(30), failure { SupabaseSyncProvider(backend, account).counts() } is SyncError.Offline)
+            assertEquals("the session is kept", account, backend.accountId)
+        }
     }
 
     /** The pass's first request, the kill switch, checks her session too (the third review's finding). */

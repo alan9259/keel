@@ -1336,21 +1336,75 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(a.checkIns.all().count, 1)
     }
 
-    /// Erasing while a pass waits on the server: nothing it fetched is applied afterwards.
+    /// Erasing everything (the app's Delete all my data) while a pass waits on the server: nothing
+    /// it fetched is applied afterwards. Through the app, so the app must tell the engine.
     func testErasingDuringAPassAppliesNothingFromIt() async throws {
         let b = phone()
         b.signIn(account)
         b.checkIns.create(mood: .good, energy: 70, notes: "from the other phone", symptoms: [], date: .now)
         await b.sync()
+        var app: AppEnvironment?
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
+                                 syncProvider: { [server] account in
+                                     let provider = FakeSyncProvider(server: server!, account: account)
+                                     provider.afterPullPage = { _ in app?.eraseAllData() }   // mid-pass
+                                     return provider
+                                 })
+        app = env
+        if env.sync.mode == .localOnly { env.sync.chooseToSync(); env.sync.signedIn(account: account) }
+        await env.sync.syncNow()
+        XCTAssertEqual(try env.context.fetch(FetchDescriptor<CheckIn>()).filter { $0.deletedAt == nil }.count, 0)
+    }
+
+    // MARK: Found by the fourth review (1 Jan 2027)
+
+    /// "Pending" (the deletion may still be running) is no answer: the ticket stays, on a retry and
+    /// on Keep my account.
+    func testAPendingDeletionKeepsTheTicket() async throws {
         let a = phone()
         a.signIn(account)
-        a.provider.afterPullPage = { [unowned a] _ in
-            RecordEraser.eraseEverything(in: a.context)
-            try? a.context.save()
-            a.engine.forgetEverything()
-        }
         await a.sync()
-        XCTAssertEqual(a.checkIns.all().count, 0)
+        a.provider.loseReplyAfterRecording = true
+        do { try await a.engine.stopSyncing() } catch {}
+        a.provider.loseReplyAfterRecording = false
+        a.provider.signedOut = true
+        a.provider.statusPending = true
+        do {
+            try await a.engine.stopSyncing()
+            XCTFail("pending")
+        } catch SyncError.offline {}
+        XCTAssertTrue(a.engine.deletionPending)
+        do {
+            try await a.engine.keepAccount()
+            XCTFail("pending")
+        } catch SyncError.offline {}
+        XCTAssertTrue(a.engine.deletionPending, "Keep my account doesn't forget a deletion that may still happen")
+    }
+
+    /// Leaving without the account waits while a deletion isn't settled.
+    func testLeavingWithoutTheAccountWaitsForAPendingDeletion() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.signedOut = true
+        await a.sync()
+        XCTAssertTrue(a.engine.needsSignIn)
+        a.provider.signedOut = false
+        a.provider.offline = true
+        do { try await a.engine.stopSyncing() } catch {}   // her session back, then no answer
+        XCTAssertTrue(a.engine.deletionPending)
+        XCTAssertThrowsError(try a.engine.leaveWithoutAccount(), "the deletion she asked for may have happened")
+    }
+
+    /// A Health deletion she asked for that hasn't gone is named when she leaves without her account.
+    func testAQueuedHealthDeletionIsKnown() async throws {
+        let a = phone()
+        a.signIn(account)
+        a.engine.setHealthUpload(true)
+        await a.sync()
+        XCTAssertFalse(a.engine.healthDeletionQueued)
+        a.engine.setHealthUpload(false)
+        XCTAssertTrue(a.engine.healthDeletionQueued)
     }
 
     /// With no session and nothing ever sent, stopping sync asks her to sign in again.

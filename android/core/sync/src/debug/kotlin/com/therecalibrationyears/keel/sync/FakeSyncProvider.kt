@@ -19,6 +19,8 @@ class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncPr
     @Volatile var loseReplyAfterRecording = false
     /** `deletion-status` fails without an answer (the function missing, a garbled reply). */
     @Volatile var statusFails = false
+    /** `deletion-status` answers "pending": the deletion may still be running. */
+    @Volatile var statusPending = false
     /** Requests that may still succeed; the next one fails, and every one after (S2). */
     @Volatile var requestsLeft: Int? = null
     /** Runs while a push is on its way, after the server has stored it (S4: an edit made then). */
@@ -107,6 +109,7 @@ class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncPr
     override suspend fun deletionStatus(ticket: String): DeletionStatus {
         if (offline) throw SyncError.Offline()
         if (statusFails) throw SyncError.Refused("deletion-status: 404") // not-copy: error
+        if (statusPending) return DeletionStatus.PENDING
         synchronized(made) { made += "deletion status" }
         return server.deletionStatus(ticket)
     }

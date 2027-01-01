@@ -21,10 +21,11 @@ struct BackupSyncView: View {
     @State private var asking: Question?
 
     private enum Question: Identifiable {
-        case stopSyncing, signOut(warning: String?), deleteAccount
+        case stopSyncing, stopSyncingHere, signOut(warning: String?), deleteAccount
         var id: String {
             switch self {
             case .stopSyncing: "stop"
+            case .stopSyncingHere: "stopHere"
             case .signOut: "signOut"
             case .deleteAccount: "delete"
             }
@@ -280,16 +281,24 @@ struct BackupSyncView: View {
 
     private func alert(for question: Question) -> Alert {
         switch question {
-        case .stopSyncing where env.sync.needsSignIn && !env.sync.deletionPending:
-            // Her session is gone and her account may be too: stop here, keeping everything.
-            return Alert(title: Text("Stop syncing?"),
-                         message: Text("Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it."),
-                         primaryButton: .destructive(Text("Stop syncing")) { leave { try env.sync.leaveWithoutAccount() } },
-                         secondaryButton: .cancel())
         case .stopSyncing:
             return Alert(title: Text("Stop syncing?"),
                          message: Text("This deletes your Keel account and the copy in it. Everything stays on this phone."),
-                         primaryButton: .destructive(Text("Stop syncing")) { leave { try await env.sync.stopSyncing() } },
+                         primaryButton: .destructive(Text("Stop syncing")) { leave(stopping: true) { try await env.sync.stopSyncing() } },
+                         secondaryButton: .cancel())
+        case .stopSyncingHere:
+            // Stop syncing found her session gone and couldn't delete the account: stop here instead,
+            // keeping everything (P3c, third and fourth reviews).
+            let health = env.sync.healthDeletionQueued
+                ? " That includes the copy of your Apple Health data you asked to delete." : ""
+            return Alert(title: Text("Stop syncing on this phone?"),
+                         message: Text("Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it." + health),
+                         primaryButton: .destructive(Text("Stop syncing")) {
+                             leave {
+                                 try env.sync.leaveWithoutAccount()
+                                 await env.account()?.signOut()
+                             }
+                         },
                          secondaryButton: .cancel())
         case .signOut(let warning):
             let text = warning
@@ -308,7 +317,7 @@ struct BackupSyncView: View {
         }
     }
 
-    private func leave(_ work: @escaping () async throws -> Void) {
+    private func leave(stopping: Bool = false, _ work: @escaping () async throws -> Void) {
         guard !leaving else { return }
         leaving = true
         Task {
@@ -318,6 +327,9 @@ struct BackupSyncView: View {
                 message = nil
             } catch SyncError.offline {
                 message = "Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected."
+            } catch SyncError.signedOut where stopping {
+                message = nil
+                asking = .stopSyncingHere   // it couldn't delete the account: offer to stop here
             } catch SyncError.signedOut {
                 message = "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
             } catch {
@@ -333,12 +345,16 @@ struct BackupSyncView: View {
         Task {
             defer { leaving = false }
             do {
-                message = try await env.sync.keepAccount()
-                    ? "Your account had already been deleted. Everything stays on this phone."
-                    : "Your account is kept, and backing up starts again."
-                env.requestSync()
+                if try await env.sync.keepAccount() {
+                    message = "Your account had already been deleted. Everything stays on this phone."
+                } else {
+                    message = env.sync.needsSignIn
+                        ? "Your account is kept. Sign in again to carry on backing up."
+                        : "Your account is kept, and backing up starts again."
+                    env.requestSync()
+                }
             } catch {
-                message = "Keel couldn't reach the server. Check your connection, or try again in a moment."
+                message = "Keel hasn't heard back from the server yet. Try again in a moment."
             }
         }
     }

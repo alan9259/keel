@@ -39,7 +39,7 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *   uitSignInEmail <email> uitSignInPassword <password>
  *                            sign in to a dev test account, one pass, log KEEL_SIGNIN (iOS -uitSignIn)
  *   uitSyncNow true          one pass on a phone already signed in (KEEL_SYNCNOW)
- *   uitExportTo <path>       write this phone's backup to the path, e.g. files/export.keelbackup (KEEL_EXPORT)
+ *   uitExportTo <path>       write this phone's backup to the path, relative to files/ (e.g. export.keelbackup) (KEEL_EXPORT)
  *   uitBackupConnecting true Back up and sync opens at its sign-in form (iOS -uitBackupConnecting)
  *   uitReviewPrompt true     someone due a review ask saves a new "Good" entry; logs KEEL_REVIEW
  *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
@@ -92,7 +92,12 @@ object DebugHarness {
     fun cycleSheetDay(clock: KeelClock): LocalDate? =
         if (cycleSheet) clock.now().atZone(clock.zone()).toLocalDate().minusDays(2) else null
 
-    fun apply(intent: Intent) {
+    /**
+     * Reads the launch's extras. [firstCreation] is false when Android recreates the activity (a
+     * rotation, a colour mode change): the look carries over, but nothing that acts (seeds, restore,
+     * sign-in, export) runs a second time.
+     */
+    fun apply(intent: Intent, firstCreation: Boolean = true) {
         themeId = intent.getStringExtra("uitTheme")
         colourMode = when {
             intent.hasExtra("uitDark") -> if (intent.getBooleanExtra("uitDark", false)) ColourMode.DARK else ColourMode.LIGHT
@@ -111,6 +116,7 @@ object DebugHarness {
         reviewAskedThisVersion = intent.getBooleanExtra("uitReviewAskedThisVersion", false)
         gpInitialStep = intent.getStringExtra("uitGPStep")?.let { raw -> GPSummaryStep.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
         activitiesPeriod = intent.getStringExtra("uitActivitiesPeriod")?.let { raw -> ActivityPeriod.entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } }
+        if (!firstCreation) return
         seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt", "uitDevPing", "uitSyncProbe")
             .filter { intent.getBooleanExtra(it, false) }
         syncProbeRestore = intent.getStringExtra("uitSyncProbeRestore")

@@ -72,6 +72,8 @@ data class BackupSyncStatus(
     val lastSyncedAt: Instant?,
     val deletionPending: Boolean = false,
     val needsSignIn: Boolean = false,
+    /** Health Connect deletions she asked for that haven't reached the server. */
+    val healthDeletionQueued: Boolean = false,
 )
 
 /** How signing in or making an account went. */
@@ -218,12 +220,18 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
         }
     }
 
-    fun leave(work: suspend () -> LeaveOutcome) {
+    fun leave(stopping: Boolean = false, work: suspend () -> LeaveOutcome) {
         if (leaving) return
         leaving = true
         scope.launch {
             try {
-                message = when (work()) {
+                val outcome = work()
+                if (stopping && outcome == LeaveOutcome.SIGNED_OUT) {
+                    message = null
+                    asking = Question.StopSyncingHere   // it couldn't delete the account: offer to stop here
+                    return@launch
+                }
+                message = when (outcome) {
                     LeaveOutcome.DONE -> null
                     LeaveOutcome.OFFLINE -> "Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected."
                     LeaveOutcome.SIGNED_OUT -> "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
@@ -241,9 +249,13 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
         scope.launch {
             try {
                 message = when (actions.keepAccount()) {
-                    KeepOutcome.KEPT -> "Your account is kept, and backing up starts again."
+                    KeepOutcome.KEPT -> if (status?.needsSignIn == true) {
+                        "Your account is kept. Sign in again to carry on backing up."
+                    } else {
+                        "Your account is kept, and backing up starts again."
+                    }
                     KeepOutcome.ALREADY_DELETED -> "Your account had already been deleted. Everything stays on this phone."
-                    KeepOutcome.OFFLINE -> "Keel couldn't reach the server. Check your connection, or try again in a moment."
+                    KeepOutcome.OFFLINE -> "Keel hasn't heard back from the server yet. Try again in a moment."
                 }
             } finally {
                 leaving = false
@@ -281,9 +293,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                 onBackUpNow = actions::backUpNow,
                 onKeepAccount = ::keepAccount,
                 onHealth = { on -> scope.launch { actions.setHealthUpload(on); actions.backUpNow() } },
-                onStopSyncing = {
-                    asking = if (current.needsSignIn && !current.deletionPending) Question.StopSyncingHere else Question.StopSyncing
-                },
+                onStopSyncing = { asking = Question.StopSyncing },
                 onSignOut = {
                     scope.launch {
                         val unsent = actions.unsentCount()
@@ -309,13 +319,16 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
         when (question) {
             Question.StopSyncing -> Confirm(
                 "Stop syncing?", "This deletes your Keel account and the copy in it. Everything stays on this phone.", "Stop syncing", dismiss,
-            ) { leave(actions::stopSyncing) }
+            ) { leave(stopping = true, work = actions::stopSyncing) }
+            // Stop syncing found her session gone and couldn't delete the account: stop here instead,
+            // keeping everything (third and fourth reviews).
             Question.StopSyncingHere -> Confirm(
-                "Stop syncing?",
-                "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it.",
+                "Stop syncing on this phone?",
+                "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it." +
+                    if (status?.healthDeletionQueued == true) " That includes the copy of your Health Connect data you asked to delete." else "",
                 "Stop syncing",
                 dismiss,
-            ) { leave(actions::stopSyncingHere) }
+            ) { leave(work = actions::stopSyncingHere) }
             is Question.SignOut -> Confirm(
                 "Sign out?",
                 question.warning ?: "Your entries leave this phone. They're safe in your account, and come back when you sign in again.",
@@ -327,7 +340,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                 "This deletes your Keel account, the copy in it, and everything on this phone. You'll start again from the beginning.",
                 "Delete account",
                 dismiss,
-            ) { leave(actions::deleteAccount) }
+            ) { leave(work = actions::deleteAccount) }
         }
     }
 }

@@ -51,27 +51,27 @@ export default {
     const { error } = await ctx.supabaseAdmin.auth.admin.deleteUser(userId)
     // Already gone: a retry after a reply that never reached her phone (the session is checked by
     // its signature, so a deleted account's unexpired token still gets here). Deleted is what she
-    // asked for, so it's an answer, not an error (P3c review).
-    if (error && (error.status === 404 || error.code === 'user_not_found')) {
+    // asked for, so it's an answer, not an error (P3c review). Auth names it; a bare 404 could be a
+    // gateway's.
+    if (error && error.code === 'user_not_found') {
       return Response.json({ deleted: true, already: true })
     }
     if (error) {
       console.error('delete-account: deleteUser failed', error.status, error.code)
-      // Auth answered and refused: nothing was deleted, and the phone says so.
+      // Auth answered and refused: nothing was deleted, the ticket says so, and so does the phone.
       if (error.status >= 400 && error.status < 500) {
+        if (ticket !== null) {
+          await ctx.supabaseAdmin.rpc('record_deletion_outcome', { p_ticket_hash: await sha256Hex(ticket), p_outcome: 'not_deleted' })
+        }
         return Response.json({ error: 'not_deleted' }, { status: 409 })
       }
-      // No answer, or a server error: the deletion may have gone through after all (a large account
-      // outlasting a timeout). Deleting is one transaction, so the account is either there or gone:
-      // look (P3c, third review).
+      // No answer, or a server error: the deletion may have gone through, or may still be running
+      // (a large account outlasting a timeout). Gone, and it's done; otherwise the phone keeps its
+      // ticket, and deletion-status says "pending" until it's settled (P3c, third and fourth reviews).
       const looked = await ctx.supabaseAdmin.auth.admin.getUserById(userId)
-      if (looked.error && (looked.error.status === 404 || looked.error.code === 'user_not_found')) {
+      if (looked.error && looked.error.code === 'user_not_found') {
         return Response.json({ deleted: true })
       }
-      if (!looked.error && looked.data?.user) {
-        return Response.json({ error: 'not_deleted' }, { status: 409 })
-      }
-      // Still can't tell: the phone keeps its ticket, and deletion-status settles it later.
       return Response.json({ error: 'unknown' }, { status: 503 })
     }
     return Response.json({ deleted: true })

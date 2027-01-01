@@ -1342,6 +1342,62 @@ class SyncScenarioTests {
         assertEquals(1, a.checkIns.all().size)
     }
 
+    // Found by the fourth review (1 Jan 2027)
+
+    /** Port of testAPendingDeletionKeepsTheTicket. */
+    @Test fun aPendingDeletionKeepsTheTicket() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.loseReplyAfterRecording = true
+        runCatching { a.engine.stopSyncing() }
+        a.provider.loseReplyAfterRecording = false
+        a.provider.signedOut = true
+        a.provider.statusPending = true
+        try {
+            a.engine.stopSyncing()
+            fail("pending")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue(a.state().deletionPending)
+        try {
+            a.engine.keepAccount()
+            fail("pending")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue("Keep my account doesn't forget a deletion that may still happen", a.state().deletionPending)
+    }
+
+    /** Port of testLeavingWithoutTheAccountWaitsForAPendingDeletion. */
+    @Test fun leavingWithoutTheAccountWaitsForAPendingDeletion() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.signedOut = true
+        a.sync()
+        assertTrue(a.state().needsSignIn)
+        a.provider.signedOut = false
+        a.provider.offline = true
+        runCatching { a.engine.stopSyncing() }
+        assertTrue(a.state().deletionPending)
+        try {
+            a.engine.leaveWithoutAccount()
+            fail("the deletion she asked for may have happened")
+        } catch (e: SyncError.Refused) {
+        }
+    }
+
+    /** Port of testAQueuedHealthDeletionIsKnown. */
+    @Test fun aQueuedHealthDeletionIsKnown() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.engine.setHealthUpload(true)
+        a.sync()
+        assertFalse(a.state().healthDeletionQueued)
+        a.engine.setHealthUpload(false)
+        assertTrue(a.state().healthDeletionQueued)
+    }
+
     /** Port of testStopSyncingThatNeverReachedTheServerIsNotTakenAsDone. */
     @Test fun stopSyncingThatNeverReachedTheServerIsNotTakenAsDone() = runBlocking {
         val a = phone()

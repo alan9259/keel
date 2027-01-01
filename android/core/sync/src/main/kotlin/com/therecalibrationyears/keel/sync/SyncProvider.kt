@@ -54,6 +54,8 @@ enum class DeletionStatus(val raw: String) {
     NOT_DELETED("not_deleted"),
     /** No request with this ticket arrived. */
     UNKNOWN("unknown"),
+    /** The request arrived and the account is still there, but it may still be deleting: no answer yet. */
+    PENDING("pending"),
     ;
 
     companion object {

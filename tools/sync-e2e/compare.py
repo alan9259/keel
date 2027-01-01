@@ -1,34 +1,58 @@
 #!/usr/bin/env python3
 """Compares a phone's backup with the golden after a trip through the server (plan P4, L6).
 
-    compare.py <golden> <export> [--pulled]
+    compare.py <golden> <export> --today YYYY-MM-DD [--pulled]
+    compare.py <one phone's export> <the other's> --agree
 
 The rules are the suites' BackupComparison (KeelTests/SharedFixtureTests.swift, Android
 core/data BackupComparison.kt): the same top-level fields and, in each table, the same records by
-id with the same fields (numbers by value; duplicates, missing and extra rows are differences),
-leaving out the archive's own exportedAt and appVersion and the profile's phone fields. Crossing
-the server changes some things by design, which are left out too:
+id (exactly, case included) with the same fields (numbers by value, a bool never equal to a number;
+duplicates, missing and extra rows are differences), leaving out the archive's own exportedAt and
+appVersion and the profile's phone fields. One difference from the suites: a field that's null and
+a field that's absent count as the same (the two platforms write an empty optional differently).
+
+Crossing the server changes some things by design, and only those are allowed:
   - every row's ownerID and syncStatusRaw (her rows move to her account and are marked sent, R9);
   - built-in symptoms: they never travel (every phone has the catalog), only her choices about them
-    do, so a built-in the golden has must match on what she can change, and a phone may hold
-    built-ins the golden doesn't list;
+    do. A built-in the golden has must match on what she can change; an extra one is allowed only
+    if it's a catalog entry (its id is the catalog's id for its name,
+    fixtures/sync/builtin-symptom-ids.json) the golden doesn't list;
   - the Looking back cards: every launch makes them afresh from her entries (R13);
-  - a dose logged by the phone itself after the golden was made: an automatically logged medicine
-    gets today's dose at launch (D22), on every phone, under one id (S20);
-  - with --pulled (the phone that signed in and pulled): imported health samples (this phone's own
-    imports, never pulled), the profile's appleUserID (not on the server, P2), and a removed record's
-    content: the server empties a tombstone, so it must match on its id and times only.
+  - an automatically logged medicine's dose for today (or yesterday, across midnight), logged by the
+    phone itself at launch (D22): only for a live medicine set to log itself, taken, not removed,
+    and only one per medicine, day and time of day (S20);
+  - with --pulled (the phone that signed in and pulled): a removed record's content (the server
+    empties a tombstone, so it must match on its id and times only). Imported health samples and the
+    profile's appleUserID must be absent there: health data is only ever sent, never pulled, and
+    appleUserID isn't on the server (P2).
+With --agree, two phones' exports are compared with each other by the --pulled rules, with no
+allowance for doses: after both have synced, they must hold the same records.
 Both phones run on Sydney time, the golden's (run.sh sets it), so dates compare exactly.
 Prints one line per difference and exits 1 if there are any.
 """
+import datetime
 import json
+import os
 import sys
 
 PHONE_FIELDS = {"healthKitAuthorized", "localeID", "timeZoneID", "appVersion", "deviceModel", "osVersion"}
 PER_ROW = {"ownerID", "syncStatusRaw"}
-NOT_SYNCED = {"healthSamples", "dailySummaries", "chatMessages"}
+NEVER_PULLED = {"healthSamples"}
+NOT_COMPARED = {"insights"}
 BUILT_IN_CHANGEABLE = {"id", "name", "categoryRaw", "isArchived", "isCustom"}
 TOMBSTONE_KEPT = {"id", "createdAt", "updatedAt", "deletedAt"}
+
+_catalog = None
+
+
+def catalog():
+    """The built-in symptoms' ids by name (the same on every phone, plan P1b)."""
+    global _catalog
+    if _catalog is None:
+        path = os.path.join(os.path.dirname(__file__), "..", "..", "fixtures", "sync", "builtin-symptom-ids.json")
+        with open(path, encoding="utf-8") as f:
+            _catalog = {b["name"]: b["id"] for b in json.load(f)["builtIns"]}
+    return _catalog
 
 
 def load(path):
@@ -37,20 +61,23 @@ def load(path):
 
 
 def is_built_in(table, row):
-    return table == "symptoms" and not row.get("isCustom") and not row.get("ownerID")
+    return table == "symptoms" and row.get("isCustom") is False and not row.get("ownerID")
 
 
-def rows(archive, table, problems, label, pulled=False):
+def is_catalog_entry(row):
+    return catalog().get(row.get("name")) == row.get("id")
+
+
+def rows(archive, table, problems, label, pulled):
     by_id = {}
     for row in archive.get(table) or []:
         rid = row.get("id")
         if rid is None:
             problems.append(f"{label} {table}: a row with no id")
             continue
-        rid = rid.upper()
         if rid in by_id:
             problems.append(f"{label} {table} {rid}: two rows with this id")
-        keep = {k: v for k, v in row.items() if k not in PER_ROW}
+        keep = {k: v for k, v in row.items() if k not in PER_ROW and v is not None}
         if table == "profiles":
             keep = {k: v for k, v in keep.items() if k not in PHONE_FIELDS}
             if pulled:
@@ -59,56 +86,93 @@ def rows(archive, table, problems, label, pulled=False):
             keep = {k: v for k, v in keep.items() if k in TOMBSTONE_KEPT}
         if is_built_in(table, row):
             keep = {k: v for k, v in keep.items() if k in BUILT_IN_CHANGEABLE}
-            keep["_builtIn"] = True
-        if "id" in keep:
-            keep["id"] = rid
+            keep["_catalog"] = is_catalog_entry(row)
         by_id[rid] = keep
     return by_id
 
 
 def same(a, b):
     if isinstance(a, bool) or isinstance(b, bool):
-        return a == b
+        return type(a) is type(b) and a == b
     if isinstance(a, (int, float)) and isinstance(b, (int, float)):
         return float(a) == float(b)
     return a == b
 
 
-def differences(golden, export, pulled):
+def allowed_doses(golden, export, today):
+    """The extra doses a phone may have logged itself: one per auto-logged medicine, day and slot."""
+    days = {today, (datetime.date.fromisoformat(today) - datetime.timedelta(days=1)).isoformat()}
+    auto = {m["id"] for m in golden.get("medications") or []
+            if m.get("autoLogDoses") is True and m.get("isActive") is True and not m.get("deletedAt")}
+    known = {r["id"] for r in golden.get("medicationLogs") or []}
+    taken_slots = {(r.get("medicationID"), r.get("day"), r.get("slot")) for r in golden.get("medicationLogs") or []}
+    allowed, seen = set(), set()
+    for r in export.get("medicationLogs") or []:
+        if r.get("id") in known:
+            continue
+        key = (r.get("medicationID"), r.get("day"), r.get("slot"))
+        if (r.get("medicationID") in auto and r.get("taken") is True and not r.get("deletedAt")
+                and r.get("day") in days and key not in seen and key not in taken_slots):
+            allowed.add(r["id"])
+        seen.add(key)
+    return allowed
+
+
+def differences(expected, actual, pulled=False, today=None, agree=False):
     lines = []
-    for key in sorted(set(golden) | set(export)):
+    if agree:
+        pulled = True
+    doses = set() if agree or today is None else allowed_doses(expected, actual, today)
+    for key in sorted(set(expected) | set(actual)):
         if key in ("exportedAt", "appVersion"):
             continue
-        a, b = golden.get(key), export.get(key)
+        a, b = expected.get(key), actual.get(key)
         if isinstance(a, list) or isinstance(b, list):
-            if key == "insights" or (pulled and key in NOT_SYNCED):
+            if key in NOT_COMPARED:
                 continue
-            want = rows(golden, key, lines, "golden", pulled)
-            got = rows(export, key, lines, "export", pulled)
-            made = (golden.get("exportedAt") or "")[:10]
+            if pulled and key in NEVER_PULLED:
+                if agree:
+                    continue
+                for row in b or []:
+                    lines.append(f"{key} {row.get('id')}: present on the phone that pulled (never pulled)")
+                continue
+            want = rows(expected, key, lines, "expected", pulled)
+            got = rows(actual, key, lines, "actual", pulled)
             for rid in sorted(set(want) - set(got)):
+                if agree and want[rid].get("_catalog"):
+                    continue  # an untouched built-in one phone lists and the other doesn't
                 lines.append(f"{key} {rid}: missing")
+            names = {r.get("name") for r in want.values()} if key == "symptoms" else set()
             for rid in sorted(set(got) - set(want)):
-                if got[rid].get("_builtIn"):
-                    continue  # a built-in she hasn't touched: every phone has the catalog
-                if key == "medicationLogs" and (got[rid].get("day") or "") > made:
-                    continue  # a dose this phone logged itself since (an automatically logged medicine)
+                if got[rid].get("_catalog") and (agree or got[rid].get("name") not in names):
+                    continue  # a catalog built-in she hasn't touched: every phone has the catalog
+                if key == "medicationLogs" and rid in doses:
+                    continue  # a dose this phone logged itself today (an automatically logged medicine)
                 lines.append(f"{key} {rid}: extra")
             for rid in sorted(set(want) & set(got)):
                 x, y = want[rid], got[rid]
-                for field in sorted(set(x) | set(y)):
+                for field in sorted((set(x) | set(y)) - {"_catalog"}):
                     if not same(x.get(field), y.get(field)):
                         lines.append(f"{key} {rid}.{field}: {x.get(field)!r} became {y.get(field)!r}")
         elif not same(a, b):
             lines.append(f"{key}: {a!r} became {b!r}")
+    if pulled and not agree:
+        for profile in actual.get("profiles") or []:
+            if profile.get("appleUserID") is not None:
+                lines.append(f"profiles {profile.get('id')}.appleUserID: present on the phone that pulled (not on the server)")
     return lines
 
 
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    if len(args) != 2:
+    today = None
+    if "--today" in sys.argv:
+        today = sys.argv[sys.argv.index("--today") + 1]
+        args = [a for a in args if a != today]
+    agree = "--agree" in sys.argv
+    if len(args) != 2 or (not agree and today is None):
         sys.exit(__doc__)
-    found = differences(load(args[0]), load(args[1]), "--pulled" in sys.argv)
+    found = differences(load(args[0]), load(args[1]), pulled="--pulled" in sys.argv, today=today, agree=agree)
     for line in found:
         print(f"  {line}")
     print(f"{len(found)} differences")

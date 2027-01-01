@@ -73,7 +73,7 @@ class MainActivity : FragmentActivity() {
         val controller = container.controller
         installSplashScreen().setKeepOnScreenCondition { !controller.isReady }
         super.onCreate(savedInstanceState)
-        DebugHarness.apply(intent)
+        DebugHarness.apply(intent, firstCreation = savedInstanceState == null)
         lifecycleScope.launch { DebugHarness.seed(container) }
         if (savedInstanceState == null) handleReminderTap(intent)
         container.biometrics.attach(this)
