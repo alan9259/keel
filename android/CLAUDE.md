@@ -248,7 +248,9 @@ create_account, pathway, health, ready). For a truly fresh start:
   the account sends a ticket kept on `device_state` until the outcome is known; only
   `deletion-status` settles a lost reply (never a dead session). `--es uitRoute backup_sync`,
   `--ez uitBackupConnecting true` and `--es uitSignInEmail … --es uitSignInPassword …` (a dev test
-  account from `supabase/tests/node/accounts.mjs`) drive it. New rows take the container's
+  account from `supabase/tests/node/accounts.mjs`) drive it; P4's script adds `--es uitRestore <path>`
+  (before signing in), `--ez uitSyncNow true` and `--es uitExportTo <path>` (after; relative to
+  `files/`), each logging a `KEEL_` line. New rows take the container's
   `owner` (her account while she syncs), never `identity.ownerId` (`WritePathGuardTests`).
   `device_state` is written field by field (`DeviceStateDao`'s updates): the engine and onboarding
   write it at the same time. Ids on the wire are upper case on the phone, lower case on the server.

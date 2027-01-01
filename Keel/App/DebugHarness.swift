@@ -20,7 +20,11 @@ import UIKit
 ///   -uitSeedImportedFlow     Apple Health period days beside one of her own
 ///   -uitSeedEnergyMix        Drained, Drained, Charged (Home Energy label check)
 ///   -uitRouteCycle|Meds|Patterns  push that screen on launch (-uitRouteBackupSync: Back up and sync)
+///   P4's script, run in this order, each logging a KEEL_ line (plan P3c, debug routes):
+///   -uitRestore <path>       restore a backup file, as the restore screen does (KEEL_RESTORE)
 ///   -uitSignIn <email> <password>  sign in to a dev test account and run one pass (KEEL_SIGNIN)
+///   -uitSyncNow              run one pass on a phone already signed in (KEEL_SYNCNOW)
+///   -uitExportTo <path>      write this phone's backup to the path (KEEL_EXPORT)
 enum DebugHarness {
     private static var args: Set<String> { Set(ProcessInfo.processInfo.arguments) }
 
@@ -674,9 +678,21 @@ enum DebugHarness {
         if args.contains("-uitBackupConnecting"), env.sync.mode == .localOnly { env.sync.chooseToSync() }
 
         let ordered = ProcessInfo.processInfo.arguments
-        if let i = ordered.firstIndex(of: "-uitSignIn"), i + 2 < ordered.count {
-            let email = ordered[i + 1], password = ordered[i + 2]
-            Task { await DebugSync.signIn(env: env, email: email, password: password) }
+        func values(after flag: String, count: Int = 1) -> [String]? {
+            guard let i = ordered.firstIndex(of: flag), i + count < ordered.count else { return nil }
+            return Array(ordered[(i + 1)...(i + count)])
+        }
+        let restore = values(after: "-uitRestore")?.first
+        let signIn = values(after: "-uitSignIn", count: 2)
+        let syncNow = ordered.contains("-uitSyncNow")
+        let exportTo = values(after: "-uitExportTo")?.first
+        if restore != nil || signIn != nil || syncNow || exportTo != nil {
+            Task {
+                if let restore { DebugSync.restore(env: env, path: restore) }
+                if let signIn { await DebugSync.signIn(env: env, email: signIn[0], password: signIn[1]) }
+                if syncNow { await DebugSync.syncNow(env: env) }
+                if let exportTo { DebugSync.export(env: env, path: exportTo) }
+            }
         }
 
         if args.contains("-uitMedCancelFlow") {

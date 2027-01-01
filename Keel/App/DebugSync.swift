@@ -74,6 +74,40 @@ enum DebugSync {
         }
     }
 
+    /// `-uitRestore <path>` (P4's script): restores a backup file as the restore screen does here,
+    /// with the phone local-only, and keeps her onboarded.
+    static func restore(env: AppEnvironment, path: String) {
+        func say(_ line: String) { print("KEEL_RESTORE \(line)"); fflush(stdout) }
+        do {
+            let summary = try BackupService.restore(data: Data(contentsOf: URL(fileURLWithPath: path)), into: env.context)
+            env.markOnboarded()
+            say("restored checkIns=\(summary.checkIns) medications=\(summary.medications) logs=\(summary.medicationLogs)")
+        } catch {
+            say("restore failed: \(error)")
+        }
+    }
+
+    /// `-uitSyncNow` (P4's script): one pass on a phone already signed in (its session kept).
+    static func syncNow(env: AppEnvironment) async {
+        func say(_ line: String) { print("KEEL_SYNCNOW \(line)"); fflush(stdout) }
+        guard let report = await env.sync.syncNow() else { return say("no pass ran mode=\(env.sync.mode.rawValue)") }
+        say("mode=\(report.mode.rawValue) verified=\(String(describing: report.verified)) pushed=\(report.pushed) "
+            + "pulled=\(report.pulled) failure=\(report.failure ?? "none")")
+    }
+
+    /// `-uitExportTo <path>` (P4's script): this phone's backup, written to the path (a path in the
+    /// app's container, which the script finds with `simctl get_app_container`).
+    static func export(env: AppEnvironment, path: String) {
+        func say(_ line: String) { print("KEEL_EXPORT \(line)"); fflush(stdout) }
+        do {
+            let data = try BackupService.exportData(context: env.context)
+            try data.write(to: URL(fileURLWithPath: path), options: .atomic)
+            say("wrote bytes=\(data.count) path=\(path)")
+        } catch {
+            say("export failed: \(error)")
+        }
+    }
+
     /// `-uitSignIn <email> <password>`: the Back up screen's sign-in, then one pass, for the simulator
     /// gate and P4's script. Dev test accounts only (tools/sync, accounts.mjs).
     static func signIn(env: AppEnvironment, email: String, password: String) async {

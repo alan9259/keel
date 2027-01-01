@@ -41,6 +41,41 @@ object DebugSync {
 
     fun accountFactory(): (() -> AccountProvider)? = { SupabaseAccountProvider(dev) }
 
+    /** `--es uitRestore <path>` (P4's script; iOS `-uitRestore`): a backup restored as the restore screen does. */
+    suspend fun restore(container: AppContainer, path: String) {
+        fun say(line: String) { Log.i("KEEL_RESTORE", line) } // not-copy: log
+        val actions = container.controller.backupActions
+        val bytes = withContext(Dispatchers.IO) { File(path).readBytes() }
+        actions.read(bytes) ?: return say("restore failed: not a Keel backup")
+        when (val outcome = actions.restorePending()) {
+            is RestoreOutcome.Done -> say("restored checkIns=${outcome.summary.checkIns} medications=${outcome.summary.medications}")
+            else -> say("restore failed: $outcome")
+        }
+    }
+
+    /** `--ez uitSyncNow true` (P4's script; iOS `-uitSyncNow`): one pass on a phone already signed in. */
+    suspend fun syncNow(container: AppContainer) {
+        fun say(line: String) { Log.i("KEEL_SYNCNOW", line) } // not-copy: log
+        val report = container.sync.syncNow() ?: return say("no pass ran mode=${container.sync.mode().raw}")
+        say("mode=${report.mode.raw} verified=${report.verified} pushed=${report.pushed} pulled=${report.pulled} failure=${report.failure ?: "none"}")
+    }
+
+    /**
+     * `--es uitExportTo <path>` (P4's script; iOS `-uitExportTo`): this phone's backup, written to the
+     * path, relative to Keel's files folder unless absolute (read it with `run-as … cat files/…`).
+     */
+    suspend fun export(container: AppContainer, path: String) {
+        fun say(line: String) { Log.i("KEEL_EXPORT", line) } // not-copy: log
+        try {
+            val bytes = container.controller.backupActions.exportData()
+            val file = File(path).let { if (it.isAbsolute) it else File(container.appContext.filesDir, path) }
+            withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+            say("wrote bytes=${bytes.size} path=${file.absolutePath}")
+        } catch (e: Exception) {
+            say("export failed: $e")
+        }
+    }
+
     /**
      * `--es uitSignInEmail <email> --es uitSignInPassword <password>` (iOS `-uitSignIn`): signs in to
      * a dev test account as Back up and sync does, runs one pass and logs it as KEEL_SIGNIN.

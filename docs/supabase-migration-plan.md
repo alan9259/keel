@@ -1892,7 +1892,21 @@ Confirm email checked 31 Dec; outcome below)**
     (pending deletion, sign in again) are tested in Compose and iOS unit tests, not yet on screen.
   - The session is kept in the SDK's settings file, private to Keel: fine for dev on an emulator;
     internal and release builds need it kept with the Keystore (P5).
-- **Still to come in P3c:** the internal build that carries the screens. Owner items: Sign in with Apple and Google need their keys
+- **P4's debug routes and the simulator gate (1 Jan 2027):** both platforms now take, in this order,
+  restore a file, sign in a dev test account (and run a pass), sync now, and export to a path (iOS
+  `-uitRestore <path>`, `-uitSignIn <email> <password>`, `-uitSyncNow`, `-uitExportTo <path>`;
+  Android `--es uitRestore`, `uitSignInEmail`/`uitSignInPassword`, `--ez uitSyncNow true`,
+  `--es uitExportTo`), each logging a `KEEL_` line. Against dev, with one test account:
+  - the simulator seeded a week, signed in and backed up 18 rows, the counts verified;
+  - the kill switch off (S11): the next pass paused, sent nothing, and the screen said "Backup is
+    paused"; switched back on, the 4 rows queued meanwhile went up, verified;
+  - the emulator, fresh, signed in to the same account and pulled all 22 rows; the two phones'
+    exports have the same counts in every table and the same check-in ids (a first look at P4's
+    comparison, which also compares every field).
+  - Dev left with no test accounts, no rows, the switch off.
+- **Still to come in P3c:** email sign-up with its confirmation link on a simulator (it needs an
+  inbox the built-in sender reaches, or P0's own sender: an owner item), and the internal build
+  that carries the screens. Owner items: Sign in with Apple and Google need their keys
   (P0), the email confirmation and reset links need Universal Links and App Links on a domain the
   owner controls (and an inbox the built-in sender reaches, or P0's own sender), the new screens'
   wording needs the owner's sign-off, and L7 is real phones.

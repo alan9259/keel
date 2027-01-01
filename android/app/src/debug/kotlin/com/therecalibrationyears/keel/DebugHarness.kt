@@ -34,8 +34,12 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *   uitHealthProbe true      log what Keel reads from Health Connect as KEEL_HEALTH lines
  *   uitSyncProbe true        sign in to the fake sync server, one pass, log counts as KEEL_SYNCPROBE
  *                            (uitSyncProbeRestore <path> restores that backup first)
+ *   P4's script, run in this order after the seeds, each logging a KEEL_ line (iOS the same):
+ *   uitRestore <path>        restore a backup file, as the restore screen does (KEEL_RESTORE)
  *   uitSignInEmail <email> uitSignInPassword <password>
  *                            sign in to a dev test account, one pass, log KEEL_SIGNIN (iOS -uitSignIn)
+ *   uitSyncNow true          one pass on a phone already signed in (KEEL_SYNCNOW)
+ *   uitExportTo <path>       write this phone's backup to the path, e.g. files/export.keelbackup (KEEL_EXPORT)
  *   uitBackupConnecting true Back up and sync opens at its sign-in form (iOS -uitBackupConnecting)
  *   uitReviewPrompt true     someone due a review ask saves a new "Good" entry; logs KEEL_REVIEW
  *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
@@ -111,11 +115,18 @@ object DebugHarness {
             .filter { intent.getBooleanExtra(it, false) }
         syncProbeRestore = intent.getStringExtra("uitSyncProbeRestore")
         signIn = intent.getStringExtra("uitSignInEmail")?.let { it to intent.getStringExtra("uitSignInPassword").orEmpty() }
+        restore = intent.getStringExtra("uitRestore")
+        syncNow = intent.getBooleanExtra("uitSyncNow", false)
+        exportTo = intent.getStringExtra("uitExportTo")
         backupConnecting = intent.getBooleanExtra("uitBackupConnecting", false)
     }
 
     /** `uitSignInEmail` and `uitSignInPassword`: a dev test account to sign in to. */
     private var signIn: Pair<String, String>? = null
+    /** P4's script: a backup to restore, a pass to run, and where to write this phone's backup. */
+    private var restore: String? = null
+    private var syncNow = false
+    private var exportTo: String? = null
     /** `uitBackupConnecting`: Back up and sync opens at its form. */
     private var backupConnecting = false
 
@@ -149,9 +160,15 @@ object DebugHarness {
             }
         }
         if (backupConnecting && container.sync.mode() == com.therecalibrationyears.keel.sync.SyncMode.LOCAL_ONLY) container.sync.chooseToSync()
+        restore?.let { DebugSync.restore(container, it) }
         signIn?.let { (email, password) -> DebugSync.signIn(container, email, password) }
+        if (syncNow) DebugSync.syncNow(container)
+        exportTo?.let { DebugSync.export(container, it) }
         seeds = emptyList() // once per launch, not again on recreation
         signIn = null
+        restore = null
+        syncNow = false
+        exportTo = null
         backupConnecting = false
     }
 
