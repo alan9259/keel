@@ -179,10 +179,6 @@ class MedicationRepository(
     }
 
     /**
-     * Log today's arrived doses for every medicine set to auto-log: only today, only doses
-     * whose time has passed, only once, by slot id. Returns what it logged.
-     */
-    /**
      * The doses she unticked on [day] (here, or on another phone): their record for the day is
      * removed. Auto-log leaves them alone, and their reminder that day doesn't promise to record them.
      */
@@ -199,6 +195,10 @@ class MedicationRepository(
         return zone.rules.getTransition(wall)?.takeIf { it.isGap }?.instant ?: wall.atZone(zone).toInstant()
     }
 
+    /**
+     * Log today's arrived doses for every medicine set to auto-log: only today, only doses
+     * whose time has passed, only once, by slot id. Returns what it logged.
+     */
     suspend fun autoLogTodaysDueDoses(now: Instant = clock.now()): List<LoggedDose> {
         val zone = clock.zone()
         val here = now.atZone(zone)

@@ -2034,6 +2034,15 @@ Confirm email checked 31 Dec; outcome below)**
   a test seen failing first.
   - Tests: iOS 646 in both modes, Android 1084 (lint clean) and 126 fake-attached; against dev, iOS
     28 and Android 25 scenarios, and the P4 script both ways (0 differences). Dev left clean.
+- **Tenth review (of c2dc743, 1 Jan 2027):** no defect in behaviour on either platform. Tidied: tests
+  that the reminder planner is given today's unticked doses (iOS: the snapshot is now the testable
+  `AppEnvironment.reminderPlans`), both seen failing without the wiring; iOS reckons "today" once for a
+  re-plan (one crossing midnight no longer mixes two days); an Android comment back in place.
+  Accepted: today's plain reminder for a dose she unticked on an auto-logged medicine still offers
+  "Always mark taken" (it only re-saves what's already set and ticks the dose, which is what tapping
+  it means). Noted: her untick wins on every phone as long as the phones' clocks are right; a phone
+  whose clock runs behind could still lose to the other's due-time stamp.
+  - Tests: iOS 647 in both modes, Android 1085 (lint clean) and 126 fake-attached (no sync code changed).
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

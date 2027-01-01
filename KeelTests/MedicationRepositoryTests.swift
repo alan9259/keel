@@ -204,6 +204,19 @@ final class MedicationRepositoryTests: XCTestCase {
         XCTAssertEqual(repo.autoLogTodaysDueDoses(now: inPerth).count, 0, "her untick stays")
     }
 
+    /// The reminder plan carries today's unticked doses to the scheduler, so today's reminder for
+    /// one is the plain one (the tenth review found the wiring untested).
+    func testTheReminderPlanCarriesTodaysUntickedDoses() throws {
+        let med = makeMed(hour: 1, autoLog: true)
+        let now = Calendar.current.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
+        let slot = try XCTUnwrap(repo.autoLogTodaysDueDoses(now: now).first?.slot)
+        XCTAssertEqual(AppEnvironment.reminderPlans(for: [med], medications: repo, today: now).first?.untickedSlots, [])
+        repo.setTaken(med, on: now, slot: slot, taken: false)   // she unticks it
+        let plan = try XCTUnwrap(AppEnvironment.reminderPlans(for: [med], medications: repo, today: now).first)
+        XCTAssertEqual(plan.untickedSlots, [slot])
+        XCTAssertTrue(plan.loggedSlots.isEmpty)
+    }
+
     func testAutoLogSkipsAFutureDoseToday() {
         // Dose at 23:00; "now" at 10:00 → not due yet today, so nothing is logged.
         // (Regression: a `[String?]` compactMap kept the ternary's nil as an

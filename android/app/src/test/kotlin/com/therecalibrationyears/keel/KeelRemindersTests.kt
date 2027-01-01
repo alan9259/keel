@@ -1,5 +1,6 @@
 package com.therecalibrationyears.keel
 
+import com.therecalibrationyears.keel.data.schedule
 import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.therecalibrationyears.keel.data.MedicationRepository
@@ -93,6 +94,24 @@ class KeelRemindersTests {
         med(autoLog = true)
         reminders.refreshMedicationReminders()
         assertTrue(scheduler.armed.values.all { it.first.autoLog && it.first.body.startsWith("A gentle reminder. Keel will record") })
+    }
+
+    /**
+     * A dose she unticked today: today's reminder is the plain one (no promise to record it);
+     * tomorrow's still says Keel will record it. The wiring from the repository to the planner
+     * (the tenth review found it untested).
+     */
+    @Test fun anUntickedDosesReminderTodayIsThePlainOne() = runBlocking {
+        val m = med(autoLog = true)
+        val slot = m.schedule(sydney).slots.single().id
+        meds.setTaken(m, today, slot, taken = true)
+        meds.setTaken(m, today, slot, taken = false)   // she unticks it (before its time, moved later, a clock behind)
+        reminders.refreshMedicationReminders()
+        val byDay = scheduler.armed.values.sortedBy { it.second }
+        assertEquals(today, byDay.first().second.toLocalDate())
+        assertFalse("today's is the plain one", byDay.first().first.autoLog)
+        assertFalse(byDay.first().first.body.startsWith("A gentle reminder. Keel will record"))
+        assertTrue("tomorrow's still says Keel will record it", byDay[1].first.autoLog)
     }
 
     @Test fun aLoggedDoseIsNotRemindedToday() = runBlocking {

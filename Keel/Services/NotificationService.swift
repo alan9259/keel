@@ -172,14 +172,15 @@ final class NotificationService {
                               autoLog: Bool = false, showName: Bool = false, cycleHorizon: Int = 24,
                               loggedTodayWholeDay: Bool = false,
                               loggedTodaySlots: Set<String> = [],
-                              untickedTodaySlots: Set<String> = []) async {
+                              untickedTodaySlots: Set<String> = [],
+                              now: Date = Date()) async {
         await cancelMedicationReminders(medicationID: id)
         // The whole "which occurrences" decision is the pure `plannedOccurrences`
         // (unit-tested); here we just turn each into a scheduled request.
         let occurrences = Self.plannedOccurrences(
             schedule: schedule, cycleHorizon: cycleHorizon,
             loggedTodayWholeDay: loggedTodayWholeDay, loggedTodaySlots: loggedTodaySlots,
-            now: Date())
+            now: now)
         for occ in occurrences {
             let key = occ.slotID.prefix(8)
             var when = DateComponents()
@@ -190,7 +191,7 @@ final class NotificationService {
             when.month = Int(occ.dayKey.dropFirst(4).prefix(2))
             when.day = Int(occ.dayKey.suffix(2))
             let logsItself = Self.occurrenceAutoLogs(autoLog: autoLog, dayKey: occ.dayKey, slot: occ.slotID,
-                                                     todayKey: Self.dayKey(Date()), untickedToday: untickedTodaySlots)
+                                                     todayKey: Self.dayKey(now), untickedToday: untickedTodaySlots)
             add(id: "\(medPrefix)\(id.uuidString).\(key).d\(occ.dayKey)", name: name,
                 medicationID: id, slot: occ.slotID, autoLog: logsItself, showName: showName,
                 trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))

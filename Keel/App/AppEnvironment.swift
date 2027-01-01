@@ -5,7 +5,7 @@ import UIKit
 
 /// A main-actor snapshot of one medicine's reminder inputs, taken up front so the
 /// async scheduling Task never touches SwiftData models across the actor hop.
-private struct MedReminderPlan: Sendable {
+struct MedReminderPlan: Sendable, Equatable {
     let id: UUID
     let name: String
     let schedule: DoseSchedule
@@ -528,13 +528,29 @@ final class AppEnvironment {
         if DebugHarness.suppressReminders { return }
         #endif
         guard settings.pushNotifications else { return }
+        // "Today" once, for the snapshot and the scheduling after it: a re-plan crossing midnight
+        // mustn't use one day's logged and unticked doses for the next day's reminders (tenth review).
         let today = Date()
         let meds = medications.active()
         let horizon = NotificationService.cycleHorizon(activeMedications: meds.count)
-        // Snapshot everything the scheduler needs on the main actor up front (incl.
-        // which of today's doses are already logged), so the async scheduling Task
-        // never reads SwiftData models across the actor hop.
-        let plans: [MedReminderPlan] = meds.map { med in
+        let plans = Self.reminderPlans(for: meds, medications: medications, today: today)
+        let showName = settings.medicineNamesInReminders
+        Task {
+            for p in plans {
+                await notifications.rescheduleMedication(
+                    id: p.id, name: p.name, schedule: p.schedule, autoLog: p.autoLog,
+                    showName: showName, cycleHorizon: horizon,
+                    loggedTodayWholeDay: p.wholeDayLogged, loggedTodaySlots: p.loggedSlots,
+                    untickedTodaySlots: p.untickedSlots, now: today)
+            }
+        }
+    }
+
+    /// Snapshots everything the scheduler needs on the main actor up front (which of today's
+    /// doses are logged, and which she unticked), so the async scheduling Task never reads
+    /// SwiftData models across the actor hop.
+    static func reminderPlans(for meds: [Medication], medications: MedicationRepository, today: Date) -> [MedReminderPlan] {
+        meds.map { med in
             let timedSlots = med.schedule.sortedSlots.filter(\.hasTime)
             let wholeDay = medications.isTaken(med, on: today, slot: nil)
             let loggedSlots = Set(timedSlots.map(\.id.uuidString)
@@ -544,16 +560,6 @@ final class AppEnvironment {
             return MedReminderPlan(id: med.id, name: med.name, schedule: med.schedule,
                                    autoLog: med.autoLogDoses, wholeDayLogged: wholeDay,
                                    loggedSlots: loggedSlots, untickedSlots: untickedSlots)
-        }
-        let showName = settings.medicineNamesInReminders
-        Task {
-            for p in plans {
-                await notifications.rescheduleMedication(
-                    id: p.id, name: p.name, schedule: p.schedule, autoLog: p.autoLog,
-                    showName: showName, cycleHorizon: horizon,
-                    loggedTodayWholeDay: p.wholeDayLogged, loggedTodaySlots: p.loggedSlots,
-                    untickedTodaySlots: p.untickedSlots)
-            }
         }
     }
 
