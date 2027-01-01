@@ -2043,6 +2043,10 @@ Confirm email checked 31 Dec; outcome below)**
   it means). Noted: her untick wins on every phone as long as the phones' clocks are right; a phone
   whose clock runs behind could still lose to the other's due-time stamp.
   - Tests: iOS 647 in both modes, Android 1085 (lint clean) and 126 fake-attached (no sync code changed).
+- **Eleventh review (of 3b181c1, 1 Jan 2027):** no defect. The iOS wiring test covered the snapshot,
+  not its hand-off to the scheduler: the two new `rescheduleMedication` arguments no longer have
+  defaults, so a caller can't drop them. A doc line and an import order tidied. The review loop on
+  P3c and P4's check ends here: rounds ten and eleven found nothing that behaves wrongly.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

@@ -168,12 +168,15 @@ final class NotificationService {
     ///     reminder for today is skipped so she isn't nudged for something done.
     ///   - untickedTodaySlots: doses she unticked today, which auto-log leaves alone: their
     ///     reminder today is the plain one, never a promise to record it (ninth review).
+    ///   - now: when the caller took its snapshot of today's logged and unticked doses; "today"
+    ///     and which of today's doses are still to come are reckoned from it. No defaults for these
+    ///     two, so a caller can't drop them and silently promise to record an unticked dose.
     func rescheduleMedication(id: UUID, name: String, schedule: DoseSchedule,
                               autoLog: Bool = false, showName: Bool = false, cycleHorizon: Int = 24,
                               loggedTodayWholeDay: Bool = false,
                               loggedTodaySlots: Set<String> = [],
-                              untickedTodaySlots: Set<String> = [],
-                              now: Date = Date()) async {
+                              untickedTodaySlots: Set<String>,
+                              now: Date) async {
         await cancelMedicationReminders(medicationID: id)
         // The whole "which occurrences" decision is the pure `plannedOccurrences`
         // (unit-tested); here we just turn each into a scheduled request.

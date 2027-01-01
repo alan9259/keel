@@ -1,10 +1,10 @@
 package com.therecalibrationyears.keel
 
-import com.therecalibrationyears.keel.data.schedule
 import android.app.Application
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.therecalibrationyears.keel.data.MedicationRepository
 import com.therecalibrationyears.keel.data.SettingsStore
+import com.therecalibrationyears.keel.data.schedule
 import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.domain.DoseSchedule
 import com.therecalibrationyears.keel.domain.DoseSlot

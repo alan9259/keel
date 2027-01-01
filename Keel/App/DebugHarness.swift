@@ -851,10 +851,13 @@ enum DebugHarness {
             // The simulator only surfaces pending requests once auth is granted.
             _ = await n.requestAuthorization()
             // Small horizon so three meds stay well under iOS's 64-pending cap.
-            await n.rescheduleMedication(id: autoID, name: "AutoMed", schedule: sched, autoLog: true, cycleHorizon: 3)
-            await n.rescheduleMedication(id: manualID, name: "ManualMed", schedule: sched, autoLog: false, cycleHorizon: 3)
+            await n.rescheduleMedication(id: autoID, name: "AutoMed", schedule: sched, autoLog: true, cycleHorizon: 3,
+                                         untickedTodaySlots: [], now: Date())
+            await n.rescheduleMedication(id: manualID, name: "ManualMed", schedule: sched, autoLog: false, cycleHorizon: 3,
+                                         untickedTodaySlots: [], now: Date())
             await n.rescheduleMedication(id: loggedID, name: "LoggedMed", schedule: sched, autoLog: false,
-                                         cycleHorizon: 3, loggedTodaySlots: [slot.id.uuidString])
+                                         cycleHorizon: 3, loggedTodaySlots: [slot.id.uuidString],
+                                         untickedTodaySlots: [], now: Date())
             try? await Task.sleep(for: .milliseconds(500)) // let center.add register
             let todaySuffix = ".d\(NotificationService.dayKey(now))"
             var reqs = await UNUserNotificationCenter.current().pendingNotificationRequests()
