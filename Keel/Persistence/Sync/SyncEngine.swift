@@ -84,8 +84,18 @@ final class SyncEngine {
     /// When a pass last ended without failing.
     private(set) var lastSyncedAt: Date?
 
-    /// Reads the mirrored fields back from the store, setting only what changed.
-    private func refresh() {
+    /// She asked to delete her account and hasn't heard that it's done (the reply lost, or no
+    /// connection since): passes wait, and Back up and sync says so.
+    private(set) var deletionPending = false
+
+    /// The last pass found her session gone (signed out elsewhere, revoked, or the account deleted
+    /// from another phone): she signs in again to carry on ([sessionRenewed]). Not kept: the next
+    /// launch's first pass finds it again.
+    private(set) var needsSignIn = false
+
+    /// Reads the mirrored fields back from the store, setting only what changed. The app calls it
+    /// after erasing everything, which removes the record behind the engine's back.
+    func refresh() {
         let saved = savedState
         let readMode = saved.flatMap { SyncMode(rawValue: $0.syncModeRaw) } ?? .localOnly
         if mode != readMode { mode = readMode }
@@ -93,6 +103,9 @@ final class SyncEngine {
         if healthUploadOn != readHealth { healthUploadOn = readHealth }
         let readLast = saved?.lastSyncedAt
         if lastSyncedAt != readLast { lastSyncedAt = readLast }
+        let readPending = saved?.deletionTicket != nil
+        if deletionPending != readPending { deletionPending = readPending }
+        if !readMode.isSignedIn && needsSignIn { needsSignIn = false }
     }
 
     private func move(_ event: SyncMode.Event) {
@@ -128,7 +141,16 @@ final class SyncEngine {
         state.lastSyncedAt = nil
         move(.signedIn)
         OwnershipMigration.adopt(account: account, in: context)   // saves
+        needsSignIn = false
         refresh()
+    }
+
+    /// She signed in again after her session was lost: only to the account this phone syncs with.
+    func sessionRenewed(account: String) throws {
+        guard mode.isSignedIn, account.lowercased() == savedState?.accountID else {
+            throw SyncError.refused("another account")
+        }
+        needsSignIn = false
     }
 
     /// Her Apple Health imports back up from this phone, or stop (plan §6, S14). Turned on, every
@@ -161,8 +183,6 @@ final class SyncEngine {
         if state.healthUploadOn { count += SyncModels.health.reduce(0) { $0 + $1.pending(context, account).count } }
         let queue = HealthUploadQueue(json: state.healthDeletionsJSON)
         count += queue.ids.values.reduce(0) { $0 + $1.count } + (queue.deleteAll ? 1 : 0)
-        // A deletion she asked for that hasn't finished: signing out instead would leave it unknown.
-        if state.deletionRequestedAt != nil { count += 1 }
         return count
     }
 
@@ -189,29 +209,45 @@ final class SyncEngine {
         leaveLocally()
     }
 
-    /// Asks the server to delete her account, recording first that she asked: if the reply is lost
-    /// (the app suspended, the signal gone) and her session then can't be renewed, the account is gone
-    /// and the retry counts as done. Without a request on record, a dead session means she signs in
-    /// again: nothing says the server deleted anything.
+    /// Asks the server to delete her account, with a ticket kept from before the request goes until
+    /// the outcome is known. Returns once the account is gone; throws, leaving sync as it was,
+    /// otherwise. A lost reply keeps the ticket, and passes wait. If the retry finds no session
+    /// (the account's sessions go with it, but so do revoked ones), only the server's answer about
+    /// the ticket counts: gone, and it's done; still there, and she signs in again. A session that
+    /// can't be renewed right now is offline, and settles nothing (P3c review).
     private func deleteTheAccount() async throws {
         let provider = try signedInProvider()
         generation += 1   // a pass under way stops: nothing more goes up to an account being deleted
-        let askedBefore = savedState?.deletionRequestedAt != nil
-        state.deletionRequestedAt = now()
-        try? context.save()
-        do {
-            try await provider.deleteAccount()
-        } catch SyncError.signedOut where askedBefore {
-            // An earlier request may have reached the server, and now no session can be had: it
-            // deleted the account last time.
-        } catch SyncError.offline {
-            throw SyncError.offline   // the request may have reached the server: the marker stays
-        } catch {
-            // Nothing was sent (no session), or the server answered without deleting.
-            state.deletionRequestedAt = nil
+        let earlier = savedState?.deletionTicket
+        let ticket = earlier ?? DeletionTicket.make()
+        if earlier == nil {
+            state.deletionTicket = ticket
             try? context.save()
+            refresh()
+        }
+        do {
+            try await provider.deleteAccount(ticket: ticket)
+        } catch SyncError.signedOut {
+            // No session to ask with. If an earlier request with this ticket may have arrived, ask
+            // whether its account is gone; offline, that throws and the ticket stays.
+            if earlier != nil, try await provider.deletionStatus(ticket: ticket) == .deleted { return }
+            forgetDeletion()
+            needsSignIn = true
+            throw SyncError.signedOut
+        } catch SyncError.offline {
+            throw SyncError.offline   // the request may have reached the server: the ticket stays
+        } catch is CancellationError {
+            throw CancellationError()  // so may this
+        } catch {
+            forgetDeletion()   // the server answered, and nothing was deleted
             throw error
         }
+    }
+
+    private func forgetDeletion() {
+        state.deletionTicket = nil
+        try? context.save()
+        refresh()
     }
 
     /// Delete account (D14, S13): the account, the server copy, then this phone's data, back to
@@ -240,8 +276,9 @@ final class SyncEngine {
         state.lastSyncedAt = nil
         state.healthUploadOn = false
         state.healthDeletionsJSON = nil
-        state.deletionRequestedAt = nil
+        state.deletionTicket = nil
         provider = nil
+        needsSignIn = false
         try? context.save()
         refresh()
     }
@@ -258,12 +295,13 @@ final class SyncEngine {
     // MARK: Sync
 
     /// One pass (see the type's comment). Nil when it didn't run: local-only, connecting, no
-    /// backend in this build, or a pass already running. Failures are logged, never thrown:
-    /// whatever wasn't sent stays queued for the next pass.
+    /// backend in this build, a pass already running, or a deletion she asked for not settled
+    /// (nothing more goes up to an account she asked to delete). Failures are logged, never
+    /// thrown: whatever wasn't sent stays queued for the next pass.
     @discardableResult
     func syncNow() async -> SyncReport? {
-        guard !isSyncing, mode.isSignedIn, let account = savedState?.accountID,
-              let provider = provider(for: account) else { return nil }
+        guard !isSyncing, mode.isSignedIn, let saved = savedState, saved.deletionTicket == nil,
+              let account = saved.accountID, let provider = provider(for: account) else { return nil }
         isSyncing = true
         defer { isSyncing = false }
         let pass = generation
@@ -291,8 +329,10 @@ final class SyncEngine {
             }
             state.lastSyncedAt = now()
             try context.save()
+            needsSignIn = false
             refresh()
         } catch {
+            if case SyncError.signedOut = error { needsSignIn = true }
             report.failure = String(describing: error)
             logger.error("Sync stopped: \(String(describing: error), privacy: .public)")
         }

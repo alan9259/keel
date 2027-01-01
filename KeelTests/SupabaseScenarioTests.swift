@@ -93,7 +93,11 @@ final class SupabaseScenarioTests: XCTestCase {
         func pushHealth(_ table: String, _ records: [RemoteRecord]) async throws { try request("push \(table)"); try await inner.pushHealth(table, records) }
         func deleteHealth(_ table: String, ids: [UUID]) async throws { try request("delete \(table)"); try await inner.deleteHealth(table, ids: ids) }
         func deleteAllHealth() async throws { try request("delete all health"); try await inner.deleteAllHealth() }
-        func deleteAccount() async throws { try request("delete account"); try await inner.deleteAccount() }
+        func deleteAccount(ticket: String) async throws { try request("delete account"); try await inner.deleteAccount(ticket: ticket) }
+        func deletionStatus(ticket: String) async throws -> DeletionStatus {
+            try request("deletion status")
+            return try await inner.deletionStatus(ticket: ticket)
+        }
     }
 
     /// One phone: a store and its engine on the dev project, as this test's account.
@@ -437,7 +441,9 @@ final class SupabaseScenarioTests: XCTestCase {
         do {
             _ = try await SupabaseAccountProvider(backend: again).signIn(email: credentials.email, password: credentials.password)
             XCTFail("the deleted account still signs in")
-        } catch {}
+        } catch SyncError.refused {
+            // The server's answer (invalid credentials), not a lost connection.
+        }
     }
 
     /// Asking twice is safe: a reply lost after the server deleted the account doesn't strand her
@@ -447,9 +453,34 @@ final class SupabaseScenarioTests: XCTestCase {
         a.signIn(account)
         await a.sync()
         let token = try await backend.accessToken()
-        try await SupabaseSyncProvider(backend: backend).deleteAccount()
-        // The same token again, as a retry after a lost reply sends it: an answer, not an error.
+        let ticket = DeletionTicket.make()
+        let provider = SupabaseSyncProvider(backend: backend)
+        let before = try await provider.deletionStatus(ticket: ticket)
+        XCTAssertEqual(before, .unknown, "no request with it yet")
+        try await provider.deleteAccount(ticket: ticket)
+        // The same token again (deleteAccount signed out here, so no stored session replaces it),
+        // as a retry after a lost reply sends it: an answer, not an error.
         try await backend.deleteAccount(accessToken: token)
+        // And with no session at all, the ticket says it's done.
+        let after = try await provider.deletionStatus(ticket: ticket)
+        XCTAssertEqual(after, .deleted)
+    }
+
+    /// A lost reply, then a session that's gone: the phone asks the server about its ticket and
+    /// leaves sync only because the server says the account is gone (P3c re-review).
+    func testALostReplyIsSettledByTheTicket() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        let ticket = DeletionTicket.make()
+        try await SupabaseSyncProvider(backend: backend, account: account).deleteAccount(ticket: ticket)
+        // As if that reply was lost: the phone still has the ticket and no session.
+        let state = try XCTUnwrap(try a.context.fetch(FetchDescriptor<DeviceState>()).first)
+        state.deletionTicket = ticket
+        try a.context.save()
+        a.engine.refresh()
+        try await a.engine.stopSyncing()
+        XCTAssertEqual(a.engine.mode, .localOnly)
     }
 
     func testS14_HealthBacksUpOnlyWithHerConsentAndLeavesWhenSheWithdrawsIt() async throws {

@@ -144,12 +144,14 @@ class KeelAppControllerTests {
      * `KEEL_SYNC_FAKE`).
      */
     private val attached = System.getProperty("keel.syncFake") == "true"
+    /** The provider the engine built last. */
+    private var lastProvider: com.therecalibrationyears.keel.sync.FakeSyncProvider? = null
 
-    private fun launch(): KeelAppController {
+    private fun launch(makeAccount: (() -> com.therecalibrationyears.keel.sync.AccountProvider)? = null): KeelAppController {
         val identity = LocalIdentity(prefs)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
         val sync = com.therecalibrationyears.keel.data.sync.SyncEngine(
-            db, health, { providersBuilt += 1; com.therecalibrationyears.keel.sync.FakeSyncProvider(syncServer, it) }, { "1.1.0" }, clock,
+            db, health, { providersBuilt += 1; com.therecalibrationyears.keel.sync.FakeSyncProvider(syncServer, it).also { lastProvider = it } }, { "1.1.0" }, clock,
         )
         val ownerId: suspend () -> String = { sync.accountId() ?: identity.ownerId() }
         val users = UserRepository(db.userProfiles(), db.deviceState(), ownerId, clock) { device }
@@ -188,6 +190,7 @@ class KeelAppControllerTests {
             entryDays = com.therecalibrationyears.keel.data.EntryDayRepository(db.entryDays()),
             sync = sync,
             syncSchedule = schedule,
+            makeAccount = makeAccount,
         ).also {
             // Last, as the app's own state is in place before anything signs in (iOS found an ordering bug this way).
             if (attached) runBlocking { if (!sync.mode().isSignedIn) { sync.chooseToSync(); sync.signedIn(SYNC_ACCOUNT) } }
@@ -940,6 +943,96 @@ class KeelAppControllerTests {
         assertNull(app.syncNow())
         assertEquals(0, providersBuilt)
         assertEquals(0, app.sync!!.providersBuilt)
+    }
+
+    // Back up and sync (plan P3c; iOS SyncScenarioTests' screen tests)
+
+    /** An account provider that answers as told: an account, no connection, or a refusal. */
+    private class FakeAccount(var answer: () -> String = { SYNC_ACCOUNT }) : com.therecalibrationyears.keel.sync.AccountProvider {
+        var signedOut = 0
+        override var accountId: String? = null
+        override suspend fun signIn(email: String, password: String) = answer().also { accountId = it }
+        override suspend fun signUp(email: String, password: String) =
+            com.therecalibrationyears.keel.sync.SignUpResult.ConfirmEmail
+        override suspend fun resetPassword(email: String) = Unit
+        override suspend fun signOut() { signedOut += 1; accountId = null }
+    }
+
+    /** Port of testOnlyABuildWithABackendOffersBackupAndSync: release builds (no account provider) don't offer it. */
+    @Test fun onlyABuildWithABackendOffersBackupAndSync() {
+        assertNull(launch().backupSyncActions)
+        assertNotNull(launch(makeAccount = { FakeAccount() }).backupSyncActions)
+    }
+
+    /** Signing in moves the screen from the form to the backup; no connection and a refusal leave her on the form. */
+    @Test fun signingInFromBackupAndSync() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val account = FakeAccount()
+        val actions = launch(makeAccount = { account }).backupSyncActions!!
+        val modes = { runBlocking { actions.status.first().mode } }
+        assertEquals(com.therecalibrationyears.keel.settings.BackupSyncMode.LOCAL_ONLY, modes())
+        actions.chooseToSync()
+        assertEquals(com.therecalibrationyears.keel.settings.BackupSyncMode.CONNECTING, modes())
+        account.answer = { throw com.therecalibrationyears.keel.sync.SyncError.Offline() }
+        assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.Offline, actions.signIn("her@example.com", "pw"))
+        account.answer = { throw com.therecalibrationyears.keel.sync.SyncError.Refused("invalid_credentials") }
+        assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.Refused, actions.signIn("her@example.com", "pw"))
+        assertEquals(com.therecalibrationyears.keel.settings.BackupSyncMode.CONNECTING, modes())
+        assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.ConfirmEmail, actions.createAccount("her@example.com", "pw"))
+        account.answer = { SYNC_ACCOUNT }
+        assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.SignedIn, actions.signIn("her@example.com", "pw"))
+        assertTrue(modes().let { it == com.therecalibrationyears.keel.settings.BackupSyncMode.UPLOADING || it == com.therecalibrationyears.keel.settings.BackupSyncMode.SYNCING })
+    }
+
+    /** Signing out from the screen erases this phone, signs the account out, and starts Keel afresh. */
+    @Test fun signingOutFromBackupAndSyncErasesAndSignsOut() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val account = FakeAccount()
+        val app = launch(makeAccount = { account })
+        var restarted = 0
+        app.afterErase = { restarted += 1 }
+        val actions = app.backupSyncActions!!
+        app.saveCheckIn(CheckInRequest(Mood.OKAY, clock.now().atZone(clock.zone()).toLocalDate()), CheckInDraft())
+        actions.chooseToSync()
+        actions.signIn("her@example.com", "pw")
+        app.syncNow()
+        actions.signOut()
+        withTimeout(5_000) { while (restarted == 0) kotlinx.coroutines.delay(10) }
+        assertEquals(1, account.signedOut)
+        assertEquals(0, db.checkIns().live().size)
+        assertEquals(com.therecalibrationyears.keel.settings.BackupSyncMode.LOCAL_ONLY, actions.status.first().mode)
+        assertEquals("her entries stay in her account", 1, syncServer.counts(SYNC_ACCOUNT).first { it.table == "check_ins" }.live)
+    }
+
+    /** Signing in again after her session was lost: only to this phone's account. */
+    @Test fun signingInAgainFromBackupAndSync() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val account = FakeAccount()
+        val actions = launch(makeAccount = { account }).backupSyncActions!!
+        actions.chooseToSync()
+        actions.signIn("her@example.com", "pw")
+        account.answer = { "0b0b0b0b-0000-4000-8000-000000000001" }
+        assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.DifferentAccount, actions.signInAgain("other@example.com", "pw"))
+        assertEquals("the other account's session is dropped", 1, account.signedOut)
+        account.answer = { SYNC_ACCOUNT }
+        assertEquals(com.therecalibrationyears.keel.settings.AccountOutcome.SignedIn, actions.signInAgain("her@example.com", "pw"))
+    }
+
+    /** Deleting the account with no connection deletes nothing, here or there, and says so. */
+    @Test fun deletingTheAccountOfflineDeletesNothing() = runBlocking {
+        org.junit.Assume.assumeFalse("the class runs with the fake attached (keel.syncFake)", attached)
+        val app = launch(makeAccount = { FakeAccount() })
+        val actions = app.backupSyncActions!!
+        app.saveCheckIn(CheckInRequest(Mood.OKAY, clock.now().atZone(clock.zone()).toLocalDate()), CheckInDraft())
+        actions.chooseToSync()
+        actions.signIn("her@example.com", "pw")
+        app.syncNow()
+        lastProvider!!.offline = true
+        assertEquals(com.therecalibrationyears.keel.settings.LeaveOutcome.OFFLINE, actions.deleteAccount())
+        assertEquals(com.therecalibrationyears.keel.settings.LeaveOutcome.OFFLINE, actions.stopSyncing())
+        assertEquals(1, db.checkIns().live().size)
+        assertTrue("the deletion isn't settled", actions.status.first().deletionPending)
+        assertTrue(actions.status.first().mode.name in setOf("SYNCING", "UPLOADING", "PAUSED"))
     }
 
     /** S21 on the screen's side (D12): Settings offers Delete all my data only in local-only mode. */

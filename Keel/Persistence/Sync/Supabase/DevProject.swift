@@ -39,7 +39,9 @@ final class FileAuthStorage: AuthLocalStorage, @unchecked Sendable {
     func store(key: String, value: Data) throws {
         try lock.withLock {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try value.write(to: file(key), options: [.atomic, .completeFileProtection])
+            // Readable once the phone has been unlocked since starting, as the Keychain item a release
+            // build uses is: a sync started while it's locked still has her session.
+            try value.write(to: file(key), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 

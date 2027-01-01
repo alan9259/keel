@@ -947,6 +947,12 @@ every feature would need testing twice.
     her rows and her auth user (P2), and revokes her Apple token (P3c). The revoke needs the
     token the server keeps from her first Sign in with Apple, in a table the Data API doesn't
     expose, and the Apple keys from P0.
+  - Deletion tickets (P3c re-review): the phone sends a random ticket with the request and keeps
+    it until the outcome is known; `delete-account` records its hash with the account id
+    (`private.account_deletions`, 30 days, nothing of hers) before deleting. `deletion-status`
+    (publishable key, no session) answers for a ticket whether its account is gone. It's the only
+    definitive answer to a deletion whose reply was lost: the account's sessions go with it, and
+    a revoked or merely unrenewable session looks the same from the phone.
 - **Shared fixtures:** `fixtures/sync/<table>.json` holds the exact JSON each client must send
   and accept, for every table. Both clients' contract tests encode and decode them, and a pgTAP
   test inserts them into the real schema.
@@ -1798,11 +1804,9 @@ Confirm email checked 31 Dec; outcome below)**
      stored session to load.
   3. A lost reply to Stop syncing or Delete account stranded her (every retry failed, and Sign out
      would erase the phone believing her entries were on the server). `delete-account` now
-     answers "deleted" for an account that's already gone (version 2 on dev), and the phone
-     records that she asked (`deletionRequestedAt` on her device record: iOS V3 and Android
-     version 3, unshipped, amended) before the request goes: if her session then can't be renewed,
-     the retry counts as done; if nothing was ever sent, she signs in again. A pending deletion
-     counts as unsent, so signing out warns her.
+     answers "deleted" for an account that's already gone (version 2 on dev). The first fix took a
+     dead session after asking as proof of deletion; the re-review below replaced that with a
+     deletion ticket.
   4. Android: signing out with no connection kept the session; signing up could return an older
      session's account. The session is cleared first, whatever the server says (iOS too).
   5. S13 and S16 now prove the server deleted the account: another session reads no rows, and the
@@ -1834,8 +1838,61 @@ Confirm email checked 31 Dec; outcome below)**
     the counts matching, and the screen showed "Backed up" after a relaunch (the session kept).
   - Release: no dev address, no dev backend; no account provider is made, so Settings doesn't
     show Back up and sync.
-- **Still to come in P3c:** the Android screen (the same wording), the internal build that carries
-  the screens. Owner items: Sign in with Apple and Google need their keys
+- **Re-review (of 40aee1e, 1 Jan 2027):** one high finding, confirmed on both platforms through the
+  real SDKs: a session that couldn't be renewed right now (offline after the token expired, a
+  refresh the server was too busy to answer) read as signed out, and after an unanswered deletion
+  that counted as "the account was deleted": a retry could erase her phone, or leave sync, with the
+  account untouched. Fixed, each with a test seen failing first:
+  1. Signed out only on a definitive answer: no session, or the server refusing the refresh (both
+     SDKs then forget the session). Each request first checks her session and renews it if it has
+     expired (iOS `validSession`, Android `validSession`); no connection, a server error, a rate
+     limit or a token turned down after that check is offline. Tested through the real SDKs
+     against a server the test answers for (iOS 15, Android 14 offline provider tests).
+  2. Deletion tickets (§10 Functions): migration `20261231234720_deletion_tickets` on dev,
+     `delete-account` version 3 (records the ticket; 409 `not_deleted` when deleting failed, so the
+     phone says nothing was deleted) and `deletion-status` version 1. pgTAP: the apps can't reach
+     either function or the table; the status follows the account; only hashes are kept; 48 pass.
+     The phone keeps the ticket on its device record (`deletionTicket`, replacing
+     `deletionRequestedAt`: iOS V3 and Android version 3 amended again, unshipped). A lost reply
+     keeps it; a retry with no session asks `deletion-status`, and leaves sync only on "deleted".
+  3. While a deletion is pending, passes wait (nothing more goes up to an account she asked to
+     delete), Back up and sync says "Deleting your account", and Sign out warns that there may be
+     no other copy. A pending deletion is no longer counted as an unsent change.
+  4. A pass that finds her session gone shows "Sign in again" with a sign-in form for the same
+     account (another account is turned away); before, the screen kept saying "Backed up" and
+     Sign out claimed her entries were safe in her account.
+  5. Each outcome says what happened: no answer ("doesn't know yet whether your account was
+     deleted"), signed out ("Sign in again first. Nothing has been deleted."), the server saying no
+     ("Nothing was deleted."). Sign-up: a weak password says so; a rate limit or server error at
+     sign-in is "couldn't reach the server", not "don't match an account".
+  6. Stop syncing and Delete account can't run twice at once; the Health switch has a VoiceOver
+     label; Delete all my data while connecting no longer leaves the screen on the sign-in form
+     (iOS; Android reads its state from the database). The debug session file is readable after
+     the first unlock, so a sync started while the phone is locked works.
+  - Dev installs that ran a build from 31 Dec to now have a V3 / version 3 database of an earlier
+    shape: delete the app first (simulators, the emulator; nothing shipped). P4's script must start
+    from a clean simulator.
+  - Found while testing: supabase-kt's start-up can overwrite a session stored the moment a client
+    is made (a test did; a sign-in's round trip outlasts it). Every session step now waits for
+    start-up (`ready()`).
+  - Tests: iOS 625 in both modes, Android 1053 (lint clean) and 125 fake-attached; against dev, iOS
+    28 and Android 25 scenarios (plus its 15 offline provider tests) pass, including asking twice and
+    a lost reply settled by the ticket. Dev left with no test accounts, no rows, the switch off.
+- **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
+  "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
+  field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and
+  back up to the dev project (so they carry INTERNET, as they already did for the dev ping); the
+  release build has neither (checked in the merged manifests). The debug probe's account goes to
+  the fake, every other account to dev. Debug routes: `--es uitRoute backup_sync`,
+  `--ez uitBackupConnecting true`, `--es uitSignInEmail … --es uitSignInPassword …`.
+  - Emulator, against dev (before the re-review fixes): signed in through the form, one pass sent
+    8 check-ins, 3 links and 7 activities (phone and server counts matched); Sign out erased the
+    phone and left the rows in the account; signing in again pulled all 18 back; Stop syncing
+    deleted the account and its rows and kept all 18 on the phone. The re-review's new states
+    (pending deletion, sign in again) are tested in Compose and iOS unit tests, not yet on screen.
+  - The session is kept in the SDK's settings file, private to Keel: fine for dev on an emulator;
+    internal and release builds need it kept with the Keystore (P5).
+- **Still to come in P3c:** the internal build that carries the screens. Owner items: Sign in with Apple and Google need their keys
   (P0), the email confirmation and reset links need Universal Links and App Links on a domain the
   owner controls (and an inbox the built-in sender reaches, or P0's own sender), the new screens'
   wording needs the owner's sign-off, and L7 is real phones.

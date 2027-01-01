@@ -1,6 +1,7 @@
 package com.therecalibrationyears.keel.supabase
 
 import com.therecalibrationyears.keel.sync.AccountProvider
+import com.therecalibrationyears.keel.sync.DeletionStatus
 import com.therecalibrationyears.keel.sync.JsonValue
 import com.therecalibrationyears.keel.sync.RemoteRecord
 import com.therecalibrationyears.keel.sync.SignUpResult
@@ -18,6 +19,9 @@ import io.github.jan.supabase.auth.MemorySessionManager
 import io.github.jan.supabase.auth.SessionManager
 import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.auth.exception.AuthWeakPasswordException
+import io.github.jan.supabase.auth.status.SessionStatus
+import io.github.jan.supabase.auth.user.UserSession
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.exceptions.HttpRequestException
@@ -31,10 +35,21 @@ import io.github.jan.supabase.postgrest.query.Columns
 import io.github.jan.supabase.postgrest.query.Order
 import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -68,14 +83,54 @@ class SupabaseBackend(
     /** Her account id while a session is stored (lower case, as the server writes `owner_id`). */
     val accountId: String? get() = client.auth.currentUserOrNull()?.id?.lowercase()
 
+    /**
+     * Waits until the SDK has started. Its start-up ends by marking the client signed out if it's
+     * still starting, as a check and then a write, so a session stored in between is overwritten
+     * (found by a flaky test that stored one the moment the client was made, 1 Jan 2027). A sign-in's
+     * round trip outlasts start-up, so the app is unlikely to meet it, but waiting costs nothing:
+     * nothing signs in, out or reads the session before this.
+     */
+    suspend fun ready() = client.auth.awaitInitialization()
+
     /** Her account id once the stored session has loaded (it loads in the background at a cold start). */
     suspend fun loadedAccountId(): String? {
-        client.auth.awaitInitialization()
+        ready()
         return accountId
+    }
+
+    /**
+     * Her session, renewed first if it has expired (iOS `validSession`). [SyncError.SignedOut] only
+     * when there's none or the server refused to renew it (the SDK then clears it); no connection, a
+     * server error or a session still loading is [SyncError.Offline], since the session may be fine.
+     * The SDK would otherwise send a request with whatever token it has, and a 401 then says nothing
+     * about why (P3c review).
+     */
+    suspend fun validSession(): UserSession {
+        ready()
+        val session = when (val status = client.auth.sessionStatus.value) {
+            is SessionStatus.Authenticated -> status.session
+            is SessionStatus.NotAuthenticated -> throw SyncError.SignedOut()
+            // Renewing failed for now (the SDK keeps trying), or it hasn't loaded yet.
+            is SessionStatus.RefreshFailure, is SessionStatus.Initializing -> throw SyncError.Offline()
+        }
+        if (session.expiresAt > Clock.System.now() + 30.seconds) return session
+        try {
+            client.auth.refreshCurrentSession()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RestException) {
+            if (isOffline(e.statusCode)) throw SyncError.Offline()
+            client.auth.clearSession()   // the server refused it: that session is over
+            throw SyncError.SignedOut()
+        } catch (e: Exception) {
+            throw SyncError.Offline()
+        }
+        return client.auth.currentSessionOrNull() ?: throw SyncError.SignedOut()
     }
 
     /** Signs out here even with no connection: the session is cleared whatever the server says. */
     suspend fun signOutHere() {
+        ready()
         try {
             client.auth.signOut(SignOutScope.LOCAL)
         } catch (e: CancellationException) {
@@ -92,19 +147,20 @@ class SupabaseBackend(
     }
 }
 
+/** A status that means the server didn't answer the question: try again later. */
+internal fun isOffline(status: Int): Boolean = status == 401 || status == 408 || status == 429 || status in 500..599
+
 /**
- * What a failed request means to the engine: no answer worth having yet (try again later), her
- * session gone, or a refusal. A server error, a rate limit or a timeout is the first: the server
- * didn't answer the question (P3c review).
+ * What a failed request means to the engine: no answer worth having yet (try again later), or a
+ * refusal. A server error, a rate limit or a timeout is the first: the server didn't answer the
+ * question. So is a 401: her session is checked before every request
+ * ([SupabaseBackend.validSession]), so a token turned down after that is one that expired on the
+ * way, not one the server ended (P3c review).
  */
 internal fun syncError(e: Throwable): Throwable = when (e) {
     is CancellationException, is SyncError -> e
     is HttpRequestException, is HttpRequestTimeoutException, is IOException -> SyncError.Offline()
-    is RestException -> when (e.statusCode) {
-        408, 429, in 500..599 -> SyncError.Offline()
-        401 -> SyncError.SignedOut()
-        else -> SyncError.Refused("${e.error}: ${e.description ?: ""}")
-    }
+    is RestException -> if (isOffline(e.statusCode)) SyncError.Offline() else SyncError.Refused("${e.error}: ${e.description ?: ""}")
     else -> SyncError.Refused(e.toString())
 }
 
@@ -132,9 +188,10 @@ class SupabaseSyncProvider(
     private val client get() = backend.client
     private val expected = account?.lowercase()
 
+    /** Her account, from a session checked (and renewed if need be) just now. */
     private suspend fun account(): String {
-        val id = backend.loadedAccountId()
-        if (id == null || (expected != null && id != expected)) throw SyncError.SignedOut()
+        val id = backend.validSession().user?.id?.lowercase() ?: backend.accountId ?: throw SyncError.SignedOut()
+        if (expected != null && id != expected) throw SyncError.SignedOut()
         return id
     }
 
@@ -214,10 +271,32 @@ class SupabaseSyncProvider(
         asSync { SyncTables.health.forEach { client.from(it.name).delete { filter { eq("owner_id", account) } } } }
     }
 
-    override suspend fun deleteAccount() {
+    override suspend fun deleteAccount(ticket: String) {
         account()
-        asSync { client.functions.invoke("delete-account") }
+        try {
+            invoke("delete-account", ticket)
+        } catch (e: RestException) {
+            if (e.statusCode == 409) throw SyncError.Refused("not_deleted") // not-copy: error (the server answered: nothing deleted)
+            throw syncError(e)
+        } catch (e: Throwable) {
+            throw syncError(e)
+        }
         backend.signOutHere()
+    }
+
+    override suspend fun deletionStatus(ticket: String): DeletionStatus {
+        val status = asSync {
+            val answer = Json.parseToJsonElement(invoke("deletion-status", ticket).bodyAsText()).jsonObject
+            DeletionStatus.fromRaw(answer["status"]?.jsonPrimitive?.content) ?: throw SyncError.Refused("unexpected answer") // not-copy: error
+        }
+        // Gone: the session kept here is for an account that no longer exists.
+        if (status == DeletionStatus.DELETED) backend.signOutHere()
+        return status
+    }
+
+    private suspend fun invoke(function: String, ticket: String): HttpResponse = client.functions.invoke(function) {
+        contentType(ContentType.Application.Json)
+        setBody(buildJsonObject { put("ticket", ticket) }.toString())
     }
 }
 
@@ -249,7 +328,11 @@ class SupabaseAccountProvider(private val backend: SupabaseBackend) : AccountPro
 
     override suspend fun signOut() = backend.signOutHere()
 
-    /** Signing in, a refusal is the server's answer (wrong password, unconfirmed address), not a lost session. */
+    /**
+     * Signing in, a refusal is the server's answer (wrong password, unconfirmed address), not a lost
+     * session. No connection, a server error or a rate limit is offline: trying again may work (P3c
+     * review). A weak password is its own answer.
+     */
     private suspend fun <T> accountError(work: suspend () -> T): T = try {
         work()
     } catch (e: CancellationException) {
@@ -257,7 +340,9 @@ class SupabaseAccountProvider(private val backend: SupabaseBackend) : AccountPro
     } catch (e: Throwable) {
         throw when (e) {
             is SyncError -> e
+            is AuthWeakPasswordException -> SyncError.WeakPassword()
             is HttpRequestException, is HttpRequestTimeoutException, is IOException -> SyncError.Offline()
+            is RestException -> if (e.statusCode != 401 && isOffline(e.statusCode)) SyncError.Offline() else SyncError.Refused(e.toString())
             else -> SyncError.Refused(e.toString())
         }
     }

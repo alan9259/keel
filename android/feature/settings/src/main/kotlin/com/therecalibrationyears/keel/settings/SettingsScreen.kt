@@ -98,7 +98,13 @@ internal const val DELETE_WORD = "DELETE" // not-copy: shown in its own monospac
 
 /** Port of iOS `SettingsView`. */
 @Composable
-fun SettingsScreen(actions: SettingsActions, onOpenPrivacy: () -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(
+    actions: SettingsActions,
+    onOpenPrivacy: () -> Unit,
+    onBack: () -> Unit,
+    /** Back up and sync, in builds with a backend (debug until P5); null hides it. */
+    onOpenBackupSync: (() -> Unit)? = null,
+) {
     val theme = LocalKeelTheme.current
     val scope = rememberCoroutineScope()
     val push by actions.pushNotifications.collectAsStateWithLifecycle(true)
@@ -148,6 +154,11 @@ fun SettingsScreen(actions: SettingsActions, onOpenPrivacy: () -> Unit, onBack: 
                 Modifier.padding(horizontal = 4.dp),
                 style = KeelFont.caption, color = theme.muted,
             )
+        }
+
+        // Back up and sync (P3c): only in builds with a backend (debug until P5).
+        if (onOpenBackupSync != null) {
+            Group("Backup") { LinkRow(KeelIcons.cloudUpload, "Back up and sync", onOpenBackupSync) }
         }
 
         // The privacy summary, with the full policy and Support linked from it.

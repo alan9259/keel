@@ -7,6 +7,8 @@ import com.therecalibrationyears.keel.data.db.MainDatabase
 import com.therecalibrationyears.keel.data.db.RowCounts
 import com.therecalibrationyears.keel.domain.KeelClock
 import com.therecalibrationyears.keel.domain.NaturalKeys
+import com.therecalibrationyears.keel.sync.DeletionStatus
+import com.therecalibrationyears.keel.sync.DeletionTicket
 import com.therecalibrationyears.keel.sync.HealthUploadQueue
 import com.therecalibrationyears.keel.sync.RecordType
 import com.therecalibrationyears.keel.sync.RemoteRecord
@@ -19,6 +21,8 @@ import com.therecalibrationyears.keel.sync.SyncTables
 import java.time.Instant
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
@@ -82,6 +86,25 @@ class SyncEngine(
 
     fun observeMode(): Flow<SyncMode> = states.observe().map { SyncMode.fromRaw(it?.syncModeRaw) }.distinctUntilChanged()
 
+    /** What Back up and sync shows, as it changes: from local-only on a fresh install with no record yet. */
+    fun observeState(): Flow<SyncState> = combine(states.observe(), sessionLost) { state, lost ->
+        val mode = SyncMode.fromRaw(state?.syncModeRaw)
+        SyncState(mode, state?.healthUploadOn ?: false, state?.lastSyncedAt, state?.deletionTicket != null, lost && mode.isSignedIn)
+    }.distinctUntilChanged()
+
+    /**
+     * The last pass found her session gone (signed out elsewhere, revoked, or the account deleted from
+     * another phone): she signs in again to carry on ([sessionRenewed]). Not kept: the next launch's
+     * first pass finds it again.
+     */
+    private val sessionLost = MutableStateFlow(false)
+
+    /** She signed in again after her session was lost: only to the account this phone syncs with. */
+    suspend fun sessionRenewed(account: String) {
+        if (account.lowercase() != accountId()) throw SyncError.Refused("another account") // not-copy: error
+        sessionLost.value = false
+    }
+
     /** Her account while she's signed in: the owner new rows get. */
     suspend fun accountId(): String? = states.get()?.takeIf { SyncMode.fromRaw(it.syncModeRaw).isSignedIn }?.accountID
 
@@ -129,7 +152,10 @@ class SyncEngine(
         }
         // After her account is recorded, so an import from now on takes it; one that raced this is a
         // stray, which every pass moves too.
-        if (signedIn) health.sync().adopt(account)
+        if (signedIn) {
+            health.sync().adopt(account)
+            sessionLost.value = false
+        }
     }
 
     /**
@@ -160,8 +186,6 @@ class SyncEngine(
         if (state.healthUploadOn) count += Tables.health.sumOf { it.pending(health, account).size }
         val queue = HealthUploadQueue.of(state.healthDeletionsJSON)
         count += queue.ids.values.sumOf { it.size } + (if (queue.deleteAll) 1 else 0)
-        // A deletion she asked for that hasn't finished: signing out instead would leave it unknown.
-        if (state.deletionRequestedAt != null) count += 1
         return count
     }
 
@@ -193,29 +217,34 @@ class SyncEngine(
     }
 
     /**
-     * Asks the server to delete her account, recording first that she asked: if the reply is lost
-     * (the app killed, the signal gone) and her session then can't be renewed, the account is gone and
-     * the retry counts as done. Without a request on record, a dead session means she signs in again:
-     * nothing says the server deleted anything.
+     * Asks the server to delete her account, with a ticket kept from before the request goes until the
+     * outcome is known. Returns once the account is gone; throws, leaving sync as it was, otherwise. A
+     * lost reply keeps the ticket, and passes wait. If the retry finds no session (the account's
+     * sessions go with it, but so do revoked ones), only the server's answer about the ticket counts:
+     * gone, and it's done; still there, and she signs in again. A session that can't be renewed right
+     * now is offline, and settles nothing (P3c review).
      */
     private suspend fun deleteTheAccount() {
         val provider = signedInProvider()
-        val askedBefore = states.get()?.deletionRequestedAt != null
-        states.setDeletionRequested(clock.now())
+        val earlier = states.get()?.deletionTicket
+        val ticket = earlier ?: DeletionTicket.make().also { states.setDeletionTicket(it) }
         try {
-            provider.deleteAccount()
+            provider.deleteAccount(ticket)
         } catch (e: SyncError.SignedOut) {
-            // Nothing was sent (no session); unless an earlier request may have reached the server,
-            // in which case no session can be had because it deleted the account last time.
-            if (!askedBefore) {
-                states.clearDeletionRequested()
-                throw e
-            }
-        } catch (e: SyncError.Refused) {
-            states.clearDeletionRequested()   // the server answered: nothing was deleted
+            // No session to ask with. If an earlier request with this ticket may have arrived, ask
+            // whether its account is gone; offline, that throws and the ticket stays.
+            if (earlier != null && provider.deletionStatus(ticket) == DeletionStatus.DELETED) return
+            states.setDeletionTicket(null)
+            sessionLost.value = true
+            throw e
+        } catch (e: SyncError.Offline) {
+            throw e   // the request may have reached the server: the ticket stays
+        } catch (e: CancellationException) {
+            throw e   // so may this
+        } catch (e: Exception) {
+            states.setDeletionTicket(null)   // the server answered, and nothing was deleted
             throw e
         }
-        // No connection: the request may have reached the server, so the marker stays.
     }
 
     /**
@@ -237,6 +266,7 @@ class SyncEngine(
     private suspend fun leaveLocally() {
         states.leaveSync()
         provider = null
+        sessionLost.value = false
     }
 
     private fun provider(account: String): SyncProvider? {
@@ -250,14 +280,17 @@ class SyncEngine(
 
     /**
      * One pass (see the class comment). Null when it didn't run: local-only, connecting, no backend
-     * in this build, or a pass already running. Failures are logged, never thrown: whatever wasn't
+     * in this build, a pass already running, or a deletion she asked for not settled (nothing more
+     * goes up to an account she asked to delete). Failures are logged, never thrown: whatever wasn't
      * sent stays queued for the next pass.
      */
     suspend fun syncNow(): SyncReport? {
         if (!passes.tryLock()) return null
         try {
             if (!mode().isSignedIn) return null
-            val account = states.get()?.accountID ?: return null
+            val saved = states.get() ?: return null
+            if (saved.deletionTicket != null) return null
+            val account = saved.accountID ?: return null
             val provider = provider(account) ?: return null
             val report = SyncReport()
             try {
@@ -277,9 +310,11 @@ class SyncEngine(
                     if (verified) main.withTransaction { move(SyncMode.Event.COUNTS_MATCHED) }
                 }
                 states.setLastSyncedAt(clock.now())
+                sessionLost.value = false
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (e is SyncError.SignedOut) sessionLost.value = true
                 report.failure = e.message ?: e.toString()
                 Log.e(TAG, "Sync stopped: ${report.failure}") // not-copy: log
             }
@@ -425,6 +460,18 @@ class SyncEngine(
         const val TAG = "KeelSync" // not-copy: log tag
     }
 }
+
+/**
+ * The engine's state as a screen shows it: [deletionPending] while a deletion she asked for isn't
+ * settled, [needsSignIn] once a pass has found her session gone.
+ */
+data class SyncState(
+    val mode: SyncMode,
+    val healthUploadOn: Boolean,
+    val lastSyncedAt: Instant?,
+    val deletionPending: Boolean = false,
+    val needsSignIn: Boolean = false,
+)
 
 /** What one pass did. */
 data class SyncReport(

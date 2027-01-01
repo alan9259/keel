@@ -68,8 +68,8 @@ class AppContainer(
     internal val identity = LocalIdentity(preferences)
     /**
      * Sync with her account (plan §10, P3b): local-only until she chooses to back up and sync, so no
-     * backend is ever built before then. Release builds have none at all until P3c; debug builds
-     * have the fake (`DebugSync`, src/debug), which nothing signs in to but the debug probe.
+     * backend is ever built before then. Release builds have none at all until P5; debug builds
+     * back up to the dev project, and the debug probe signs in to the fake (`DebugSync`, src/debug).
      */
     internal val sync = SyncEngine(database, healthDatabase, DebugSync.providerFactory(), { appInfo.shortVersion }, clock)
     /** The owner new rows get: her account while she syncs, else this phone's local id. */
@@ -149,6 +149,7 @@ class AppContainer(
         entryDays = EntryDayRepository(database.entryDays()),
         sync = sync,
         syncSchedule = WorkManagerSyncSchedule(context.applicationContext),
+        makeAccount = DebugSync.accountFactory(),
     )
 }
 

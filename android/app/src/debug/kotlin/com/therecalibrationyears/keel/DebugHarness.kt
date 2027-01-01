@@ -34,6 +34,9 @@ import com.therecalibrationyears.keel.onboarding.OnboardingStep
  *   uitHealthProbe true      log what Keel reads from Health Connect as KEEL_HEALTH lines
  *   uitSyncProbe true        sign in to the fake sync server, one pass, log counts as KEEL_SYNCPROBE
  *                            (uitSyncProbeRestore <path> restores that backup first)
+ *   uitSignInEmail <email> uitSignInPassword <password>
+ *                            sign in to a dev test account, one pass, log KEEL_SIGNIN (iOS -uitSignIn)
+ *   uitBackupConnecting true Back up and sync opens at its sign-in form (iOS -uitBackupConnecting)
  *   uitReviewPrompt true     someone due a review ask saves a new "Good" entry; logs KEEL_REVIEW
  *                            (iOS -uitReviewPrompt; add uitReviewAskedThisVersion for the "already asked" case)
  *   uitStoreRecovery <why>   preview "Keel can't open your entries" (low_storage or could_not_open)
@@ -107,7 +110,14 @@ object DebugHarness {
         seeds = listOf("uitReset", "uitSeedMed", "uitSeedCheckIn", "uitSeedEnergyMix", "uitSeedWeek", "uitReminderExplainer", "uitExactTimingAgain", "uitRemindSoon", "uitRemindSoonAutoLog", "uitTopUpNow", "uitSeedCycle", "uitGPSummary", "uitHealthSeed", "uitHealthProbe", "uitReviewPrompt", "uitDevPing", "uitSyncProbe")
             .filter { intent.getBooleanExtra(it, false) }
         syncProbeRestore = intent.getStringExtra("uitSyncProbeRestore")
+        signIn = intent.getStringExtra("uitSignInEmail")?.let { it to intent.getStringExtra("uitSignInPassword").orEmpty() }
+        backupConnecting = intent.getBooleanExtra("uitBackupConnecting", false)
     }
+
+    /** `uitSignInEmail` and `uitSignInPassword`: a dev test account to sign in to. */
+    private var signIn: Pair<String, String>? = null
+    /** `uitBackupConnecting`: Back up and sync opens at its form. */
+    private var backupConnecting = false
 
     /** `uitSyncProbeRestore`: a backup the sync probe restores first. */
     private var syncProbeRestore: String? = null
@@ -138,7 +148,11 @@ object DebugHarness {
                 "uitSyncProbe" -> DebugSync.probe(container, syncProbeRestore)
             }
         }
+        if (backupConnecting && container.sync.mode() == com.therecalibrationyears.keel.sync.SyncMode.LOCAL_ONLY) container.sync.chooseToSync()
+        signIn?.let { (email, password) -> DebugSync.signIn(container, email, password) }
         seeds = emptyList() // once per launch, not again on recreation
+        signIn = null
+        backupConnecting = false
     }
 
     /** The main screen handed the review ask to Play (`uitReviewPrompt`). */

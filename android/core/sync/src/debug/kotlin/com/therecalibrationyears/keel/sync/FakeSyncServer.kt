@@ -115,11 +115,32 @@ class FakeSyncServer(var now: () -> Instant = { Instant.now() }) {
         tables[table]?.remove(owner.lowercase())
     }
 
-    /** The `delete-account` function: her account and, through it, every row. */
+    /**
+     * The `delete-account` function: her account and, through it, every row. The ticket is recorded
+     * first, as the real function records its hash.
+     */
     @Synchronized
-    fun deleteAccount(owner: String) {
+    fun deleteAccount(owner: String, ticket: String? = null) {
+        if (ticket != null) tickets.putIfAbsent(ticket, owner.lowercase())
         tables.values.forEach { it.remove(owner.lowercase()) }
+        deleted += owner.lowercase()
     }
+
+    /** The `deletion-status` function. */
+    @Synchronized
+    fun deletionStatus(ticket: String): DeletionStatus {
+        val owner = tickets[ticket] ?: return DeletionStatus.UNKNOWN
+        return if (owner in deleted) DeletionStatus.DELETED else DeletionStatus.NOT_DELETED
+    }
+
+    /** Records a ticket without deleting (the server failed after recording it). */
+    @Synchronized
+    fun recordTicketOnly(ticket: String, owner: String) { tickets[ticket] = owner.lowercase() }
+
+    /** Deletion tickets: the account each was sent for. */
+    private val tickets = mutableMapOf<String, String>()
+    /** Accounts deleted. */
+    private val deleted = mutableSetOf<String>()
 
     // MARK: Reads
 

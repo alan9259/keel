@@ -9,10 +9,12 @@ package com.therecalibrationyears.keel.sync
 class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncProvider {
     /** No connection: every request fails. */
     @Volatile var offline = false
-    /** Her session can't be had or renewed: every request fails as signed out. */
+    /** The server says her session is gone: every request that needs one fails as signed out. */
     @Volatile var signedOut = false
     /** Runs after the server deleted the account, before the reply: throw to lose the reply. */
     var afterDeleteAccount: (suspend () -> Unit)? = null
+    /** The server records the ticket, fails to delete, and says so (`delete-account`'s 409). */
+    @Volatile var refuseDeletion = false
     /** Requests that may still succeed; the next one fails, and every one after (S2). */
     @Volatile var requestsLeft: Int? = null
     /** Runs while a push is on its way, after the server has stored it (S4: an edit made then). */
@@ -86,9 +88,20 @@ class FakeSyncProvider(val server: FakeSyncServer, val account: String) : SyncPr
         duringHealthDelete?.invoke()
     }
 
-    override suspend fun deleteAccount() {
+    override suspend fun deleteAccount(ticket: String) {
         request("delete account")
-        server.deleteAccount(account)
+        if (refuseDeletion) {
+            server.recordTicketOnly(ticket, account)
+            throw SyncError.Refused("not_deleted") // not-copy: error
+        }
+        server.deleteAccount(account, ticket)
         afterDeleteAccount?.invoke()
+    }
+
+    /** No session needed, so only the connection matters. */
+    override suspend fun deletionStatus(ticket: String): DeletionStatus {
+        if (offline) throw SyncError.Offline()
+        synchronized(made) { made += "deletion status" }
+        return server.deletionStatus(ticket)
     }
 }

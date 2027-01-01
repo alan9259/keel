@@ -116,8 +116,22 @@ class SettingsScreensTests {
         assertTrue(send.getStringExtra(Intent.EXTRA_TEXT)!!.startsWith("I've been using Keel"))
     }
 
-    private fun showSettings(actions: FakeSettings, onPrivacy: () -> Unit = {}) =
-        compose.setContent { KeelThemeProvider { SettingsScreen(actions, onOpenPrivacy = onPrivacy, onBack = {}) } }
+    private fun showSettings(actions: FakeSettings, onBackupSync: (() -> Unit)? = null, onPrivacy: () -> Unit = {}) =
+        compose.setContent { KeelThemeProvider { SettingsScreen(actions, onOpenPrivacy = onPrivacy, onBack = {}, onOpenBackupSync = onBackupSync) } }
+
+    /** Back up and sync shows only in builds with a backend (P3c; release builds pass none). */
+    @Test fun backUpAndSyncIsOfferedOnlyWithABackend() {
+        showSettings(FakeSettings())
+        compose.onNodeWithText("Back up and sync").assertDoesNotExist()
+    }
+
+    @Test fun backUpAndSyncOpensItsScreen() {
+        var opened = 0
+        showSettings(FakeSettings(), onBackupSync = { opened++ })
+        compose.onNodeWithText("BACKUP").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Back up and sync").performScrollTo().performClick()
+        assertEquals(1, opened)
+    }
 
     @Test fun togglesChangeHerSettings() {
         val actions = FakeSettings()

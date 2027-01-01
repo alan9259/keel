@@ -105,8 +105,11 @@ adb exec-out screencap -p > shot.png
   `data/sync/` (only core/data writes her records), over `SyncDao`.
 - `core/supabase` (Android library; P3c): supabase-kt 3.9.0 and Ktor 3.6.0, the only module that
   sees the SDK: `SupabaseSyncProvider` and `SupabaseAccountProvider`. Its manifest brings `INTERNET`,
-  so only builds that depend on it get the permission (none yet; internal builds at P5).
-  `tools/sync/dev_integration.sh android` runs its scenarios against the dev project.
+  so only builds that depend on it get the permission: debug builds (`debugImplementation`; they back
+  up to the dev project), internal builds at P5, never release. `tools/sync/dev_integration.sh
+  android` runs its scenarios against the dev project; `SupabaseProviderOfflineTests` runs the real
+  SDK against a local server in the normal suite. Wait for the SDK to start (`ready()`) before
+  touching the session: its start-up can overwrite a session stored the moment the client is made.
 - `core/platform`: device services: `HealthConnectSource` (the read-only Health Connect reader
   behind the domain's `HealthDataSource`; `HealthConnectReads` is the permission list the
   manifest must match), `HealthConnectPermissions` (Health Connect's permission screen and
@@ -238,9 +241,14 @@ create_account, pathway, health, ready). For a truly fresh start:
 - **Files on an emulator:** `adb push` into `/sdcard/Download/` doesn't index the file; the
   picker shows it under its side menu's Downloads (or run
   `adb shell content call --method scan_volume --uri content://media --arg external_primary`).
-- **Sync (Supabase plan P3b).** Local-only until she chooses to back up (no sign-in screen until
-  P3c), and release builds have no backend at all: `AppContainer` builds `SyncEngine` with
-  `DebugSync.providerFactory()` (the fake in debug, null in release). New rows take the container's
+- **Sync (Supabase plans P3b, P3c).** Local-only until she chooses Back up and sync (Settings, in
+  debug builds only), and release builds have no backend at all: `AppContainer` builds `SyncEngine`
+  with `DebugSync.providerFactory()` (debug: the dev project, and the fake for the probe's account;
+  release: null) and the controller's account provider from `DebugSync.accountFactory()`. Deleting
+  the account sends a ticket kept on `device_state` until the outcome is known; only
+  `deletion-status` settles a lost reply (never a dead session). `--es uitRoute backup_sync`,
+  `--ez uitBackupConnecting true` and `--es uitSignInEmail … --es uitSignInPassword …` (a dev test
+  account from `supabase/tests/node/accounts.mjs`) drive it. New rows take the container's
   `owner` (her account while she syncs), never `identity.ownerId` (`WritePathGuardTests`).
   `device_state` is written field by field (`DeviceStateDao`'s updates): the engine and onboarding
   write it at the same time. Ids on the wire are upper case on the phone, lower case on the server.

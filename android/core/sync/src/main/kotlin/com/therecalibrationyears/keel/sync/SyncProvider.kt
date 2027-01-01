@@ -31,8 +31,42 @@ interface SyncProvider {
     suspend fun deleteHealth(table: String, ids: List<String>)
     suspend fun deleteAllHealth()
 
-    /** The `delete-account` function: her account and everything on the server. */
-    suspend fun deleteAccount()
+    /**
+     * The `delete-account` function: her account and everything on the server. The ticket is a
+     * random secret this phone keeps until the deletion is settled ([DeletionTicket]); the server
+     * keeps its hash, so the phone can ask about it later without a session.
+     */
+    suspend fun deleteAccount(ticket: String)
+
+    /**
+     * The `deletion-status` function, which needs no session: whether the account a ticket was sent
+     * for is gone. The only definitive answer to a deletion whose reply was lost, since a session
+     * that can't be renewed looks the same whether the account went or not.
+     */
+    suspend fun deletionStatus(ticket: String): DeletionStatus
+}
+
+/** What the server knows of a deletion ticket (`deletion-status`; iOS `DeletionStatus`). */
+enum class DeletionStatus(val raw: String) {
+    /** The ticket's account is gone. */
+    DELETED("deleted"),
+    /** The request arrived and the account is still there (deleting it failed). */
+    NOT_DELETED("not_deleted"),
+    /** No request with this ticket arrived. */
+    UNKNOWN("unknown"),
+    ;
+
+    companion object {
+        fun fromRaw(raw: String?): DeletionStatus? = entries.firstOrNull { it.raw == raw }
+    }
+}
+
+/** A deletion ticket: 32 random bytes, base64url without padding (43 characters). */
+object DeletionTicket {
+    fun make(): String {
+        val bytes = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+    }
 }
 
 data class SyncConfig(val syncEnabled: Boolean, val minAppVersion: String) {
@@ -60,10 +94,13 @@ sealed class SyncError(message: String) : Exception(message) {
     /** No connection, or the server didn't answer. */
     class Offline : SyncError("offline") // not-copy: error
     /**
-     * Her session is gone and can't be renewed (signed out, or the account no longer exists): she
-     * signs in again, or, if she asked to delete the account, it's done.
+     * The server says her session is gone (signed out elsewhere, revoked, or the account deleted), or
+     * there's none: she signs in again. Never "can't renew it right now", which is [Offline]; and never
+     * proof the account was deleted, which only `deletionStatus` gives (P3c review).
      */
     class SignedOut : SyncError("signed out") // not-copy: error
+    /** Making an account: the server wants a stronger password. */
+    class WeakPassword : SyncError("weak password") // not-copy: error
     /** The server refused the request. */
     class Refused(reason: String) : SyncError(reason)
 }

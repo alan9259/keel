@@ -11,23 +11,43 @@ final class SupabaseBackend {
     let client: SupabaseClient
 
     /// `storage` keeps her session: the Keychain in the app, memory in tests (two phones in one
-    /// process each need their own).
+    /// process each need their own). `session` is for tests that answer for the server.
     init(url: URL, key: String, storage: any AuthLocalStorage = KeychainLocalStorage(service: "com.therecalibrationyears.keel.supabase"),
-         storageKey: String = "keel.session") {
+         storageKey: String = "keel.session", session: URLSession = .shared) {
         client = SupabaseClient(
             supabaseURL: url, supabaseKey: key,
             options: SupabaseClientOptions(auth: .init(storage: storage, storageKey: storageKey,
-                                                       emitLocalSessionAsInitialSession: true)))
+                                                       emitLocalSessionAsInitialSession: true),
+                                           global: .init(session: session)))
     }
 
     /// Her account id while a session is stored (lower case, as the server writes `owner_id`).
     var accountID: String? { client.auth.currentUser?.id.uuidString.lowercased() }
 
+    /// Her session, renewed first if it has expired. The SDK sends a request with whatever token
+    /// it has when it can't renew one, and a 401 then says nothing about why; asked here, the
+    /// answer is definitive or it's offline (P3c review).
+    func validSession() async throws -> Session {
+        do { return try await client.auth.session } catch { throw sessionError(error) }
+    }
+
     #if DEBUG
+    /// Stores a session as if she had signed in, before a backend over `storage` is made (tests
+    /// that answer for the server). `expired`: the SDK must renew it before using it.
+    static func storeTestSession(in storage: any AuthLocalStorage, key: String = "keel.session", account: UUID, expired: Bool) throws {
+        let now = Date()
+        let user = User(id: account, appMetadata: [:], userMetadata: [:], aud: "authenticated", createdAt: now, updatedAt: now)
+        let expiresAt = expired ? now.addingTimeInterval(-60) : now.addingTimeInterval(3600)
+        let session = Session(accessToken: "test-access-token", tokenType: "bearer", expiresIn: 3600,
+                              expiresAt: expiresAt.timeIntervalSince1970, refreshToken: "test-refresh-token", user: user)
+        try storage.store(key: key, value: JSONEncoder().encode(session))
+    }
+
     /// Her session's access token (tests: a retry after a lost reply sends the same one).
     func accessToken() async throws -> String { try await client.auth.session.accessToken }
 
-    /// `delete-account` with a given token, whether or not a session is stored (tests).
+    /// `delete-account` with a given token (tests). Only while no session is stored: the SDK puts a
+    /// stored session's token in place of this one.
     func deleteAccount(accessToken: String) async throws {
         do {
             try await client.functions.invoke("delete-account", options: FunctionInvokeOptions(
@@ -49,13 +69,34 @@ final class MemoryAuthStorage: AuthLocalStorage, @unchecked Sendable {
     func remove(key: String) throws { _ = lock.withLock { values.removeValue(forKey: key) } }
 }
 
+/// Why her session couldn't be had: `signedOut` only when there's none or the server said it's
+/// gone (it refused the refresh); no connection, a server error, a rate limit or a timeout is
+/// `offline`, since the session may be fine (P3c review).
+func sessionError(_ error: Error) -> Error {
+    if error is SyncError || error is CancellationError { return error }
+    if error is URLError { return SyncError.offline }
+    guard let auth = error as? AuthError else { return SyncError.offline }
+    switch auth {
+    case .sessionMissing:
+        return SyncError.signedOut
+    case .api(_, _, _, let response):
+        return syncError(status: response.statusCode) == .offline ? SyncError.offline : SyncError.signedOut
+    case .refreshDiscarded:
+        return SyncError.offline   // signed out or replaced while renewing: ask again
+    default:
+        return SyncError.signedOut
+    }
+}
+
 /// What a failed request means to the engine: no answer worth having yet (try again later), her
 /// session gone, or a refusal. A server error, a rate limit or a timeout is the first: the server
-/// didn't answer the question (P3c review).
+/// didn't answer the question. So is a 401: her session is checked before every request
+/// ([SupabaseBackend.validSession]), so a token turned down after that is one that expired on the
+/// way, not one the server ended (P3c review).
 func syncError(_ error: Error) -> Error {
     if error is SyncError || error is CancellationError { return error }
     if error is URLError { return SyncError.offline }
-    if error is AuthError { return SyncError.signedOut }   // the session couldn't be had or renewed
+    if error is AuthError { return sessionError(error) }
     if let functions = error as? FunctionsError {
         switch functions {
         case .relayError: return SyncError.offline
@@ -66,8 +107,8 @@ func syncError(_ error: Error) -> Error {
         return syncError(status: http.response.statusCode) ?? SyncError.refused("http: \(http.response.statusCode)")
     }
     if let postgrest = error as? PostgrestError {
-        // PGRST301-303: her token expired or isn't valid.
-        if postgrest.code?.hasPrefix("PGRST30") == true { return SyncError.signedOut }
+        // PGRST301-303: her token expired on the way, as a 401 does.
+        if postgrest.code?.hasPrefix("PGRST30") == true { return SyncError.offline }
         return SyncError.refused("\(postgrest.code ?? "postgrest"): \(postgrest.message)")
     }
     return SyncError.refused(String(describing: error))
@@ -75,8 +116,7 @@ func syncError(_ error: Error) -> Error {
 
 private func syncError(status: Int) -> SyncError? {
     switch status {
-    case 408, 429, 500...599: .offline
-    case 401: .signedOut
+    case 401, 408, 429, 500...599: .offline
     default: nil
     }
 }
@@ -105,8 +145,10 @@ final class SupabaseSyncProvider: SyncProvider {
         self.expected = account?.lowercased()
     }
 
-    private func account() throws -> String {
-        guard let account = backend.accountID, expected == nil || account == expected else { throw SyncError.signedOut }
+    /// Her account, from a session checked (and renewed if need be) just now.
+    private func account() async throws -> String {
+        let account = try await backend.validSession().user.id.uuidString.lowercased()
+        guard expected == nil || account == expected else { throw SyncError.signedOut }
         return account
     }
 
@@ -125,7 +167,7 @@ final class SupabaseSyncProvider: SyncProvider {
 
     func push(_ table: String, _ records: [RemoteRecord]) async throws -> [RemoteRecord] {
         guard !records.isEmpty else { return [] }
-        _ = try account()
+        _ = try await account()
         return try await asSync {
             let rows = try records.map(SyncWire.row(for:))
             // merge-duplicates on (owner_id, id), returning what the server kept: a row it dropped
@@ -138,7 +180,7 @@ final class SupabaseSyncProvider: SyncProvider {
     }
 
     func pull(_ table: String, after cursor: Int64, limit: Int) async throws -> [RemoteRecord] {
-        _ = try account()
+        _ = try await account()
         return try await asSync {
             let page: [SyncRow] = try await client.from(table).select()
                 .gt("server_seq", value: Int(cursor))
@@ -151,7 +193,7 @@ final class SupabaseSyncProvider: SyncProvider {
 
     func fetch(_ table: String, ids: [UUID]) async throws -> [RemoteRecord] {
         guard !ids.isEmpty else { return [] }
-        _ = try account()
+        _ = try await account()
         return try await asSync {
             var records: [RemoteRecord] = []
             for start in stride(from: 0, to: ids.count, by: idsPerRequest) {
@@ -170,7 +212,7 @@ final class SupabaseSyncProvider: SyncProvider {
     }
 
     func counts() async throws -> [String: SyncCount] {
-        _ = try account()
+        _ = try await account()
         return try await asSync {
             let rows: [Count] = try await client.rpc("sync_counts").execute().value
             return Dictionary(uniqueKeysWithValues: rows.map { ($0.table_name, SyncCount(live: $0.live, tombstones: $0.tombstones)) })
@@ -179,7 +221,7 @@ final class SupabaseSyncProvider: SyncProvider {
 
     func pushHealth(_ table: String, _ records: [RemoteRecord]) async throws {
         guard !records.isEmpty else { return }
-        _ = try account()
+        _ = try await account()
         try await asSync {
             try await client.from(table)
                 .upsert(try records.map(SyncWire.row(for:)), onConflict: "owner_id,id", returning: .minimal)
@@ -189,7 +231,7 @@ final class SupabaseSyncProvider: SyncProvider {
 
     func deleteHealth(_ table: String, ids: [UUID]) async throws {
         guard !ids.isEmpty else { return }
-        _ = try account()
+        _ = try await account()
         try await asSync {
             for start in stride(from: 0, to: ids.count, by: idsPerRequest) {
                 let chunk = ids[start..<min(start + idsPerRequest, ids.count)].map(\.uuidString)
@@ -199,7 +241,7 @@ final class SupabaseSyncProvider: SyncProvider {
     }
 
     func deleteAllHealth() async throws {
-        let account = try account()
+        let account = try await account()
         try await asSync {
             for table in SyncTables.health {
                 try await client.from(table.name).delete(returning: .minimal).eq("owner_id", value: account).execute()
@@ -207,12 +249,29 @@ final class SupabaseSyncProvider: SyncProvider {
         }
     }
 
-    func deleteAccount() async throws {
-        _ = try account()
-        try await asSync {
-            try await client.functions.invoke("delete-account", options: FunctionInvokeOptions(method: .post))
-            try? await client.auth.signOut(scope: .local)
+    func deleteAccount(ticket: String) async throws {
+        _ = try await account()
+        do {
+            try await client.functions.invoke("delete-account", options: FunctionInvokeOptions(method: .post, body: ["ticket": ticket]))
+        } catch FunctionsError.httpError(409, _) {
+            throw SyncError.refused("not_deleted")   // the server answered: nothing was deleted
+        } catch {
+            throw syncError(error)
         }
+        try? await client.auth.signOut(scope: .local)
+    }
+
+    private struct Status: Decodable { let status: DeletionStatus }
+
+    func deletionStatus(ticket: String) async throws -> DeletionStatus {
+        let status: DeletionStatus = try await asSync {
+            let answer: Status = try await client.functions.invoke(
+                "deletion-status", options: FunctionInvokeOptions(method: .post, body: ["ticket": ticket]))
+            return answer.status
+        }
+        // Gone: the session kept here is for an account that no longer exists.
+        if status == .deleted { try? await client.auth.signOut(scope: .local) }
+        return status
     }
 }
 
@@ -251,12 +310,18 @@ final class SupabaseAccountProvider: AccountProvider {
     }
 
     /// Signing in, a refusal is the server's answer (wrong password, unconfirmed address), not a
-    /// lost session; no connection is still offline.
+    /// lost session. No connection, a server error or a rate limit is offline: trying again may
+    /// work (P3c review). A weak password is its own answer.
     @discardableResult
     private func accountError<T>(_ work: () async throws -> T) async throws -> T {
         do { return try await work() } catch {
             if error is URLError { throw SyncError.offline }
             if error is CancellationError { throw error }
+            if case AuthError.weakPassword = error { throw SyncError.weakPassword }
+            if case AuthError.api(_, _, _, let response) = error, syncError(status: response.statusCode) == .offline,
+               response.statusCode != 401 {
+                throw SyncError.offline
+            }
             throw SyncError.refused(String(describing: error))
         }
     }

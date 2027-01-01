@@ -4,9 +4,21 @@
 // because each table's owner_id references auth.users on delete cascade
 // (supabase/tests/050_account_deletion.sql). Revoking her Sign in with Apple token comes in P3c.
 //
+// The app sends a ticket, a random secret it keeps until the deletion is settled. Its hash is
+// recorded before the account is deleted, so if the reply never reaches her phone, the phone can
+// ask deletion-status whether the account is gone without a session (P3c review).
+//
 // withSupabase checks her session before the handler runs. It needs a project that signs
 // sessions with an asymmetric key (ES256), as dev does and new projects do.
 import { withSupabase } from 'npm:@supabase/server@1.10.0'
+
+/** 32 random bytes, base64url without padding, as both apps make them. */
+const TICKET = /^[A-Za-z0-9_-]{43}$/
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
+}
 
 export default {
   fetch: withSupabase({ auth: 'user' }, async (req, ctx) => {
@@ -16,6 +28,23 @@ export default {
     const userId = ctx.userClaims?.id
     if (!userId) {
       return Response.json({ error: 'no_session' }, { status: 401 })
+    }
+    const body = await req.json().catch(() => ({}))
+    const ticket = typeof body?.ticket === 'string' ? body.ticket : null
+    if (ticket !== null && !TICKET.test(ticket)) {
+      return Response.json({ error: 'bad_ticket' }, { status: 400 })
+    }
+
+    if (ticket !== null) {
+      const { error } = await ctx.supabaseAdmin.rpc('record_deletion_request', {
+        p_ticket_hash: await sha256Hex(ticket),
+        p_account: userId,
+      })
+      if (error) {
+        // Nothing deleted yet; the phone tries again later.
+        console.error('delete-account: record_deletion_request failed', error.code)
+        return Response.json({ error: 'not_recorded' }, { status: 503 })
+      }
     }
 
     // Only ever the caller's own account: the id comes from her verified session.
@@ -27,8 +56,9 @@ export default {
       return Response.json({ deleted: true, already: true })
     }
     if (error) {
+      // Deleting the user is one transaction: nothing was deleted, and the phone says so.
       console.error('delete-account: deleteUser failed', error.status, error.code)
-      return Response.json({ error: 'not_deleted' }, { status: 500 })
+      return Response.json({ error: 'not_deleted' }, { status: 409 })
     }
     return Response.json({ deleted: true })
   }),

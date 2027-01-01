@@ -315,6 +315,7 @@ final class AppEnvironment {
         // builds (the old Sign in with Apple ID, the old onboarded flag).
         Keychain.removeAll()
         hasCompletedOnboarding = false     // this phone's record (which held it) is gone
+        sync.refresh()                     // and with it the sync state the engine mirrors
     }
 
     /// Marks that this install has run, in UserDefaults (which, unlike the Keychain,

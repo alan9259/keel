@@ -35,10 +35,12 @@ final class DeviceState {
     /// Health rows removed on this phone that the server still has, by table, as JSON
     /// (`HealthUploadQueue`). Sent as deletes on the next sync; kept only while health upload is on.
     var healthDeletionsJSON: String? = nil
-    /// She asked to stop syncing or delete her account, and the request may have reached the server
-    /// (P3c review). Set before the request goes; cleared once she has left sync. If the reply was
-    /// lost and her session can't be renewed afterwards, the account is gone and leaving is done.
-    var deletionRequestedAt: Date? = nil
+    /// She asked to stop syncing or delete her account, and hasn't heard that it's done (P3c
+    /// review): the ticket sent with the request (`DeletionTicket`). Set before the request goes,
+    /// cleared once she has left sync or the server has answered that nothing was deleted. While
+    /// it's set, passes wait; if the reply was lost, `deletion-status` says from it whether the
+    /// account is gone.
+    var deletionTicket: String? = nil
 
     init(onboardingCompletedAt: Date? = nil, healthKitAuthorized: Bool = false) {
         self.onboardingCompletedAt = onboardingCompletedAt

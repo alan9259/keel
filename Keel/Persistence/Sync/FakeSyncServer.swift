@@ -116,10 +116,27 @@ final class FakeSyncServer {
         tables[table]?[owner.lowercased()] = nil
     }
 
-    /// The `delete-account` function: her account and, through it, every row.
-    func deleteAccount(_ owner: String) {
+    /// The `delete-account` function: her account and, through it, every row. The ticket is
+    /// recorded first, as the real function records its hash.
+    func deleteAccount(_ owner: String, ticket: String? = nil) {
+        if let ticket, tickets[ticket] == nil { tickets[ticket] = owner.lowercased() }
         for table in tables.keys { tables[table]?[owner.lowercased()] = nil }
+        deleted.insert(owner.lowercased())
     }
+
+    /// The `deletion-status` function.
+    func deletionStatus(ticket: String) -> DeletionStatus {
+        guard let owner = tickets[ticket] else { return .unknown }
+        return deleted.contains(owner) ? .deleted : .notDeleted
+    }
+
+    /// Deletion tickets, by ticket: the account each was sent for.
+    private var tickets: [String: String] = [:]
+    /// Accounts deleted.
+    private var deleted: Set<String> = []
+
+    /// Records a ticket without deleting (the server failed after recording it).
+    func recordTicketOnly(_ ticket: String, for owner: String) { tickets[ticket] = owner.lowercased() }
 
     // MARK: Reads
 

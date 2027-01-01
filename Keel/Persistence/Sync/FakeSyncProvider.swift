@@ -11,10 +11,12 @@ final class FakeSyncProvider: SyncProvider {
     let account: String
     /// No connection: every request fails.
     var offline = false
-    /// Her session can't be had or renewed: every request fails as signed out.
+    /// The server says her session is gone: every request that needs one fails as signed out.
     var signedOut = false
     /// Runs after the server deleted the account, before the reply: throw to lose the reply.
     var afterDeleteAccount: (() throws -> Void)?
+    /// The server records the ticket, fails to delete, and says so (`delete-account`'s 409).
+    var refuseDeletion = false
     /// Requests that may still succeed; the next one fails, and every one after (S2).
     var requestsLeft: Int?
     /// Runs while a push is on its way, after the server has stored it (S4: an edit made then).
@@ -96,10 +98,21 @@ final class FakeSyncProvider: SyncProvider {
         duringHealthDelete?()
     }
 
-    func deleteAccount() async throws {
+    func deleteAccount(ticket: String) async throws {
         try request("delete account")
-        server.deleteAccount(account)
+        if refuseDeletion {
+            server.recordTicketOnly(ticket, for: account)
+            throw SyncError.refused("not_deleted")
+        }
+        server.deleteAccount(account, ticket: ticket)
         try afterDeleteAccount?()
+    }
+
+    /// No session needed, so only the connection matters.
+    func deletionStatus(ticket: String) async throws -> DeletionStatus {
+        if offline { throw SyncError.offline }
+        requests.append("deletion status")
+        return server.deletionStatus(ticket: ticket)
     }
 }
 #endif

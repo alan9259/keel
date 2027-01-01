@@ -58,6 +58,7 @@ import com.therecalibrationyears.keel.domain.HealthOffer
 import com.therecalibrationyears.keel.settings.AboutScreen
 import com.therecalibrationyears.keel.settings.AppLockScreen
 import com.therecalibrationyears.keel.settings.BackupRestoreScreen
+import com.therecalibrationyears.keel.settings.BackupSyncScreen
 import com.therecalibrationyears.keel.settings.ColourModeScreen
 import com.therecalibrationyears.keel.settings.ConnectScreen
 import com.therecalibrationyears.keel.settings.ProfileScreen
@@ -116,6 +117,8 @@ sealed interface MainRoute : NavKey {
     @Serializable data object MoodIcons : MainRoute
     /** Backup & Restore (iOS `backup`). */
     @Serializable data object Backup : MainRoute
+    /** Back up and sync (iOS `backupSync`; P3c), in builds with a backend. */
+    @Serializable data object BackupSync : MainRoute
     /** Get support (iOS `support`). */
     @Serializable data object Support : MainRoute
     @Serializable data object Connect : MainRoute
@@ -143,6 +146,7 @@ sealed interface MainRoute : NavKey {
             "colour_mode" -> ColourMode
             "mood_icons" -> MoodIcons
             "backup" -> Backup
+            "backup_sync" -> BackupSync
             "support" -> Support
             "connect" -> Connect
             "about" -> About
@@ -254,13 +258,17 @@ fun MainShell(controller: KeelAppController) {
                     entry<MainRoute.Stats> { StatsScreen(controller.statsActions, back) }
                     entry<MainRoute.More> { MoreScreen(controller.appInfo, onOpen = { backStack.add(MainRoute.of(it)) }, onBack = back) }
                     entry<MainRoute.Settings> {
-                        SettingsScreen(controller.settingsActions, onOpenPrivacy = { backStack.add(MainRoute.Privacy) }, onBack = back)
+                        SettingsScreen(
+                            controller.settingsActions, onOpenPrivacy = { backStack.add(MainRoute.Privacy) }, onBack = back,
+                            onOpenBackupSync = controller.backupSyncActions?.let { { backStack.add(MainRoute.BackupSync) } },
+                        )
                     }
                     entry<MainRoute.Themes> { ThemesScreen(controller.appearanceActions, back) }
                     entry<MainRoute.ColourMode> { ColourModeScreen(controller.appearanceActions, back) }
                     entry<MainRoute.MoodIcons> { MoodIconsScreen(controller.appearanceActions, back) }
                     entry<MainRoute.AppLock> { AppLockScreen(controller.lockActions, back) }
                     entry<MainRoute.Backup> { BackupRestoreScreen(controller.backupActions, back) }
+                    entry<MainRoute.BackupSync> { controller.backupSyncActions?.let { BackupSyncScreen(it, back) } }
                     entry<MainRoute.Support> { SupportScreen(back) }
                     entry<MainRoute.Connect> { ConnectScreen(controller.appInfo, back) }
                     entry<MainRoute.About> {

@@ -322,5 +322,17 @@
     "android": "Keel will open empty. Your current entries are moved aside on this phone, not deleted, so we can help you get them back.",
     "approvedByOwner": false,
     "note": "Recovery screen when her databases won't open (iOS StoreRecoveryView, P1a Android, 20 Dec 2026). Start fresh confirmation. iPhone -> phone, otherwise verbatim."
+  },
+  {
+    "ios": "Back up Apple Health data",
+    "android": "Back up Health Connect data",
+    "approvedByOwner": false,
+    "note": "Back up and sync (iOS BackupSyncView, plan P3c). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. The iOS wording itself awaits the owner's sign-off."
+  },
+  {
+    "ios": "A copy of what Keel reads from Apple Health",
+    "android": "A copy of what Keel reads from Health Connect",
+    "approvedByOwner": false,
+    "note": "Back up and sync (iOS BackupSyncView, plan P3c). Plan §3.8 / D12: Apple Health -> Health Connect, otherwise verbatim. The iOS wording itself awaits the owner's sign-off."
   }
 ]

@@ -1126,11 +1126,12 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertEqual(debug.sync.providersBuilt, 0, "nothing is built until she signs in (S17)")
     }
 
-    // MARK: Found by the P3c provider review (1 Jan 2027), failing before its fix
+    // MARK: Found by the P3c provider review and its re-review (1 Jan 2027), failing before the fix
 
     /// Stop syncing whose reply is lost after the server deleted the account is finished by the
-    /// retry, though her session can no longer be renewed. Before the fix every retry failed, and her
-    /// only way out, Sign out, erased the phone believing her entries were safe on the server.
+    /// retry, though her session is gone: the server says from the ticket that the account is gone.
+    /// Before the first fix every retry failed, and her only way out, Sign out, erased the phone
+    /// believing her entries were safe on the server.
     func testALostReplyToStopSyncingIsFinishedOnRetry() async throws {
         let a = phone()
         a.signIn(account)
@@ -1146,12 +1147,97 @@ final class SyncScenarioTests: XCTestCase {
         } catch {}
         XCTAssertTrue(server.counts(as: account).allSatisfy { $0.live == 0 && $0.tombstones == 0 })
         XCTAssertEqual(a.engine.mode, .syncing)
-        XCTAssertGreaterThan(a.engine.unsentCount, 0, "signing out instead warns her")
+        XCTAssertTrue(a.engine.deletionPending, "Back up and sync says so, and signing out warns her")
+        let waiting = await a.engine.syncNow()
+        XCTAssertNil(waiting, "nothing more goes up to an account she asked to delete")
 
-        a.provider.signedOut = true   // the account is gone, so no session can be had
+        a.provider.signedOut = true   // the account's sessions went with it
         try await a.engine.stopSyncing()
         XCTAssertEqual(a.engine.mode, .localOnly)
+        XCTAssertFalse(a.engine.deletionPending)
         XCTAssertEqual(a.checkIns.all().count, 1)
+    }
+
+    /// The re-review's finding: a session that's gone after an unanswered request is not proof the
+    /// account was deleted (revoked sessions look the same). The server's answer about the ticket
+    /// decides; here the request never arrived, so she stays signed in and signs in again. Before
+    /// the fix the phone left sync, and Delete account erased it, with the account untouched.
+    func testADeadSessionAfterAnUnansweredRequestIsNotTakenAsDeleted() async throws {
+        let a = phone()
+        a.signIn(account)
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        a.provider.offline = true   // the first request never leaves the phone
+        do {
+            try await a.engine.deleteAccount(erase: { XCTFail("nothing may be erased") })
+            XCTFail("offline")
+        } catch SyncError.offline {}
+        XCTAssertTrue(a.engine.deletionPending)
+        a.provider.offline = false
+        a.provider.signedOut = true   // later her session is gone, the account untouched
+        do {
+            try await a.engine.deleteAccount(erase: { XCTFail("nothing may be erased") })
+            XCTFail("the account is still there")
+        } catch SyncError.signedOut {}
+        XCTAssertEqual(a.engine.mode, .syncing)
+        XCTAssertFalse(a.engine.deletionPending)
+        XCTAssertTrue(a.engine.needsSignIn)
+        XCTAssertEqual(server.counts(as: account).first { $0.table == "check_ins" }?.live, 1)
+        XCTAssertEqual(a.checkIns.all().count, 1)
+    }
+
+    /// Asking about the ticket with no connection settles nothing: the ticket stays for next time.
+    func testAskingAboutTheTicketOfflineKeepsIt() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.offline = true
+        do { try await a.engine.stopSyncing() } catch {}
+        a.provider.signedOut = true   // and still no connection for the question
+        do {
+            try await a.engine.stopSyncing()
+            XCTFail("offline")
+        } catch SyncError.offline {}
+        XCTAssertTrue(a.engine.deletionPending)
+        XCTAssertEqual(a.engine.mode, .syncing)
+    }
+
+    /// The server answering that it deleted nothing clears the ticket: she can sync, or ask again.
+    func testARefusedDeletionForgetsTheTicket() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.requestsLeft = 0   // (offline) the first ask
+        do { try await a.engine.stopSyncing() } catch {}
+        XCTAssertTrue(a.engine.deletionPending)
+        a.provider.requestsLeft = nil
+        a.provider.refuseDeletion = true
+        do {
+            try await a.engine.stopSyncing()
+            XCTFail("refused")
+        } catch SyncError.refused {}
+        XCTAssertFalse(a.engine.deletionPending)
+        let again = await a.engine.syncNow()
+        XCTAssertNotNil(again, "passes run again")
+    }
+
+    /// Delete account after a lost reply erases the phone only once the server says it's gone.
+    func testDeleteAccountAfterALostReplyErasesOnceTheServerSaysSo() async throws {
+        let a = phone()
+        a.signIn(account)
+        a.checkIns.create(mood: .okay, energy: 50, notes: nil, symptoms: [], date: .now)
+        await a.sync()
+        a.provider.afterDeleteAccount = { [unowned a] in
+            a.provider.afterDeleteAccount = nil
+            throw SyncError.offline
+        }
+        var erased = 0
+        do { try await a.engine.deleteAccount(erase: { erased += 1 }) } catch {}
+        XCTAssertEqual(erased, 0)
+        a.provider.signedOut = true
+        try await a.engine.deleteAccount(erase: { erased += 1 })
+        XCTAssertEqual(erased, 1)
+        XCTAssertEqual(a.engine.mode, .localOnly)
     }
 
     /// With no session and nothing ever sent, stopping sync asks her to sign in again.
@@ -1167,6 +1253,46 @@ final class SyncScenarioTests: XCTestCase {
             } catch SyncError.signedOut {}
         }
         XCTAssertEqual(a.engine.mode, .syncing)
+        XCTAssertTrue(a.engine.needsSignIn)
+    }
+
+    /// A pass that finds her session gone asks her to sign in again, to this account only.
+    func testALostSessionAsksHerToSignInAgain() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.signedOut = true
+        await a.sync()
+        XCTAssertTrue(a.engine.needsSignIn)
+        XCTAssertThrowsError(try a.engine.sessionRenewed(account: "0b0b0b0b-0000-4000-8000-000000000001"))
+        XCTAssertTrue(a.engine.needsSignIn)
+        try a.engine.sessionRenewed(account: account.uppercased())
+        XCTAssertFalse(a.engine.needsSignIn)
+        a.provider.signedOut = false
+        await a.sync()
+        XCTAssertFalse(a.engine.needsSignIn)
+    }
+
+    /// A deletion waiting to be settled isn't an unsent change: signing out says what it is instead.
+    func testAPendingDeletionIsNotCountedAsUnsentChanges() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        a.provider.offline = true
+        do { try await a.engine.stopSyncing() } catch {}
+        XCTAssertTrue(a.engine.deletionPending)
+        XCTAssertEqual(a.engine.unsentCount, 0)
+    }
+
+    /// The re-review: Delete all my data while connecting left the screen's mode at connecting.
+    func testErasingWhileConnectingLeavesTheScreenLocalOnly() throws {
+        let env = AppEnvironment(container: KeelSchema.makeInMemoryContainer(),
+                                 syncProvider: { [server] in FakeSyncProvider(server: server!, account: $0) })
+        guard env.sync.mode == .localOnly else { return }   // KEEL_SYNC_FAKE starts it signed in
+        env.sync.chooseToSync()
+        XCTAssertEqual(env.sync.mode, .connecting)
+        env.eraseAllData()
+        XCTAssertEqual(env.sync.mode, .localOnly, "Back up and sync would open on the sign-in form")
     }
 
     @discardableResult

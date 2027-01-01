@@ -77,7 +77,17 @@ import com.therecalibrationyears.keel.sync.SyncMode
 import kotlinx.coroutines.flow.debounce
 import com.therecalibrationyears.keel.data.backup.KeelBackup
 import com.therecalibrationyears.keel.data.backup.UnsupportedBackupVersionException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
+import com.therecalibrationyears.keel.settings.AccountOutcome
 import com.therecalibrationyears.keel.settings.BackupActions
+import com.therecalibrationyears.keel.settings.BackupSyncActions
+import com.therecalibrationyears.keel.settings.BackupSyncMode
+import com.therecalibrationyears.keel.settings.BackupSyncStatus
+import com.therecalibrationyears.keel.settings.LeaveOutcome
+import com.therecalibrationyears.keel.sync.AccountProvider
+import com.therecalibrationyears.keel.sync.SignUpResult
+import com.therecalibrationyears.keel.sync.SyncError
 import com.therecalibrationyears.keel.settings.BackupPreview
 import com.therecalibrationyears.keel.settings.RestoreOutcome
 import com.therecalibrationyears.keel.settings.RestoreSummary
@@ -146,6 +156,8 @@ class KeelAppController(
     val sync: SyncEngine? = null,
     /** Where sync passes run: WorkManager in the app ([WorkManagerSyncSchedule]). */
     private val syncSchedule: SyncSchedule = SyncSchedule.None,
+    /** Her account on the backend (P3c): debug builds have the dev project's; null with no backend. */
+    private val makeAccount: (() -> AccountProvider)? = null,
 ) : OnboardingActions, SyncPasses {
 
     private var launchWork: Job? = null
@@ -249,6 +261,104 @@ class KeelAppController(
 
     /** One pass now ([SyncWorker]); null when none ran. */
     override suspend fun syncNow(): SyncReport? = sync?.syncNow()
+
+    /** Built when Back up and sync first needs it, never at launch (S17). */
+    private val account: AccountProvider? by lazy { makeAccount?.invoke() }
+
+    /**
+     * Back up and sync's view of the app (iOS `BackupSyncView` reads `AppEnvironment`); null in
+     * builds with no backend (release until P5), and Settings doesn't offer it. Leaving runs in the
+     * app's scope, so it finishes even once the screen has gone with her data.
+     */
+    val backupSyncActions: BackupSyncActions? = if (sync == null || makeAccount == null) null else BackupSync(sync)
+
+    private inner class BackupSync(private val engine: SyncEngine) : BackupSyncActions {
+        override val status = engine.observeState().map {
+            BackupSyncStatus(BackupSyncMode.valueOf(it.mode.name), it.healthUploadOn, it.lastSyncedAt, it.deletionPending, it.needsSignIn)
+        }
+        override val zone: ZoneId get() = clock.zone()
+        override suspend fun chooseToSync() = engine.chooseToSync()
+        override suspend fun cancelConnecting() = engine.cancelConnecting()
+
+        override suspend fun signIn(email: String, password: String) = accountOutcome { provider ->
+            engine.signedIn(provider.signIn(email, password))
+            requestSync()
+            AccountOutcome.SignedIn
+        }
+
+        override suspend fun createAccount(email: String, password: String) = accountOutcome { provider ->
+            when (val made = provider.signUp(email, password)) {
+                is SignUpResult.SignedIn -> {
+                    engine.signedIn(made.account)
+                    requestSync()
+                    AccountOutcome.SignedIn
+                }
+                SignUpResult.ConfirmEmail -> AccountOutcome.ConfirmEmail
+            }
+        }
+
+        override suspend fun signInAgain(email: String, password: String) = accountOutcome { provider ->
+            val id = provider.signIn(email, password)
+            try {
+                engine.sessionRenewed(id)
+                requestSync()
+                AccountOutcome.SignedIn
+            } catch (e: SyncError.Refused) {
+                provider.signOut()   // not the account this phone backs up to
+                AccountOutcome.DifferentAccount
+            }
+        }
+
+        private suspend fun accountOutcome(work: suspend (AccountProvider) -> AccountOutcome): AccountOutcome {
+            val provider = account ?: return AccountOutcome.Refused
+            return try {
+                work(provider)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SyncError.Offline) {
+                AccountOutcome.Offline
+            } catch (e: SyncError.WeakPassword) {
+                AccountOutcome.WeakPassword
+            } catch (e: Exception) {
+                AccountOutcome.Refused
+            }
+        }
+
+        override fun backUpNow() = requestSync()
+        override suspend fun setHealthUpload(on: Boolean) = engine.setHealthUpload(on)
+        override suspend fun unsentCount() = engine.unsentCount()
+
+        override suspend fun stopSyncing(): LeaveOutcome = leaving { engine.stopSyncing() }
+
+        override fun signOut() {
+            scope.launch {
+                engine.signOut(confirmingLoss = true, erase = ::eraseAllData)
+                account?.signOut()
+                afterErase?.invoke()
+            }
+        }
+
+        override suspend fun deleteAccount(): LeaveOutcome = leaving {
+            engine.deleteAccount(erase = ::eraseAllData)
+            afterErase?.invoke()
+        }
+
+        /** Runs in the app's scope, so it finishes even once the screen has gone with her data. */
+        private suspend fun leaving(work: suspend () -> Unit): LeaveOutcome = scope.async {
+            try {
+                work()
+                LeaveOutcome.DONE
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SyncError.Offline) {
+                LeaveOutcome.OFFLINE
+            } catch (e: SyncError.SignedOut) {
+                LeaveOutcome.SIGNED_OUT
+            } catch (e: Exception) {
+                LeaveOutcome.REFUSED
+            }
+        }.await()
+    }
 
     /** Her changes not yet on the server. */
     override suspend fun unsentCount(): Int = sync?.unsentCount() ?: 0

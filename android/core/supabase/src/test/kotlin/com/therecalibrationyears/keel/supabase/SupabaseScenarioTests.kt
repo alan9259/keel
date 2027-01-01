@@ -31,6 +31,8 @@ import com.therecalibrationyears.keel.sync.RemoteRecord
 import com.therecalibrationyears.keel.sync.SyncConfig
 import com.therecalibrationyears.keel.sync.SyncCount
 import com.therecalibrationyears.keel.sync.SyncError
+import com.therecalibrationyears.keel.sync.DeletionTicket
+import com.therecalibrationyears.keel.sync.DeletionStatus
 import com.therecalibrationyears.keel.sync.SyncMode
 import com.therecalibrationyears.keel.sync.SyncProvider
 import java.io.File
@@ -146,7 +148,8 @@ class SupabaseScenarioTests {
         override suspend fun pushHealth(table: String, records: List<RemoteRecord>) { request("push $table"); inner.pushHealth(table, records) }
         override suspend fun deleteHealth(table: String, ids: List<String>) { request("delete $table"); inner.deleteHealth(table, ids) }
         override suspend fun deleteAllHealth() { request("delete all health"); inner.deleteAllHealth() }
-        override suspend fun deleteAccount() { request("delete account"); inner.deleteAccount() }
+        override suspend fun deleteAccount(ticket: String) { request("delete account"); inner.deleteAccount(ticket) }
+        override suspend fun deletionStatus(ticket: String): DeletionStatus { request("deletion status"); return inner.deletionStatus(ticket) }
     }
 
     class PhoneClock(var zone: ZoneId) : KeelClock {
@@ -467,7 +470,8 @@ class SupabaseScenarioTests {
         try {
             SupabaseAccountProvider(SupabaseBackend.inMemory(DEV_URL, DEV_KEY)).signIn(credentials.email, credentials.password)
             fail("the deleted account still signs in")
-        } catch (e: SyncError) {
+        } catch (e: SyncError.Refused) {
+            // The server's answer (invalid credentials), not a lost connection.
         }
     }
 
@@ -475,9 +479,27 @@ class SupabaseScenarioTests {
     @Test fun askingToDeleteTwiceIsSafe() = runBlocking {
         val again = SupabaseBackend.inMemory(DEV_URL, DEV_KEY)
         SupabaseAccountProvider(again).signIn(credentials.email, credentials.password)
-        SupabaseSyncProvider(backend).deleteAccount()
+        val ticket = DeletionTicket.make()
+        val provider = SupabaseSyncProvider(backend)
+        assertEquals("no request with it yet", DeletionStatus.UNKNOWN, provider.deletionStatus(ticket))
+        provider.deleteAccount(ticket)
         // Its token is still valid for a while, as a retry's would be: an answer, not an error.
-        SupabaseSyncProvider(again).deleteAccount()
+        SupabaseSyncProvider(again).deleteAccount(ticket)
+        // And with no session at all, the ticket says it's done.
+        assertEquals(DeletionStatus.DELETED, provider.deletionStatus(ticket))
+    }
+
+    /** A lost reply, then no session: the ticket settles it, and only because the server says so (P3c re-review). */
+    @Test fun aLostReplyIsSettledByTheTicket() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        val ticket = DeletionTicket.make()
+        SupabaseSyncProvider(backend, account).deleteAccount(ticket)
+        // As if that reply was lost: the phone still has the ticket, and no session.
+        a.main.deviceState().setDeletionTicket(ticket)
+        a.engine.stopSyncing()
+        assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
     }
 
     /** Hundreds of health deletions reach the server in requests small enough to be accepted. */

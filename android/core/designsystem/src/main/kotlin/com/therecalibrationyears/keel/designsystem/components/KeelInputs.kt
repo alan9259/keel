@@ -20,8 +20,19 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import com.therecalibrationyears.keel.designsystem.KeelIcons
+import com.therecalibrationyears.keel.designsystem.MinTouchTarget
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
@@ -39,8 +50,8 @@ import com.therecalibrationyears.keel.designsystem.Radius
 import com.therecalibrationyears.keel.designsystem.Spacing
 
 /**
- * Labelled single-line field: input fill, 14 radius, accent focus border (port of iOS
- * `KeelTextField`). Keel has no passwords, so there is no secure variant.
+ * Labelled single-line field: input fill, 14 radius, accent focus border, and with [isSecure] a
+ * password she can show or hide (port of iOS `KeelTextField`).
  */
 @Composable
 fun KeelTextField(
@@ -53,8 +64,11 @@ fun KeelTextField(
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     /** Autofill hint (iOS `textContentType`), e.g. [ContentType.PersonFirstName]. */
     contentType: ContentType? = null,
+    /** A password: hidden until she shows it, with no suggestions or autocorrect. */
+    isSecure: Boolean = false,
 ) {
     val theme = LocalKeelTheme.current
+    var reveal by remember { mutableStateOf(false) }
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val borderColour by animateColorAsState(if (focused) theme.accent else theme.border, tween(150), label = "fieldBorder")
@@ -66,8 +80,9 @@ fun KeelTextField(
         singleLine = true,
         textStyle = KeelFont.bodyLarge.copy(color = theme.text),
         cursorBrush = SolidColor(theme.accent),
-        keyboardOptions = keyboardOptions,
+        keyboardOptions = if (isSecure) keyboardOptions.copy(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else keyboardOptions,
         keyboardActions = keyboardActions,
+        visualTransformation = if (isSecure && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
         interactionSource = source,
         modifier = modifier
             .then(if (contentType != null) Modifier.semantics { this.contentType = contentType } else Modifier)
@@ -77,17 +92,29 @@ fun KeelTextField(
         decorationBox = { inner ->
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text(label, style = KeelFont.body.copy(fontWeight = FontWeight.Medium), color = theme.text)
-                Box(
+                Row(
                     Modifier
                         .fillMaxWidth()
                         .clip(shape)
                         .background(theme.inputBackground)
                         .border(borderWidth, borderColour, shape)
-                        .padding(16.dp),
+                        .padding(start = 16.dp, end = if (isSecure) 4.dp else 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    // One line, like the iOS placeholder, so the field doesn't change height as she types.
-                    if (value.isEmpty()) Text(placeholder, style = KeelFont.bodyLarge, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    inner()
+                    Box(Modifier.weight(1f).padding(vertical = 16.dp)) {
+                        // One line, like the iOS placeholder, so the field doesn't change height as she types.
+                        if (value.isEmpty()) Text(placeholder, style = KeelFont.bodyLarge, color = theme.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        inner()
+                    }
+                    if (isSecure) {
+                        IconButton(onClick = { reveal = !reveal }, Modifier.size(MinTouchTarget)) {
+                            Icon(
+                                if (reveal) KeelIcons.eye else KeelIcons.eyeSlash,
+                                contentDescription = if (reveal) "Hide password" else "Show password",
+                                tint = theme.muted, modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
         },

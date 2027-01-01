@@ -35,6 +35,10 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -1121,12 +1125,15 @@ class SyncScenarioTests {
         assertNotNull(server.stored(RecordType.HEALTH_SAMPLE, account, NaturalKeys.healthSampleId("hrv", "2026-12-30")))
     }
 
-    // Found by the P3c provider review and the second P3b review (1 Jan 2027), each failing before its fix
+    // Found by the P3c provider review, its re-review and the second P3b review (1 Jan 2027), each failing before its fix
+
+    /** The engine's view as the screen gets it. */
+    private suspend fun Phone.state() = engine.observeState().first()
 
     /**
-     * Stop syncing whose reply is lost after the server deleted the account is finished by the retry,
-     * though her session can no longer be renewed. Before the fix every retry failed, and her only way
-     * out, Sign out, erased the phone believing her entries were safe on the server.
+     * Port of testALostReplyToStopSyncingIsFinishedOnRetry: a lost reply after the server deleted the
+     * account is finished by the retry, though her session is gone: the server says from the ticket
+     * that the account is gone.
      */
     @Test fun aLostReplyToStopSyncingIsFinishedOnRetry() = runBlocking {
         val a = phone()
@@ -1144,15 +1151,103 @@ class SyncScenarioTests {
         }
         assertTrue(server.counts(account).all { it.live == 0 && it.tombstones == 0 })
         assertEquals(SyncMode.SYNCING, a.engine.mode())
-        assertTrue("signing out instead warns her", a.engine.unsentCount() > 0)
+        assertTrue("Back up and sync says so, and signing out warns her", a.state().deletionPending)
+        assertNull("nothing more goes up to an account she asked to delete", a.engine.syncNow())
 
-        a.provider.signedOut = true   // the account is gone, so no session can be had
+        a.provider.signedOut = true   // the account's sessions went with it
         a.engine.stopSyncing()
         assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+        assertFalse(a.state().deletionPending)
         assertEquals(1, a.checkIns.all().size)
     }
 
-    /** With no session and nothing ever sent, stopping sync asks her to sign in again: nothing says it's deleted. */
+    /**
+     * Port of testADeadSessionAfterAnUnansweredRequestIsNotTakenAsDeleted (the re-review's finding): a
+     * session that's gone after an unanswered request is not proof the account was deleted. Before
+     * the fix the phone left sync, and Delete account erased it, with the account untouched.
+     */
+    @Test fun aDeadSessionAfterAnUnansweredRequestIsNotTakenAsDeleted() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        a.sync()
+        a.provider.offline = true   // the first request never leaves the phone
+        try {
+            a.engine.deleteAccount { fail("nothing may be erased") }
+            fail("offline")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue(a.state().deletionPending)
+        a.provider.offline = false
+        a.provider.signedOut = true   // later her session is gone, the account untouched
+        try {
+            a.engine.deleteAccount { fail("nothing may be erased") }
+            fail("the account is still there")
+        } catch (e: SyncError.SignedOut) {
+        }
+        assertEquals(SyncMode.SYNCING, a.engine.mode())
+        assertFalse(a.state().deletionPending)
+        assertTrue(a.state().needsSignIn)
+        assertEquals(1, server.counts(account).first { it.table == RecordType.CHECK_IN }.live)
+        assertEquals(1, a.checkIns.all().size)
+    }
+
+    /** Port of testAskingAboutTheTicketOfflineKeepsIt. */
+    @Test fun askingAboutTheTicketOfflineKeepsIt() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.offline = true
+        runCatching { a.engine.stopSyncing() }
+        a.provider.signedOut = true   // and still no connection for the question
+        try {
+            a.engine.stopSyncing()
+            fail("offline")
+        } catch (e: SyncError.Offline) {
+        }
+        assertTrue(a.state().deletionPending)
+        assertEquals(SyncMode.SYNCING, a.engine.mode())
+    }
+
+    /** Port of testARefusedDeletionForgetsTheTicket. */
+    @Test fun aRefusedDeletionForgetsTheTicket() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.requestsLeft = 0
+        runCatching { a.engine.stopSyncing() }
+        assertTrue(a.state().deletionPending)
+        a.provider.requestsLeft = null
+        a.provider.refuseDeletion = true
+        try {
+            a.engine.stopSyncing()
+            fail("refused")
+        } catch (e: SyncError.Refused) {
+        }
+        assertFalse(a.state().deletionPending)
+        assertNotNull("passes run again", a.engine.syncNow())
+    }
+
+    /** Port of testDeleteAccountAfterALostReplyErasesOnceTheServerSaysSo. */
+    @Test fun deleteAccountAfterALostReplyErasesOnceTheServerSaysSo() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.checkIns.create(Mood.OKAY, 50, null, emptyList(), a.clock.now())
+        a.sync()
+        a.provider.afterDeleteAccount = {
+            a.provider.afterDeleteAccount = null
+            throw SyncError.Offline()
+        }
+        var erased = 0
+        runCatching { a.engine.deleteAccount { erased += 1 } }
+        assertEquals(0, erased)
+        a.provider.signedOut = true
+        a.engine.deleteAccount { erased += 1 }
+        assertEquals(1, erased)
+        assertEquals(SyncMode.LOCAL_ONLY, a.engine.mode())
+    }
+
+    /** Port of testStopSyncingThatNeverReachedTheServerIsNotTakenAsDone. */
     @Test fun stopSyncingThatNeverReachedTheServerIsNotTakenAsDone() = runBlocking {
         val a = phone()
         a.signIn()
@@ -1166,6 +1261,39 @@ class SyncScenarioTests {
             }
         }
         assertEquals(SyncMode.SYNCING, a.engine.mode())
+        assertTrue(a.state().needsSignIn)
+    }
+
+    /** Port of testALostSessionAsksHerToSignInAgain. */
+    @Test fun aLostSessionAsksHerToSignInAgain() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.signedOut = true
+        a.sync()
+        assertTrue(a.state().needsSignIn)
+        try {
+            a.engine.sessionRenewed("0b0b0b0b-0000-4000-8000-000000000001")
+            fail("another account")
+        } catch (e: SyncError.Refused) {
+        }
+        assertTrue(a.state().needsSignIn)
+        a.engine.sessionRenewed(account.uppercase())
+        assertFalse(a.state().needsSignIn)
+        a.provider.signedOut = false
+        a.sync()
+        assertFalse(a.state().needsSignIn)
+    }
+
+    /** Port of testAPendingDeletionIsNotCountedAsUnsentChanges. */
+    @Test fun aPendingDeletionIsNotCountedAsUnsentChanges() = runBlocking {
+        val a = phone()
+        a.signIn()
+        a.sync()
+        a.provider.offline = true
+        runCatching { a.engine.stopSyncing() }
+        assertTrue(a.state().deletionPending)
+        assertEquals(0, a.engine.unsentCount())
     }
 
     /** A health row imported while she was signing in, under this phone's id, still goes up. */
@@ -1181,6 +1309,22 @@ class SyncScenarioTests {
         )))
         a.sync()
         assertEquals(1, server.counts(account).first { it.table == RecordType.HEALTH_ACTIVITY_SAMPLE }.live)
+    }
+
+    /** Port of testAScreenHearsTheModeChangeOnAFreshInstall: with no device record yet, a screen still hears every change. */
+    @Test fun aScreenHearsTheModeChangeOnAFreshInstall() = runBlocking {
+        val a = phone()
+        val heard = java.util.Collections.synchronizedList(mutableListOf<SyncMode>())
+        val watching = launch(Dispatchers.Default) { a.engine.observeState().collect { heard += it.mode } }
+        suspend fun hears(mode: SyncMode) = withTimeout(5_000) { while (heard.lastOrNull() != mode) delay(10) }
+        hears(SyncMode.LOCAL_ONLY)
+        a.engine.chooseToSync()
+        hears(SyncMode.CONNECTING)
+        a.engine.signedIn(account)
+        hears(SyncMode.UPLOADING)
+        a.engine.setHealthUpload(true)
+        withTimeout(5_000) { while (a.engine.observeState().first().healthUploadOn != true) delay(10) }
+        watching.cancel()
     }
 
     /** A health row with its day but not on its key's id (a random id) waits; only keyed rows go up. */

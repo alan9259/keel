@@ -44,11 +44,12 @@ data class DeviceStateEntity(
     /** `HealthUploadQueue.json`: health rows the server still has after this phone removed them. */
     val healthDeletionsJSON: String? = null,
     /**
-     * She asked to stop syncing or delete her account, and the request may have reached the server
-     * (P3c review). Set before the request goes; cleared once she has left sync. If the reply was
-     * lost and her session can't be renewed afterwards, the account is gone and leaving is done.
+     * She asked to stop syncing or delete her account, and hasn't heard that it's done (P3c review):
+     * the ticket sent with the request (`DeletionTicket`). Set before the request goes, cleared once
+     * she has left sync or the server has answered that nothing was deleted. While it's set, passes
+     * wait; if the reply was lost, `deletion-status` says from it whether the account is gone.
      */
-    val deletionRequestedAt: Instant? = null,
+    val deletionTicket: String? = null,
 ) {
     companion object {
         const val ID = 1
@@ -134,16 +135,13 @@ interface DeviceStateDao {
         setHealthDeletions(HealthUploadQueue(deleteAll = queue.deleteAll && !deletedAll, ids = left).json)
     }
 
-    @Query("UPDATE device_state SET deletionRequestedAt = :at WHERE id = 1")
-    suspend fun setDeletionRequested(at: Instant)
-
-    @Query("UPDATE device_state SET deletionRequestedAt = NULL WHERE id = 1")
-    suspend fun clearDeletionRequested()
+    @Query("UPDATE device_state SET deletionTicket = :ticket WHERE id = 1")
+    suspend fun setDeletionTicket(ticket: String?)
 
     /** Back to local-only: no account, no cursors, no Health Connect backup, no deletion pending. */
     @Query(
         "UPDATE device_state SET syncModeRaw = 'localOnly', accountID = NULL, syncCursorsJSON = NULL, lastSyncedAt = NULL, " + // not-copy: SQL
-            "healthUploadOn = 0, healthDeletionsJSON = NULL, deletionRequestedAt = NULL WHERE id = 1", // not-copy: SQL
+            "healthUploadOn = 0, healthDeletionsJSON = NULL, deletionTicket = NULL WHERE id = 1", // not-copy: SQL
     )
     suspend fun leaveSync()
 }

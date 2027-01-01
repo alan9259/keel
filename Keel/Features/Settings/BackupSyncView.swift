@@ -15,12 +15,13 @@ struct BackupSyncView: View {
     @State private var email = ""
     @State private var password = ""
     @State private var working = false
+    @State private var leaving = false
     @State private var message: String?
     @State private var confirmSent: String?
     @State private var asking: Question?
 
     private enum Question: Identifiable {
-        case stopSyncing, signOut(unsent: Int), deleteAccount
+        case stopSyncing, signOut(warning: String?), deleteAccount
         var id: String {
             switch self {
             case .stopSyncing: "stop"
@@ -127,12 +128,39 @@ struct BackupSyncView: View {
                     confirmSent = address
                 }
             }
-        } catch SyncError.offline {
-            message = "Keel couldn't reach the server. Check your connection and try again."
         } catch {
-            message = form == .signIn
-                ? "That email and password don't match an account, or the address isn't confirmed yet."
-                : "Keel couldn't make your account just now. Try again in a moment."
+            message = accountMessage(error, signingIn: form == .signIn)
+        }
+    }
+
+    private func accountMessage(_ error: Error, signingIn: Bool) -> String {
+        switch error {
+        case SyncError.offline: "Keel couldn't reach the server. Check your connection and try again."
+        case SyncError.weakPassword: "Choose a longer password, then try again."
+        default: signingIn
+            ? "That email and password don't match an account, or the address isn't confirmed yet."
+            : "Keel couldn't make your account just now. Try again in a moment."
+        }
+    }
+
+    /// Her session was lost: she signs in again, to the account this phone backs up to.
+    private func signInAgain() async {
+        guard let account = env.account() else { return }
+        working = true
+        message = nil
+        defer { working = false }
+        do {
+            let id = try await account.signIn(email: email.trimmingCharacters(in: .whitespaces), password: password)
+            password = ""
+            do {
+                try env.sync.sessionRenewed(account: id)
+                env.requestSync()
+            } catch {
+                await account.signOut()
+                message = "That's a different account. Sign in with the one you back up to."
+            }
+        } catch {
+            message = accountMessage(error, signingIn: true)
         }
     }
 
@@ -142,10 +170,24 @@ struct BackupSyncView: View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(statusTitle).font(KeelFont.serif(22)).foregroundStyle(theme.text)
+                    .accessibilityAddTraits(.isHeader)
                 Text(statusDetail).font(KeelFont.body).foregroundStyle(theme.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            KeelSecondaryButton("Back up now") { env.requestSync() }
+            if env.sync.deletionPending {
+                EmptyView()   // passes wait; Stop syncing or Delete account below asks again
+            } else if env.sync.needsSignIn {
+                VStack(alignment: .leading, spacing: 16) {
+                    KeelTextField(label: "Email", placeholder: "you@example.com", text: $email,
+                                  keyboard: .emailAddress, textContentType: .emailAddress)
+                    KeelTextField(label: "Password", text: $password, isSecure: true, textContentType: .password)
+                    KeelPrimaryButton("Sign in", isEnabled: !working && email.contains("@") && !password.isEmpty) {
+                        Task { await signInAgain() }
+                    }
+                }
+            } else {
+                KeelSecondaryButton("Back up now") { env.requestSync() }
+            }
 
             VStack(alignment: .leading, spacing: 8) {
                 group("Apple Health") {
@@ -159,6 +201,7 @@ struct BackupSyncView: View {
                         Toggle("", isOn: Binding(get: { env.sync.healthUploadOn },
                                                  set: { env.sync.setHealthUpload($0); Haptics.selection(); env.requestSync() }))
                             .labelsHidden().tint(theme.accent)
+                            .accessibilityLabel("Back up Apple Health data")
                     }.padding(14)
                 }
                 Text("This is kept apart from your entries. You can turn it off at any time, and the copy in your account is deleted.")
@@ -178,25 +221,45 @@ struct BackupSyncView: View {
                 }
                 Divider().background(theme.border)
                 actionRow("Sign out", "Remove your entries from this phone. They stay in your account.") {
-                    asking = .signOut(unsent: env.sync.unsentCount)
+                    asking = .signOut(warning: signOutWarning)
                 }
                 Divider().background(theme.border)
                 actionRow("Delete account", "Delete your account, its copy and everything on this phone.") {
                     asking = .deleteAccount
                 }
             }
+            .disabled(leaving)
+            .opacity(leaving ? 0.5 : 1)
         }
     }
 
+    /// What signing out would cost, when it's more than her entries leaving this phone.
+    private var signOutWarning: String? {
+        if env.sync.deletionPending {
+            return "Your account may already be deleted. If you sign out now, the entries on this phone are deleted too, and there may be no other copy."
+        }
+        if env.sync.unsentCount > 0 {
+            return "Some changes haven't backed up yet. If you sign out now, they'll be lost."
+        }
+        if env.sync.needsSignIn {
+            return "Keel can't check your account until you sign in again. If you sign out now, the entries on this phone are deleted."
+        }
+        return nil
+    }
+
     private var statusTitle: String {
+        if env.sync.deletionPending { return "Deleting your account" }
+        if env.sync.needsSignIn { return "Sign in again" }
         switch env.sync.mode {
-        case .syncing: "Backed up"
-        case .paused: "Backup is paused"
-        default: "Backing up your entries"
+        case .syncing: return "Backed up"
+        case .paused: return "Backup is paused"
+        default: return "Backing up your entries"
         }
     }
 
     private var statusDetail: String {
+        if env.sync.deletionPending { return "Keel hasn't heard back from the server yet. Try again when you're connected." }
+        if env.sync.needsSignIn { return "Keel can't reach your account until you sign in again. Your entries are safe on this phone." }
         switch env.sync.mode {
         case .paused:
             return "Your entries are safe on this phone, and back up again when it resumes."
@@ -215,12 +278,11 @@ struct BackupSyncView: View {
                          message: Text("This deletes your Keel account and the copy in it. Everything stays on this phone."),
                          primaryButton: .destructive(Text("Stop syncing")) { leave { try await env.sync.stopSyncing() } },
                          secondaryButton: .cancel())
-        case .signOut(let unsent):
-            let text = unsent > 0
-                ? "Some changes haven't backed up yet. If you sign out now, they'll be lost."
-                : "Your entries leave this phone. They're safe in your account, and come back when you sign in again."
+        case .signOut(let warning):
+            let text = warning
+                ?? "Your entries leave this phone. They're safe in your account, and come back when you sign in again."
             return Alert(title: Text("Sign out?"), message: Text(text),
-                         primaryButton: .destructive(Text(unsent > 0 ? "Sign out anyway" : "Sign out")) {
+                         primaryButton: .destructive(Text(warning != nil ? "Sign out anyway" : "Sign out")) {
                              _ = env.sync.signOut(confirmingLoss: true, erase: env.eraseAllData)
                              Task { await env.account()?.signOut() }
                          },
@@ -234,12 +296,19 @@ struct BackupSyncView: View {
     }
 
     private func leave(_ work: @escaping () async throws -> Void) {
+        guard !leaving else { return }
+        leaving = true
         Task {
+            defer { leaving = false }
             do {
                 try await work()
                 message = nil
+            } catch SyncError.offline {
+                message = "Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected."
+            } catch SyncError.signedOut {
+                message = "Sign in again first. Nothing has been deleted."
             } catch {
-                message = "Keel couldn't reach the server, so nothing was deleted. Try again when you're connected."
+                message = "Nothing was deleted. Try again in a moment."
             }
         }
     }

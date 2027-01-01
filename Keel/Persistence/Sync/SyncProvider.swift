@@ -28,8 +28,36 @@ protocol SyncProvider: AnyObject {
     func deleteHealth(_ table: String, ids: [UUID]) async throws
     func deleteAllHealth() async throws
 
-    /// The `delete-account` function: her account and everything on the server.
-    func deleteAccount() async throws
+    /// The `delete-account` function: her account and everything on the server. The ticket is a
+    /// random secret this phone keeps until the deletion is settled ([DeletionTicket]); the server
+    /// keeps its hash, so the phone can ask about it later without a session.
+    func deleteAccount(ticket: String) async throws
+
+    /// The `deletion-status` function, which needs no session: whether the account a ticket was
+    /// sent for is gone. The only definitive answer to a deletion whose reply was lost, since a
+    /// session that can't be renewed looks the same whether the account went or not.
+    func deletionStatus(ticket: String) async throws -> DeletionStatus
+}
+
+/// What the server knows of a deletion ticket (`deletion-status`).
+enum DeletionStatus: String, Decodable {
+    /// The ticket's account is gone.
+    case deleted
+    /// The request arrived and the account is still there (deleting it failed).
+    case notDeleted = "not_deleted"
+    /// No request with this ticket arrived.
+    case unknown
+}
+
+/// A deletion ticket: 32 random bytes, base64url without padding (43 characters).
+enum DeletionTicket {
+    static func make() -> String {
+        var generator = SystemRandomNumberGenerator()   // cryptographically secure on Apple platforms
+        let bytes = (0..<32).map { _ in UInt8.random(in: .min ... .max, using: &generator) }
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
 }
 
 struct SyncConfig: Equatable {
@@ -50,9 +78,12 @@ struct SyncCount: Equatable {
 enum SyncError: Error, Equatable {
     /// No connection, or the server didn't answer.
     case offline
-    /// Her session is gone and can't be renewed (signed out, or the account no longer exists): she
-    /// signs in again, or, if she asked to delete the account, it's done.
+    /// The server says her session is gone (signed out elsewhere, revoked, or the account deleted),
+    /// or there's none: she signs in again. Never "can't renew it right now", which is `offline`;
+    /// and never proof the account was deleted, which only `deletionStatus` gives (P3c review).
     case signedOut
+    /// Making an account: the server wants a stronger password.
+    case weakPassword
     /// The server refused the request.
     case refused(String)
 }

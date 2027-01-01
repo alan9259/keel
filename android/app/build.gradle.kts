@@ -73,6 +73,9 @@ dependencies {
     implementation(project(":feature:insights"))
     implementation(project(":feature:gpsummary"))
     implementation(project(":feature:settings"))
+    // The Supabase providers, and with them INTERNET: debug builds only (back up to the dev project),
+    // internal builds at P5. Release builds have neither (plan §10, P3c).
+    debugImplementation(project(":core:supabase"))
     implementation(libs.navigation3.runtime)
     implementation(libs.navigation3.ui)
     implementation(libs.kotlinx.serialization.json)

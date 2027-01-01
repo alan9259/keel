@@ -3,7 +3,7 @@ plugins {
 }
 
 // Supabase, and only here (plan §10, P3c; D7: the official SDK): the sync and account providers over
-// the Data API, Auth and the delete-account function. Nothing depends on it yet; debug builds will
+// the Data API, Auth and the delete-account and deletion-status functions. Debug builds depend on it
 // (internal builds at P5), so a release build has none of it and no INTERNET; nothing else in the app
 // sees the SDK, only core/sync's SyncProvider and AccountProvider.
 android {

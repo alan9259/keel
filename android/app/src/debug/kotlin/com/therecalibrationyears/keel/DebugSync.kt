@@ -2,6 +2,10 @@ package com.therecalibrationyears.keel
 
 import android.util.Log
 import com.therecalibrationyears.keel.settings.RestoreOutcome
+import com.therecalibrationyears.keel.supabase.SupabaseAccountProvider
+import com.therecalibrationyears.keel.supabase.SupabaseBackend
+import com.therecalibrationyears.keel.supabase.SupabaseSyncProvider
+import com.therecalibrationyears.keel.sync.AccountProvider
 import com.therecalibrationyears.keel.sync.FakeSyncProvider
 import com.therecalibrationyears.keel.sync.FakeSyncServer
 import com.therecalibrationyears.keel.sync.SyncProvider
@@ -10,10 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The fake sync backend for debug builds (plan P3b; iOS `DebugSync`): the debug probe
- * (`uitSyncProbe`) signs in to it. Nothing else does: there's no sign-in screen until P3c, so a
- * debug build stays local-only like a release build. Never in a release build (src/release has a
- * stand-in that builds nothing).
+ * Sync backends for debug builds (plans P3b, P3c; iOS `DebugSync` and `DevBackend`): Back up and
+ * sync signs in to the Supabase dev project, and the debug probe (`uitSyncProbe`) to the fake, by
+ * its own account id. Never in a release build (src/release has a stand-in that builds nothing).
  */
 object DebugSync {
     /** The account the fake signs in as. */
@@ -21,7 +24,41 @@ object DebugSync {
     /** One fake server per process. */
     val server = FakeSyncServer()
 
-    fun providerFactory(): ((String) -> SyncProvider)? = { account -> FakeSyncProvider(server, account) }
+    /** The dev project (plan D13): its address and publishable key, which is made to ship in apps. */
+    private const val DEV_URL = "https://fvhivsajpszuoxhatquy.supabase.co"
+    private const val DEV_KEY = "sb_publishable_F-zvynoPCzCAAf2yHzu4lQ_dCq-3DsU"
+
+    /**
+     * Built when first needed, never in local-only mode (S17). Her session is kept in the SDK's
+     * settings file, private to Keel: fine for the dev project on an emulator; internal and release
+     * builds need it kept with the Keystore (P5).
+     */
+    private val dev by lazy { SupabaseBackend(DEV_URL, DEV_KEY) }
+
+    fun providerFactory(): ((String) -> SyncProvider)? = { account ->
+        if (account == ACCOUNT) FakeSyncProvider(server, account) else SupabaseSyncProvider(dev, account)
+    }
+
+    fun accountFactory(): (() -> AccountProvider)? = { SupabaseAccountProvider(dev) }
+
+    /**
+     * `--es uitSignInEmail <email> --es uitSignInPassword <password>` (iOS `-uitSignIn`): signs in to
+     * a dev test account as Back up and sync does, runs one pass and logs it as KEEL_SIGNIN.
+     */
+    suspend fun signIn(container: AppContainer, email: String, password: String) {
+        fun say(line: String) { Log.i("KEEL_SIGNIN", line) } // not-copy: log
+        val sync = container.sync
+        val account = accountFactory()?.invoke() ?: return say("no backend in this build")
+        if (sync.mode() == com.therecalibrationyears.keel.sync.SyncMode.LOCAL_ONLY) sync.chooseToSync()
+        try {
+            sync.signedIn(account.signIn(email, password))
+            val report = sync.syncNow() ?: return say("signed in; no pass ran")
+            say("signed in mode=${report.mode.raw} verified=${report.verified} pushed=${report.pushed} pulled=${report.pulled} failure=${report.failure ?: "none"}")
+        } catch (e: Exception) {
+            sync.cancelConnecting()
+            say("sign-in failed: $e")
+        }
+    }
 
     private fun say(line: String) { Log.i("KEEL_SYNCPROBE", line) } // not-copy: log
 
