@@ -63,7 +63,17 @@ private class FakeBackupSync(mode: BackupSyncMode = BackupSyncMode.LOCAL_ONLY) :
     override suspend fun unsentCount() = unsent
     override suspend fun stopSyncing(): LeaveOutcome { calls += "stop"; if (leaves == LeaveOutcome.DONE) to(BackupSyncMode.LOCAL_ONLY); return leaves }
     override fun signOut() { calls += "signOut" }
-    override suspend fun deleteAccount(): LeaveOutcome { calls += "delete"; return leaves }
+    /** Holds Delete account until completed, with the engine's leaving state on meanwhile. */
+    var gate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    override suspend fun deleteAccount(): LeaveOutcome {
+        calls += "delete"
+        gate?.let {
+            status.value = status.value.copy(leaving = true)
+            it.await()
+            status.value = status.value.copy(leaving = false)
+        }
+        return leaves
+    }
     var keeps = KeepOutcome.KEPT
     override suspend fun keepAccount(): KeepOutcome {
         calls += "keep"
@@ -350,6 +360,27 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("Keel is still working on that.").assertDoesNotExist()
         compose.onNodeWithText("Delete account").performScrollTo().performClick()
         dialogButton("Delete account").assertExists()
+    }
+
+    /**
+     * Her own action under way: no "still working" line (it's hers, just started), and a retry
+     * clears the last message (the ninth review found neither tested).
+     */
+    @Test fun herOwnActionShowsNoStillWorkingLineAndARetryClearsTheMessage() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { leaves = LeaveOutcome.REFUSED }
+        show(actions)
+        compose.onNodeWithText("Delete account").performScrollTo().performClick()
+        dialogButton("Delete account").performClick()
+        compose.onNodeWithText("Nothing was deleted. Try again in a moment.").performScrollTo().assertIsDisplayed()
+        actions.gate = kotlinx.coroutines.CompletableDeferred()
+        compose.onNodeWithText("Delete account").performScrollTo().performClick()
+        dialogButton("Delete account").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing was deleted. Try again in a moment.").assertDoesNotExist()
+        compose.onNodeWithText("Keel is still working on that.").assertDoesNotExist()
+        actions.gate!!.complete(Unit)
+        compose.waitForIdle()
+        compose.onNodeWithText("Nothing was deleted. Try again in a moment.").performScrollTo().assertIsDisplayed()
     }
 
     /** The offer to stop on this phone survives a rotation (the state is null for a moment after). */

@@ -229,8 +229,7 @@ struct BackupSyncView: View {
                 Text(message).font(KeelFont.caption).foregroundStyle(theme.attention)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if env.sync.isLeaving && !leaving {
-                // Started before she left the screen and came back (Android the same).
+            if Self.showsStillWorking(engineLeaving: env.sync.isLeaving, ownLeaving: leaving) {
                 Text("Keel is still working on that.").font(KeelFont.caption).foregroundStyle(theme.muted)
             }
 
@@ -254,6 +253,12 @@ struct BackupSyncView: View {
             .disabled(leaving || env.sync.isLeaving)
             .opacity(leaving || env.sync.isLeaving ? 0.5 : 1)
         }
+    }
+
+    /// "Keel is still working on that.": only for an action started before she left the screen and
+    /// came back, never for the one she has just started here (Android the same).
+    nonisolated static func showsStillWorking(engineLeaving: Bool, ownLeaving: Bool) -> Bool {
+        engineLeaving && !ownLeaving
     }
 
     /// Stop syncing on this phone: her session is gone, so it can't delete the account.

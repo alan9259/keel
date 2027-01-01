@@ -148,10 +148,10 @@ final class MedicationRepositoryTests: XCTestCase {
         XCTAssertEqual(row.updatedAt, cal.date(bySettingHour: 1, minute: 0, second: 0, of: now))
     }
 
-    /// A dose she unticked and then moved later the same day (the medicine edited since, the dose
-    /// now due after her untick) logs when due, as its reminder says; without the edit it stays
-    /// unticked (seventh and eighth reviews).
-    func testADoseMovedLaterAfterHerUntickLogsWhenDue() {
+    /// An untick today holds whatever follows: an edit to the medicine, a removal time before the
+    /// dose's due time (a phone's clock behind, a time zone). Rules that revived it kept undoing her
+    /// untick (seventh to ninth reviews).
+    func testAnUntickTodayHoldsWhateverFollows() throws {
         let med = makeMed(hour: 1, autoLog: true)
         let cal = Calendar.current
         let now = cal.date(bySettingHour: 10, minute: 0, second: 0, of: .now)!
@@ -159,11 +159,26 @@ final class MedicationRepositoryTests: XCTestCase {
         repo.setTaken(med, on: now, slot: logged[0].slot, taken: false)
         let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: logged[0].slot)
         NaturalKeys.medicationLog(key, in: context)?.deletedAt = cal.date(bySettingHour: 0, minute: 30, second: 0, of: now)
-        med.updatedAt = cal.date(bySettingHour: 0, minute: 10, second: 0, of: now)!   // not edited since
-        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 0, "before its due time, but not moved: it stays")
-        med.updatedAt = cal.date(bySettingHour: 0, minute: 45, second: 0, of: now)!   // moved after her untick
-        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 1)
-        XCTAssertTrue(repo.isTaken(med, on: now, slot: logged[0].slot))
+        med.updatedAt = cal.date(bySettingHour: 0, minute: 45, second: 0, of: now)!   // edited after her untick
+        XCTAssertEqual(repo.autoLogTodaysDueDoses(now: now).count, 0)
+        XCTAssertTrue(repo.untickedToday(med, on: now, slot: try XCTUnwrap(logged[0].slot)), "and its reminder today says nothing of recording it")
+    }
+
+    /// The due time when the clocks skip or repeat an hour (Sydney): a dose at 02:30 is due when
+    /// they jump forward (03:00), and at the first 02:30 when they fall back. Android reckons the same.
+    func testADoseInASkippedOrRepeatedHour() throws {
+        let zoneBefore = NSTimeZone.default
+        defer { NSTimeZone.default = zoneBefore }
+        NSTimeZone.default = TimeZone(identifier: "Australia/Sydney")!
+        for (now, due) in [(Date(timeIntervalSince1970: 1_791_043_500), Date(timeIntervalSince1970: 1_791_043_200)),   // 4 Oct 2026 03:05 AEDT, due 03:00 AEDT
+                           (Date(timeIntervalSince1970: 1_775_320_800), Date(timeIntervalSince1970: 1_775_316_600))] { // 5 Apr 2026 02:40 AEST, due 02:30 AEDT
+            let med = makeMed(hour: 2, autoLog: true)
+            med.schedule = DoseSchedule(kind: .weekly, slots: [DoseSlot(weekdays: Set(1...7), hour: 2, minute: 30)])
+            let logged = repo.autoLogTodaysDueDoses(now: now).filter { $0.medID == med.id }
+            XCTAssertEqual(logged.count, 1)
+            let key = NaturalKeys.medicationLogID(medicationID: med.id, day: NaturalKeys.dayKey(now), slot: logged[0].slot)
+            XCTAssertEqual(try XCTUnwrap(NaturalKeys.medicationLog(key, in: context)).updatedAt, due)
+        }
     }
 
     /// The eighth review's finding: flying west the same day made an untick she made after the dose
@@ -182,6 +197,7 @@ final class MedicationRepositoryTests: XCTestCase {
         let removed = try XCTUnwrap(NaturalKeys.medicationLog(key, in: context))
         removed.deletedAt = Date(timeIntervalSince1970: 1_798_756_200)   // 09:30 AEDT, after it came due
         removed.updatedAt = removed.deletedAt!
+        med.updatedAt = Date(timeIntervalSince1970: 1_798_758_000)        // 10:00 AEDT: an edit since (the ninth review)
         NSTimeZone.default = TimeZone(identifier: "Australia/Perth")!
         let inPerth = Date(timeIntervalSince1970: 1_798_779_600)          // 1 Jan 2027 13:00 AWST
         XCTAssertEqual(NaturalKeys.dayKey(inPerth), NaturalKeys.dayKey(inSydney), "the same day")

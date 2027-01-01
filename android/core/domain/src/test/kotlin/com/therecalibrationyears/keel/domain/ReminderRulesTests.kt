@@ -93,6 +93,19 @@ class ReminderRulesTests {
         assertEquals(9, next.hour)
     }
 
+    /** Port of testAnUntickedDosesReminderTodayDoesNotPromiseToRecordIt (ninth review). */
+    @Test fun anUntickedDosesReminderTodayDoesNotPromiseToRecordIt() {
+        val dose = DoseSlot(id = "ABCDEF12-0000-0000-0000-000000000000", hour = 20)
+        val r = MedicationReminders.plan(
+            medicationId = "med-1", name = "Prometrium", schedule = DoseSchedule(slots = listOf(dose)), autoLog = true,
+            showName = false, cycleHorizon = 3, loggedTodayWholeDay = false, loggedTodaySlots = emptySet(), now = at(12, 9),
+            untickedTodaySlots = setOf(dose.id),
+        )
+        assertFalse("today's is the plain one", r.first().autoLog)
+        assertEquals(ReminderPlanner.medicationReminderText("Prometrium", false, false).second, r.first().body)
+        assertTrue("tomorrow's still says Keel will record it", r[1].autoLog)
+    }
+
     @Test fun medicationRemindersCarryIdsWordingAndFireTimes() {
         val dose = DoseSlot(id = "ABCDEF12-0000-0000-0000-000000000000", hour = 20)
         val r = MedicationReminders.plan(

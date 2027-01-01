@@ -128,4 +128,17 @@ final class MedReminderPlanTests: XCTestCase {
         XCTAssertTrue(days.contains("20260821"))
         XCTAssertTrue(days.contains("20260829")) // resumes next cycle
     }
+
+    /// A dose she unticked today: auto-log leaves it alone, so today's reminder is the plain one;
+    /// other days' and other doses' still say Keel will record it (ninth review).
+    func testAnUntickedDosesReminderTodayDoesNotPromiseToRecordIt() {
+        XCTAssertFalse(NotificationService.occurrenceAutoLogs(autoLog: true, dayKey: "20270101", slot: "A",
+                                                              todayKey: "20270101", untickedToday: ["A"]))
+        XCTAssertTrue(NotificationService.occurrenceAutoLogs(autoLog: true, dayKey: "20270102", slot: "A",
+                                                             todayKey: "20270101", untickedToday: ["A"]))
+        XCTAssertTrue(NotificationService.occurrenceAutoLogs(autoLog: true, dayKey: "20270101", slot: "B",
+                                                             todayKey: "20270101", untickedToday: ["A"]))
+        XCTAssertFalse(NotificationService.occurrenceAutoLogs(autoLog: false, dayKey: "20270101", slot: "B",
+                                                              todayKey: "20270101", untickedToday: []))
+    }
 }

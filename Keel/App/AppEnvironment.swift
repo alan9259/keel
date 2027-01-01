@@ -12,6 +12,7 @@ private struct MedReminderPlan: Sendable {
     let autoLog: Bool
     let wholeDayLogged: Bool
     let loggedSlots: Set<String>
+    let untickedSlots: Set<String>
 }
 
 /// Composition root. Owns the container, services, and repositories, and injects
@@ -538,9 +539,11 @@ final class AppEnvironment {
             let wholeDay = medications.isTaken(med, on: today, slot: nil)
             let loggedSlots = Set(timedSlots.map(\.id.uuidString)
                 .filter { medications.isTaken(med, on: today, slot: $0) })
+            let untickedSlots = Set(timedSlots.map(\.id.uuidString)
+                .filter { medications.untickedToday(med, on: today, slot: $0) })
             return MedReminderPlan(id: med.id, name: med.name, schedule: med.schedule,
                                    autoLog: med.autoLogDoses, wholeDayLogged: wholeDay,
-                                   loggedSlots: loggedSlots)
+                                   loggedSlots: loggedSlots, untickedSlots: untickedSlots)
         }
         let showName = settings.medicineNamesInReminders
         Task {
@@ -548,7 +551,8 @@ final class AppEnvironment {
                 await notifications.rescheduleMedication(
                     id: p.id, name: p.name, schedule: p.schedule, autoLog: p.autoLog,
                     showName: showName, cycleHorizon: horizon,
-                    loggedTodayWholeDay: p.wholeDayLogged, loggedTodaySlots: p.loggedSlots)
+                    loggedTodayWholeDay: p.wholeDayLogged, loggedTodaySlots: p.loggedSlots,
+                    untickedTodaySlots: p.untickedSlots)
             }
         }
     }

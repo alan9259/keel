@@ -1428,6 +1428,13 @@ final class SyncScenarioTests: XCTestCase {
         XCTAssertFalse(b.medications.isTaken(onB, on: today, slot: onB.schedule.slots[0].id.uuidString), "B: so does it there")
     }
 
+    /// "Keel is still working on that." only for an action started before she came back (ninth review).
+    func testTheStillWorkingLineIsOnlyForAnActionFromBefore() {
+        XCTAssertTrue(BackupSyncView.showsStillWorking(engineLeaving: true, ownLeaving: false))
+        XCTAssertFalse(BackupSyncView.showsStillWorking(engineLeaving: true, ownLeaving: true), "her own, just started")
+        XCTAssertFalse(BackupSyncView.showsStillWorking(engineLeaving: false, ownLeaving: false))
+    }
+
     /// Keep my account with nothing pending (settled meanwhile) makes no claim (sixth review).
     func testKeepingWithNothingPendingMakesNoClaim() async throws {
         let a = phone()

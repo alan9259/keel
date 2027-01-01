@@ -82,6 +82,7 @@ class KeelReminders(
                 medicationId = med.id, name = med.name, schedule = med.schedule(clock.zone()), autoLog = med.autoLogDoses,
                 showName = showName, cycleHorizon = horizon,
                 loggedTodayWholeDay = null in logged, loggedTodaySlots = logged.filterNotNull().toSet(), now = now,
+                untickedTodaySlots = medications.untickedSlots(med, today),
             )
         }
         val wanted = planned.map { it.id }.toSet()

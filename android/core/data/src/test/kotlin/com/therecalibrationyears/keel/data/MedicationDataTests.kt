@@ -153,8 +153,8 @@ class MedicationRepositoryTests {
         assertEquals(Instant.parse("2026-08-12T01:00:00Z"), row.updatedAt)
     }
 
-    /** Port of testADoseRemovedBeforeItCameDueLogsWhenDue: moved later the same day, it logs when due. */
-    @Test fun aDoseRemovedBeforeItCameDueLogsWhenDue() = runBlocking {
+    /** Port of testAnUntickTodayHoldsWhateverFollows: moved later the same day, it still stays unticked. */
+    @Test fun anUntickTodayHoldsEvenIfTheDoseMovesLater() = runBlocking {
         val med = makeMed(hour = 1, autoLog = true)
         val slot = repo.autoLogTodaysDueDoses().single().slot
         repo.setTaken(med, today, slot, taken = false)   // unticked at 10:00
@@ -164,7 +164,8 @@ class MedicationRepositoryTests {
         }
         repo.update(med.id, moved)                         // the same dose, now at 21:00
         clock.instant = Instant.parse("2026-08-12T21:30:00Z")
-        assertEquals("due again, as its reminder says", 1, repo.autoLogTodaysDueDoses().size)
+        assertEquals("her untick holds", 0, repo.autoLogTodaysDueDoses().size)
+        assertEquals("and its reminder today says nothing of recording it", setOf(slot), repo.untickedSlots(med, today))
     }
 
     /** Port of testFlyingWestTheSameDayKeepsHerUntick (the eighth review's finding). */
@@ -186,6 +187,8 @@ class MedicationRepositoryTests {
         val slot = here.autoLogTodaysDueDoses().single().slot
         travelling.instant = Instant.parse("2026-12-31T22:30:00Z")        // 09:30, after it came due
         here.setTaken(med, day, slot, taken = false)
+        travelling.instant = Instant.parse("2026-12-31T23:00:00Z")        // 10:00: an edit since (the ninth review)
+        here.setTracked(med.id, true)
         travelling.zone = ZoneId.of("Australia/Perth")
         travelling.instant = Instant.parse("2027-01-01T05:00:00Z")        // 1 Jan 13:00 in Perth
         assertEquals("her untick stays", 0, here.autoLogTodaysDueDoses().size)
@@ -212,6 +215,24 @@ class MedicationRepositoryTests {
         val slot = here.autoLogTodaysDueDoses().single().slot
         val row = db.medications().logById(NaturalKeys.medicationLogId(med.id, LocalDate.of(2026, 10, 4), slot))!!
         assertEquals(Instant.parse("2026-10-03T16:00:00Z"), row.updatedAt)
+    }
+
+    /** Port of the repeated hour in testADoseInASkippedOrRepeatedHour: due at the first 02:30. */
+    @Test fun aDoseInTheRepeatedHourIsDueAtTheFirstOne() = runBlocking {
+        val sydney = object : KeelClock {
+            override fun now() = Instant.parse("2026-04-04T16:40:00Z")      // 5 Apr the second 02:40 (AEST)
+            override fun zone(): ZoneId = ZoneId.of("Australia/Sydney")
+        }
+        val here = MedicationRepository(db.medications(), { "test-owner" }, sydney, { Words })
+        val med = here.add(
+            TreatmentDraft(
+                name = "Estradiol gel", kind = TreatmentKind.SUPPLEMENT, autoLogDoses = true,
+                schedule = DoseSchedule(slots = listOf(DoseSlot(weekdays = (1..7).toSet(), hour = 2, minute = 30))),
+            ),
+        )
+        val slot = here.autoLogTodaysDueDoses().single().slot
+        val row = db.medications().logById(NaturalKeys.medicationLogId(med.id, LocalDate.of(2026, 4, 5), slot))!!
+        assertEquals(Instant.parse("2026-04-04T15:30:00Z"), row.updatedAt)
     }
 
     @Test fun autoLogSkipsAFutureDoseToday() = runBlocking {

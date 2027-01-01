@@ -166,10 +166,13 @@ final class NotificationService {
     ///   - loggedTodayWholeDay / loggedTodaySlots: doses already logged *today*
     ///     (the only day that can be, since the future isn't logged yet); their
     ///     reminder for today is skipped so she isn't nudged for something done.
+    ///   - untickedTodaySlots: doses she unticked today, which auto-log leaves alone: their
+    ///     reminder today is the plain one, never a promise to record it (ninth review).
     func rescheduleMedication(id: UUID, name: String, schedule: DoseSchedule,
                               autoLog: Bool = false, showName: Bool = false, cycleHorizon: Int = 24,
                               loggedTodayWholeDay: Bool = false,
-                              loggedTodaySlots: Set<String> = []) async {
+                              loggedTodaySlots: Set<String> = [],
+                              untickedTodaySlots: Set<String> = []) async {
         await cancelMedicationReminders(medicationID: id)
         // The whole "which occurrences" decision is the pure `plannedOccurrences`
         // (unit-tested); here we just turn each into a scheduled request.
@@ -186,10 +189,19 @@ final class NotificationService {
             when.year = Int(occ.dayKey.prefix(4))
             when.month = Int(occ.dayKey.dropFirst(4).prefix(2))
             when.day = Int(occ.dayKey.suffix(2))
+            let logsItself = Self.occurrenceAutoLogs(autoLog: autoLog, dayKey: occ.dayKey, slot: occ.slotID,
+                                                     todayKey: Self.dayKey(Date()), untickedToday: untickedTodaySlots)
             add(id: "\(medPrefix)\(id.uuidString).\(key).d\(occ.dayKey)", name: name,
-                medicationID: id, slot: occ.slotID, autoLog: autoLog, showName: showName,
+                medicationID: id, slot: occ.slotID, autoLog: logsItself, showName: showName,
                 trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
         }
+    }
+
+    /// Whether one occurrence's reminder says Keel will record the dose: an auto-logged medicine's
+    /// does, except today's for a dose she unticked today (auto-log leaves that one alone).
+    nonisolated static func occurrenceAutoLogs(autoLog: Bool, dayKey: String, slot: String,
+                                               todayKey: String, untickedToday: Set<String>) -> Bool {
+        autoLog && !(dayKey == todayKey && untickedToday.contains(slot))
     }
 
     /// A medicine reminder's wording. Reminders show on the lock screen, so the name

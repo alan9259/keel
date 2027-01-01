@@ -2023,6 +2023,17 @@ Confirm email checked 31 Dec; outcome below)**
      action waits on the server and after it throws.
   - Tests: iOS 643 in both modes, Android 1081 (lint clean) and 126 fake-attached; against dev, iOS
     28 and Android 25 scenarios, and the P4 script both ways (0 differences). Dev left clean.
+- **Ninth review (of 1410d65, 1 Jan 2027):** reviving an untick on any rule kept undoing it (an edit
+  to the medicine after the untick plus a flight west brought the dose back on every phone). Settled
+  the simple way, the reviewer's option: **any untick today holds**, whatever follows; nothing false
+  is ever recorded. The due-time stamp stays (it's what lets her untick win on every phone). Her
+  untick is reflected in the reminder: today's reminder for a dose she unticked is the plain one,
+  never "Keel will record it as taken" (both planners get today's unticked doses). Also: the "still
+  working" line's rule is a tested pure function on iOS, and tested with her own action under way on
+  Android; iOS and Android have tests for a dose in the hour the clocks skip or repeat. Each fix has
+  a test seen failing first.
+  - Tests: iOS 646 in both modes, Android 1084 (lint clean) and 126 fake-attached; against dev, iOS
+    28 and Android 25 scenarios, and the P4 script both ways (0 differences). Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

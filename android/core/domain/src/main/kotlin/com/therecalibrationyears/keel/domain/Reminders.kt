@@ -280,9 +280,13 @@ object MedicationReminders {
         loggedTodayWholeDay: Boolean,
         loggedTodaySlots: Set<String>,
         now: ZonedDateTime,
+        /** Doses she unticked today: auto-log leaves them alone, so today's reminder is the plain one. */
+        untickedTodaySlots: Set<String> = emptySet(),
     ): List<MedicationReminder> {
-        val (title, body) = ReminderPlanner.medicationReminderText(name, showName, autoLog)
+        val today = now.toLocalDate()
         return ReminderPlanner.plannedOccurrences(schedule, cycleHorizon, loggedTodayWholeDay, loggedTodaySlots, now).map { o ->
+            val logsItself = autoLog && !(o.day == today && o.slotId in untickedTodaySlots)
+            val (title, body) = ReminderPlanner.medicationReminderText(name, showName, logsItself)
             MedicationReminder(
                 id = ReminderIds.medication(medicationId, o.slotId, o.dayKey),
                 medicationId = medicationId.uppercase(),
@@ -292,7 +296,7 @@ object MedicationReminders {
                 fireAt = o.day.atTime(o.hour, o.minute).atZone(now.zone),
                 title = title,
                 body = body,
-                autoLog = autoLog,
+                autoLog = logsItself,
             )
         }
     }
