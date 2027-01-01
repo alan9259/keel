@@ -16,17 +16,22 @@ Crossing the server changes some things by design, and only those are allowed:
   - built-in symptoms: they never travel (every phone has the catalog), only her choices about them
     do. A built-in the golden has must match on what she can change; an extra one is allowed only
     if it's a catalog entry (its id is the catalog's id for its name,
-    fixtures/sync/builtin-symptom-ids.json) the golden doesn't list;
+    fixtures/sync/builtin-symptom-ids.json) the golden doesn't list, and she hasn't archived it;
   - the Looking back cards: every launch makes them afresh from her entries (R13);
-  - an automatically logged medicine's dose for today (or yesterday, across midnight), logged by the
-    phone itself at launch (D22): only for a live medicine set to log itself, taken, not removed,
-    and only one per medicine, day and time of day (S20);
+  - an imported health sample's id: a restored one takes its natural-key id at the next launch, so
+    it can upload (P3b), so health samples are matched by that key (measure, day, source), which must
+    be unique, and compared on everything else;
+  - an automatically logged medicine's dose for today (or tomorrow, if the run crosses midnight),
+    logged by the phone itself at launch (D22): only for a live medicine set to log itself, at one of
+    its dose times, taken, not removed, and only one per medicine, day and time of day (S20);
   - with --pulled (the phone that signed in and pulled): a removed record's content (the server
     empties a tombstone, so it must match on its id and times only). Imported health samples and the
     profile's appleUserID must be absent there: health data is only ever sent, never pulled, and
     appleUserID isn't on the server (P2).
 With --agree, two phones' exports are compared with each other by the --pulled rules, with no
-allowance for doses: after both have synced, they must hold the same records.
+allowance for doses: after both have synced, they must hold the same records (a built-in one lists
+and the other doesn't is allowed only if it's untouched). Use it alongside the golden comparisons:
+it doesn't see what never travels.
 Both phones run on Sydney time, the golden's (run.sh sets it), so dates compare exactly.
 Prints one line per difference and exits 1 if there are any.
 """
@@ -68,16 +73,25 @@ def is_catalog_entry(row):
     return catalog().get(row.get("name")) == row.get("id")
 
 
+def row_key(table, row):
+    """How a row is matched: by id, except an imported health sample, by its natural key."""
+    if table == "healthSamples":
+        return f"{row.get('typeID')}|{row.get('day')}|{row.get('sourceRaw')}"
+    return row.get("id")
+
+
 def rows(archive, table, problems, label, pulled):
     by_id = {}
     for row in archive.get(table) or []:
-        rid = row.get("id")
+        rid = row_key(table, row)
         if rid is None:
             problems.append(f"{label} {table}: a row with no id")
             continue
         if rid in by_id:
             problems.append(f"{label} {table} {rid}: two rows with this id")
         keep = {k: v for k, v in row.items() if k not in PER_ROW and v is not None}
+        if table == "healthSamples":
+            keep.pop("id", None)
         if table == "profiles":
             keep = {k: v for k, v in keep.items() if k not in PHONE_FIELDS}
             if pulled:
@@ -86,7 +100,8 @@ def rows(archive, table, problems, label, pulled):
             keep = {k: v for k, v in keep.items() if k in TOMBSTONE_KEPT}
         if is_built_in(table, row):
             keep = {k: v for k, v in keep.items() if k in BUILT_IN_CHANGEABLE}
-            keep["_catalog"] = is_catalog_entry(row)
+            # A catalog entry she hasn't archived: one any phone may hold without it travelling.
+            keep["_catalog"] = is_catalog_entry(row) and row.get("isArchived") is not True
         by_id[rid] = keep
     return by_id
 
@@ -99,10 +114,18 @@ def same(a, b):
     return a == b
 
 
+def dose_times(medicine):
+    """A medicine's dose-time ids (its `doseTimesJSON`), the slots an automatic dose can be for."""
+    try:
+        return {t.get("id") for t in json.loads(medicine.get("doseTimesJSON") or "[]")}
+    except (ValueError, AttributeError):
+        return set()
+
+
 def allowed_doses(golden, export, today):
     """The extra doses a phone may have logged itself: one per auto-logged medicine, day and slot."""
-    days = {today, (datetime.date.fromisoformat(today) - datetime.timedelta(days=1)).isoformat()}
-    auto = {m["id"] for m in golden.get("medications") or []
+    days = {today, (datetime.date.fromisoformat(today) + datetime.timedelta(days=1)).isoformat()}
+    auto = {m["id"]: dose_times(m) for m in golden.get("medications") or []
             if m.get("autoLogDoses") is True and m.get("isActive") is True and not m.get("deletedAt")}
     known = {r["id"] for r in golden.get("medicationLogs") or []}
     taken_slots = {(r.get("medicationID"), r.get("day"), r.get("slot")) for r in golden.get("medicationLogs") or []}
@@ -111,7 +134,8 @@ def allowed_doses(golden, export, today):
         if r.get("id") in known:
             continue
         key = (r.get("medicationID"), r.get("day"), r.get("slot"))
-        if (r.get("medicationID") in auto and r.get("taken") is True and not r.get("deletedAt")
+        if (r.get("medicationID") in auto and r.get("slot") in auto[r.get("medicationID")]
+                and r.get("taken") is True and not r.get("deletedAt")
                 and r.get("day") in days and key not in seen and key not in taken_slots):
             allowed.add(r["id"])
         seen.add(key)

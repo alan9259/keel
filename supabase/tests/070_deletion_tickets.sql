@@ -61,6 +61,25 @@ begin
                  'only a hash and the account id are kept');
 end $$;
 
+create function keel_tests.test_deletion_ticket_retries() returns setof text language plpgsql as $$
+declare
+  her uuid := keel_tests.create_user('her');
+  other uuid := keel_tests.create_user('other');
+  ticket text := encode(sha256('ticket-retried'::bytea), 'hex');
+begin
+  set local role service_role;
+  perform public.record_deletion_request(ticket, her);
+  perform public.record_deletion_outcome(ticket, 'not_deleted');
+  return next is(public.deletion_status(ticket), 'not_deleted', 'the first try failed');
+  perform public.record_deletion_request(ticket, her);
+  return next is(public.deletion_status(ticket), 'pending', 'her retry with the same ticket starts again');
+  perform public.record_deletion_outcome(ticket, 'not_deleted');
+  perform public.record_deletion_request(ticket, other);
+  return next is(public.deletion_status(ticket), 'not_deleted', 'another account sending her ticket changes nothing');
+  reset role;
+  return next is((select account_id from private.account_deletions where ticket_hash = ticket), her, 'the ticket stays hers');
+end $$;
+
 create function keel_tests.test_deletion_tickets_are_hashes() returns setof text language plpgsql as $$
 declare
   her uuid := keel_tests.create_user('her');

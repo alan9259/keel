@@ -343,6 +343,8 @@ class KeelAppController(
                 if (left) KeepOutcome.ALREADY_DELETED else KeepOutcome.KEPT
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: SyncError.NotSettled) {
+                KeepOutcome.NOT_SETTLED
             } catch (e: Exception) {
                 KeepOutcome.OFFLINE
             }
@@ -372,6 +374,8 @@ class KeelAppController(
                 LeaveOutcome.OFFLINE
             } catch (e: SyncError.SignedOut) {
                 LeaveOutcome.SIGNED_OUT
+            } catch (e: SyncError.NotSettled) {
+                LeaveOutcome.NOT_SETTLED
             } catch (e: Exception) {
                 LeaveOutcome.REFUSED
             }

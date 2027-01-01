@@ -87,6 +87,8 @@ enum SyncError: Error, Equatable {
     case signedOut
     /// Making an account: the server wants a stronger password.
     case weakPassword
+    /// A deletion she asked for may still be running on the server: no answer yet, for a while.
+    case notSettled
     /// The server refused the request.
     case refused(String)
 }

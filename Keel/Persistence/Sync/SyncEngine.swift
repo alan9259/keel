@@ -253,8 +253,9 @@ final class SyncEngine {
     }
 
     /// The server's answer about a ticket. Anything but an answer (no connection, the function
-    /// missing, a garbled reply) is offline: the outcome is still unknown (P3c, third review). So is
-    /// "pending": the deletion may still be running (fourth review).
+    /// missing, a garbled reply) is offline: the outcome is still unknown (P3c, third review).
+    /// "Pending" is `notSettled`: the server answered, but the deletion may still be running (fourth
+    /// and fifth reviews).
     private func askAbout(_ ticket: String, _ provider: SyncProvider) async throws -> DeletionStatus {
         let status: DeletionStatus
         do { status = try await provider.deletionStatus(ticket: ticket) } catch is CancellationError {
@@ -262,7 +263,7 @@ final class SyncEngine {
         } catch {
             throw SyncError.offline
         }
-        if status == .pending { throw SyncError.offline }
+        if status == .pending { throw SyncError.notSettled }
         return status
     }
 

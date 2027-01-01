@@ -136,6 +136,7 @@ check_pass $last_log pull || failed=1
 cp $ios_data/tmp/export2.keelbackup $work/a-iphone-again.keelbackup
 compare "the iPhone that restored it" $work/a-iphone.keelbackup || failed=1
 compare "the Android phone that pulled it" $work/a-android.keelbackup --pulled || failed=1
+compare "the iPhone after syncing again" $work/a-iphone-again.keelbackup || failed=1
 agree $work/a-iphone-again.keelbackup $work/a-android.keelbackup || failed=1
 
 echo "== Android to iPhone"
@@ -165,6 +166,7 @@ PY
 fi
 compare "the Android phone that restored it" $work/b-android.keelbackup || failed=1
 compare "the iPhone that pulled it" $work/b-iphone.keelbackup --pulled || failed=1
+compare "the Android phone after syncing again" $work/b-android-again.keelbackup || failed=1
 agree $work/b-android-again.keelbackup $work/b-iphone.keelbackup || failed=1
 
 echo "exports kept in $work"

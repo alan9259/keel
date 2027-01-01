@@ -1372,13 +1372,29 @@ final class SyncScenarioTests: XCTestCase {
         do {
             try await a.engine.stopSyncing()
             XCTFail("pending")
-        } catch SyncError.offline {}
+        } catch SyncError.notSettled {}
         XCTAssertTrue(a.engine.deletionPending)
         do {
             try await a.engine.keepAccount()
             XCTFail("pending")
-        } catch SyncError.offline {}
+        } catch SyncError.notSettled {}
         XCTAssertTrue(a.engine.deletionPending, "Keep my account doesn't forget a deletion that may still happen")
+    }
+
+    /// One leaving action at a time: Keep my account while Stop syncing waits on the server is
+    /// refused, and the ticket the first one needs stays (fifth review).
+    func testASecondLeavingActionWaitsForTheFirst() async throws {
+        let a = phone()
+        a.signIn(account)
+        await a.sync()
+        var second: Error?
+        a.provider.duringDeleteAccount = { [unowned a] in
+            do { try await a.engine.keepAccount() } catch { second = error }
+        }
+        a.provider.loseReplyAfterRecording = true
+        do { try await a.engine.stopSyncing() } catch {}
+        XCTAssertEqual(second as? SyncError, .refused("already leaving"))
+        XCTAssertTrue(a.engine.deletionPending, "the ticket of the request that may have arrived stays")
     }
 
     /// Leaving without the account waits while a deletion isn't settled.

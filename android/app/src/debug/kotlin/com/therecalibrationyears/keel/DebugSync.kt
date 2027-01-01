@@ -60,7 +60,10 @@ object DebugSync {
     /** `--ez uitSyncNow true` (P4's script; iOS `-uitSyncNow`): one pass on a phone already signed in. */
     suspend fun syncNow(container: AppContainer) {
         fun say(line: String) { Log.i("KEEL_SYNCNOW", line) } // not-copy: log
-        val report = container.sync.syncNow() ?: return say("no pass ran mode=${container.sync.mode().raw}")
+        // The app's own launch pass may be running: wait for it, then run this one.
+        var ran = container.sync.syncNow()
+        repeat(60) { if (ran == null && container.sync.isSyncing) { kotlinx.coroutines.delay(500); ran = container.sync.syncNow() } }
+        val report = ran ?: return say("no pass ran mode=${container.sync.mode().raw}")
         say("mode=${report.mode.raw} verified=${report.verified} pushed=${report.pushed} pulled=${report.pulled} failure=${report.failure ?: "none"}")
     }
 

@@ -57,17 +57,20 @@ export default {
       return Response.json({ deleted: true, already: true })
     }
     if (error) {
-      console.error('delete-account: deleteUser failed', error.status, error.code)
-      // Auth answered and refused: nothing was deleted, the ticket says so, and so does the phone.
-      if (error.status >= 400 && error.status < 500) {
+      console.error('delete-account: deleteUser failed', error.name, error.status, error.code)
+      // Auth answered with its own error (a refusal, or a database error it rolled back): nothing was
+      // deleted, the ticket says so, and so does the phone (P3c, fifth review).
+      if (error.name === 'AuthApiError' && typeof error.code === 'string' && error.code !== '') {
         if (ticket !== null) {
-          await ctx.supabaseAdmin.rpc('record_deletion_outcome', { p_ticket_hash: await sha256Hex(ticket), p_outcome: 'not_deleted' })
+          const recorded = await ctx.supabaseAdmin.rpc('record_deletion_outcome', { p_ticket_hash: await sha256Hex(ticket), p_outcome: 'not_deleted' })
+          if (recorded.error) console.error('delete-account: record_deletion_outcome failed', recorded.error.code)
         }
         return Response.json({ error: 'not_deleted' }, { status: 409 })
       }
-      // No answer, or a server error: the deletion may have gone through, or may still be running
-      // (a large account outlasting a timeout). Gone, and it's done; otherwise the phone keeps its
-      // ticket, and deletion-status says "pending" until it's settled (P3c, third and fourth reviews).
+      // No answer from Auth (the request or its reply lost, a gateway in the way): the deletion may
+      // have gone through, or may still be running (a large account outlasting a timeout). Gone, and
+      // it's done; otherwise the phone keeps its ticket, and deletion-status says "pending" until
+      // it's settled (P3c, third and fourth reviews).
       const looked = await ctx.supabaseAdmin.auth.admin.getUserById(userId)
       if (looked.error && looked.error.code === 'user_not_found') {
         return Response.json({ deleted: true })

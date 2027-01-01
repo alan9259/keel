@@ -103,6 +103,8 @@ sealed class SyncError(message: String) : Exception(message) {
     class SignedOut : SyncError("signed out") // not-copy: error
     /** Making an account: the server wants a stronger password. */
     class WeakPassword : SyncError("weak password") // not-copy: error
+    /** A deletion she asked for may still be running on the server: no answer yet, for a while. */
+    class NotSettled : SyncError("not settled") // not-copy: error
     /** The server refused the request. */
     class Refused(reason: String) : SyncError(reason)
 }

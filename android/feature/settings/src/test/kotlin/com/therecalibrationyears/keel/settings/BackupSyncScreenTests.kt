@@ -70,7 +70,7 @@ private class FakeBackupSync(mode: BackupSyncMode = BackupSyncMode.LOCAL_ONLY) :
         when (keeps) {
             KeepOutcome.KEPT -> status.value = status.value.copy(deletionPending = false)
             KeepOutcome.ALREADY_DELETED -> status.value = status.value.copy(mode = BackupSyncMode.LOCAL_ONLY, deletionPending = false)
-            KeepOutcome.OFFLINE -> Unit
+            KeepOutcome.OFFLINE, KeepOutcome.NOT_SETTLED -> Unit
         }
         return keeps
     }
@@ -254,6 +254,15 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("Backed up").assertIsDisplayed()
     }
 
+    /** A deletion still running on the server says so, not that Keel couldn't reach it (fifth review). */
+    @Test fun aDeletionStillRunningSaysSo() {
+        val actions = FakeBackupSync(BackupSyncMode.SYNCING).apply { leaves = LeaveOutcome.NOT_SETTLED; keeps = KeepOutcome.NOT_SETTLED }
+        show(actions)
+        compose.onNodeWithText("Stop syncing").performScrollTo().performClick()
+        dialogButton("Stop syncing").performClick()
+        compose.onNodeWithText("Keel hasn't heard yet whether your account was deleted. Try again in a few minutes.").performScrollTo().assertIsDisplayed()
+    }
+
     @Test fun aWeakPasswordSaysSo() {
         val actions = FakeBackupSync(BackupSyncMode.CONNECTING).apply { outcome = AccountOutcome.WeakPassword }
         show(actions)
@@ -298,11 +307,13 @@ class BackupSyncScreenTests {
         compose.onNodeWithText("This deletes your Keel account and the copy in it. Everything stays on this phone.").assertIsDisplayed()
         dialogButton("Stop syncing").performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Stop syncing on this phone?").assertIsDisplayed()
+        // On the screen, not a second dialog.
+        compose.onNodeWithText("Stop syncing on this phone?").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(
             "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it. That includes the copy of your Health Connect data you asked to delete.",
         ).assertIsDisplayed()
-        dialogButton("Stop syncing").performClick()
+        compose.onNode(hasText("Stop syncing") and hasClickAction() and hasText("Delete your account", substring = true).not())
+            .performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(listOf("stop", "stopHere"), actions.calls)
     }

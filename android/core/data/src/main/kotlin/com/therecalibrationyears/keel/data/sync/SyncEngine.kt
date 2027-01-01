@@ -263,8 +263,8 @@ class SyncEngine(
         } catch (e: Exception) {
             throw SyncError.Offline()
         }
-        // "Pending": the deletion may still be running, so no answer yet (fourth review).
-        if (status == DeletionStatus.PENDING) throw SyncError.Offline()
+        // "Pending": the server answered, but the deletion may still be running (fourth, fifth reviews).
+        if (status == DeletionStatus.PENDING) throw SyncError.NotSettled()
         return status
     }
 

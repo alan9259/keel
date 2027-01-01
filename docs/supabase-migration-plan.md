@@ -1946,6 +1946,33 @@ Confirm email checked 31 Dec; outcome below)**
   - Tests: iOS 635 in both modes, Android 1068 (lint clean) and 125 fake-attached, pgTAP 48; against
     dev, iOS 28 and Android 25 scenarios, and the P4 script both ways with the two phones agreeing;
     `--tamper` caught twice. Dev left clean.
+- **Fifth review (of 99c9bf0, 1 Jan 2027):** no data loss; fixed, each with a test seen failing first
+  where one can be written:
+  1. The first phone's last export was only compared with the other phone (`--agree`, which can't
+     see what never travels). Now every export is held to the golden too. That check found the
+     restoring phone's imported health samples take new ids at the next launch (the designed rekey
+     to their natural keys, P3b; every reading unchanged), so health samples are matched by their
+     natural key, which must be unique.
+  2. iOS "Stop syncing on this phone?" was a second alert raised while the first closed, which
+     SwiftUI can drop: it's now a card on the screen, on both platforms.
+  3. iOS read a gateway's JSON with no Auth code while renewing as a refusal (Android no longer did):
+     now offline.
+  4. "Pending" has its own answer and wording: "Keel hasn't heard yet whether your account was
+     deleted. Try again in a few minutes.", not "couldn't reach the server".
+  5. `delete-account` version 6: Auth's own error (a refusal or a database error it rolled back)
+     means nothing was deleted; only no answer from Auth is "unsure". A failed outcome record is
+     logged.
+  6. Tests: a second leaving action while one waits on the server is refused (iOS); pgTAP for a
+     retried ticket (it starts again) and another account sending it (no change).
+  7. The check's dose allowance: only at one of the medicine's dose times, and today (or tomorrow
+     across midnight); an extra built-in only if untouched; `--agree` lets a built-in differ only if
+     untouched.
+  8. Debug routes: "sync now" waits for the app's own pass; Android's harness takes and clears its
+     actions before running them; a second tap while leaving (after coming back to the screen) no
+     longer says "Nothing was deleted".
+  - Tests: iOS 637 in both modes, Android 1069 (lint clean) and 125 fake-attached, pgTAP 49,
+    test_compare 21; against dev, iOS 28 and Android 25 scenarios, and the P4 script both ways with
+    all eight comparisons at 0 differences. Dev left clean.
 - **The Android screen (1 Jan 2027, debug builds only):** the same screen and wording as iOS, with
   "Health Connect" for "Apple Health" (two new substitutions, awaiting sign-off), and a password
   field that shows and hides (`KeelTextField(isSecure)`). Debug builds depend on `:core:supabase` and

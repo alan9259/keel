@@ -99,6 +99,8 @@ enum class LeaveOutcome {
     SIGNED_OUT,
     /** The server answered, and nothing was deleted. */
     REFUSED,
+    /** The server answered that the deletion may still be running. */
+    NOT_SETTLED,
 }
 
 /** How "Keep my account" went. */
@@ -109,6 +111,8 @@ enum class KeepOutcome {
     ALREADY_DELETED,
     /** No answer: nothing changed. */
     OFFLINE,
+    /** The deletion may still be running: nothing changed. */
+    NOT_SETTLED,
 }
 
 /** What Back up and sync asks of the app (plan P3c; the iOS screen reads `AppEnvironment`). */
@@ -144,8 +148,6 @@ private enum class AccountForm { SIGN_IN, CREATE_ACCOUNT }
 
 private sealed interface Question {
     data object StopSyncing : Question
-    /** Her session is gone: stopping here keeps everything and can't delete the account. */
-    data object StopSyncingHere : Question
     data class SignOut(val warning: String?) : Question
     data object DeleteAccount : Question
 }
@@ -179,6 +181,9 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
     var working by remember { mutableStateOf(false) }
     var leaving by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
+    // Stop syncing found her session gone and couldn't delete the account: offer to stop on this
+    // phone, on the screen (as iOS, where a second dialog could be lost; fifth review).
+    var offerStopHere by remember { mutableStateOf(false) }
     var confirmSent by rememberSaveable { mutableStateOf<String?>(null) }
     var asking by remember { mutableStateOf<Question?>(null) }
 
@@ -228,7 +233,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                 val outcome = work()
                 if (stopping && outcome == LeaveOutcome.SIGNED_OUT) {
                     message = null
-                    asking = Question.StopSyncingHere   // it couldn't delete the account: offer to stop here
+                    offerStopHere = true   // it couldn't delete the account: offer to stop here
                     return@launch
                 }
                 message = when (outcome) {
@@ -236,6 +241,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     LeaveOutcome.OFFLINE -> "Keel couldn't reach the server, so it doesn't know yet whether your account was deleted. Try again when you're connected."
                     LeaveOutcome.SIGNED_OUT -> "Keel can't reach your account. Sign in again to delete it, or stop syncing to keep everything on this phone."
                     LeaveOutcome.REFUSED -> "Nothing was deleted. Try again in a moment."
+                    LeaveOutcome.NOT_SETTLED -> "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
                 }
             } finally {
                 leaving = false
@@ -256,6 +262,7 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
                     }
                     KeepOutcome.ALREADY_DELETED -> "Your account had already been deleted. Everything stays on this phone."
                     KeepOutcome.OFFLINE -> "Keel hasn't heard back from the server yet. Try again in a moment."
+                    KeepOutcome.NOT_SETTLED -> "Keel hasn't heard yet whether your account was deleted. Try again in a few minutes."
                 }
             } finally {
                 leaving = false
@@ -287,6 +294,13 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
             )
             else -> SignedIn(
                 current, actions.zone, message, leaving,
+                stopHere = if (offerStopHere && current.needsSignIn && !current.deletionPending) {
+                    {
+                        StopHereCard(current.healthDeletionQueued, leaving, onStop = { leave(work = actions::stopSyncingHere) }) { offerStopHere = false }
+                    }
+                } else {
+                    null
+                },
                 signInAgain = {
                     SignInAgainForm(email, password, working, onEmail = { email = it }, onPassword = { password = it }, onSubmit = ::signInAgain)
                 },
@@ -320,15 +334,6 @@ fun BackupSyncScreen(actions: BackupSyncActions, onBack: () -> Unit) {
             Question.StopSyncing -> Confirm(
                 "Stop syncing?", "This deletes your Keel account and the copy in it. Everything stays on this phone.", "Stop syncing", dismiss,
             ) { leave(stopping = true, work = actions::stopSyncing) }
-            // Stop syncing found her session gone and couldn't delete the account: stop here instead,
-            // keeping everything (third and fourth reviews).
-            Question.StopSyncingHere -> Confirm(
-                "Stop syncing on this phone?",
-                "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it." +
-                    if (status?.healthDeletionQueued == true) " That includes the copy of your Health Connect data you asked to delete." else "",
-                "Stop syncing",
-                dismiss,
-            ) { leave(work = actions::stopSyncingHere) }
             is Question.SignOut -> Confirm(
                 "Sign out?",
                 question.warning ?: "Your entries leave this phone. They're safe in your account, and come back when you sign in again.",
@@ -442,6 +447,7 @@ private fun SignedIn(
     zone: ZoneId,
     message: String?,
     leaving: Boolean,
+    stopHere: (@Composable () -> Unit)?,
     signInAgain: @Composable () -> Unit,
     onBackUpNow: () -> Unit,
     onKeepAccount: () -> Unit,
@@ -476,7 +482,28 @@ private fun SignedIn(
             status.needsSignIn -> signInAgain()
             else -> KeelSecondaryButton("Back up now", onClick = onBackUpNow)
         }
+        stopHere?.invoke()
         HealthAndAccount(status, message, leaving, onHealth, onStopSyncing, onSignOut, onDeleteAccount)
+    }
+}
+
+/** Stop syncing on this phone: her session is gone, so it can't delete the account (iOS `stopHereCard`). */
+@Composable
+private fun StopHereCard(healthDeletionQueued: Boolean, leaving: Boolean, onStop: () -> Unit, onNotNow: () -> Unit) {
+    val theme = LocalKeelTheme.current
+    val shape = RoundedCornerShape(Radius.card)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(theme.card).border(1.dp, theme.border, shape).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Stop syncing on this phone?", Modifier.semantics { heading() }, style = KeelFont.serif(18.sp), color = theme.text)
+        Text(
+            "Keel can't reach your account, so it can't delete it. Everything stays on this phone, and it stops syncing. If your account still exists, its copy stays there until you sign in and delete it." +
+                if (healthDeletionQueued) " That includes the copy of your Health Connect data you asked to delete." else "",
+            style = KeelFont.body, color = theme.text,
+        )
+        KeelPrimaryButton("Stop syncing", isEnabled = !leaving, onClick = onStop)
+        KeelSecondaryButton("Not now", onClick = onNotNow)
     }
 }
 

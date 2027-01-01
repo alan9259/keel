@@ -1357,13 +1357,13 @@ class SyncScenarioTests {
         try {
             a.engine.stopSyncing()
             fail("pending")
-        } catch (e: SyncError.Offline) {
+        } catch (e: SyncError.NotSettled) {
         }
         assertTrue(a.state().deletionPending)
         try {
             a.engine.keepAccount()
             fail("pending")
-        } catch (e: SyncError.Offline) {
+        } catch (e: SyncError.NotSettled) {
         }
         assertTrue("Keep my account doesn't forget a deletion that may still happen", a.state().deletionPending)
     }

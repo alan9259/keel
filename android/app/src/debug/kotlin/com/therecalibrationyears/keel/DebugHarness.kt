@@ -142,6 +142,13 @@ object DebugHarness {
     /** Writes the requested sample records (in this order: reset, medicines, then entries). */
     suspend fun seed(container: AppContainer) {
         val s = DebugSeeds(container)
+        // Taken and cleared first: if the activity is recreated part way, nothing runs twice.
+        val seeds = this.seeds.also { this.seeds = emptyList() }
+        val restore = this.restore.also { this.restore = null }
+        val signIn = this.signIn.also { this.signIn = null }
+        val syncNow = this.syncNow.also { this.syncNow = false }
+        val exportTo = this.exportTo.also { this.exportTo = null }
+        val backupConnecting = this.backupConnecting.also { this.backupConnecting = false }
         seeds.forEach {
             when (it) {
                 "uitReset" -> s.reset()
@@ -170,12 +177,7 @@ object DebugHarness {
         signIn?.let { (email, password) -> DebugSync.signIn(container, email, password) }
         if (syncNow) DebugSync.syncNow(container)
         exportTo?.let { DebugSync.export(container, it) }
-        seeds = emptyList() // once per launch, not again on recreation
-        signIn = null
-        restore = null
-        syncNow = false
-        exportTo = null
-        backupConnecting = false
+
     }
 
     /** The main screen handed the review ask to Play (`uitReviewPrompt`). */

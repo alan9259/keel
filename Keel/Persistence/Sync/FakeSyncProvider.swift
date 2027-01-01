@@ -15,6 +15,8 @@ final class FakeSyncProvider: SyncProvider {
     var signedOut = false
     /// Runs after the server deleted the account, before the reply: throw to lose the reply.
     var afterDeleteAccount: (() throws -> Void)?
+    /// Runs while the deletion request waits on the server, before it's handled.
+    var duringDeleteAccount: (() async -> Void)?
     /// The server records the ticket, fails to delete, and says so (`delete-account`'s 409).
     var refuseDeletion = false
     /// The server records the ticket, fails to delete, and the reply is lost.
@@ -106,6 +108,7 @@ final class FakeSyncProvider: SyncProvider {
 
     func deleteAccount(ticket: String) async throws {
         try request("delete account")
+        await duringDeleteAccount?()
         if refuseDeletion || loseReplyAfterRecording {
             server.recordTicketOnly(ticket, for: account)
             throw loseReplyAfterRecording ? SyncError.offline : SyncError.refused("not_deleted")

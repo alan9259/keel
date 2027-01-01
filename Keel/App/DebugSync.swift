@@ -92,6 +92,8 @@ enum DebugSync {
     /// `-uitSyncNow` (P4's script): one pass on a phone already signed in (its session kept).
     static func syncNow(env: AppEnvironment) async {
         func say(_ line: String) { print("KEEL_SYNCNOW \(line)"); fflush(stdout) }
+        // The app's own launch pass may be running: wait for it, then run this one.
+        for _ in 0..<60 where env.sync.isSyncing { try? await Task.sleep(for: .milliseconds(500)) }
         guard let report = await env.sync.syncNow() else { return say("no pass ran mode=\(env.sync.mode.rawValue)") }
         say("mode=\(report.mode.rawValue) verified=\(String(describing: report.verified)) pushed=\(report.pushed) "
             + "pulled=\(report.pulled) failure=\(report.failure ?? "none")")

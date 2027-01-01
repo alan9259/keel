@@ -57,6 +57,15 @@ final class SupabaseProviderOfflineTests: XCTestCase {
         XCTAssertEqual(counting as? SyncError, .offline)
     }
 
+    /// A gateway's JSON with no Auth code while renewing isn't Auth's answer either (fifth review).
+    func testAGatewaysJSONWhileRenewingIsOffline() async throws {
+        StubServer.answer = { request in request.url!.path.hasSuffix("/token") ? (403, #"{"message":"Forbidden"}"#) : (200, "[]") }
+        let backend = try backend(expired: true)
+        let counting = await failure { _ = try await SupabaseSyncProvider(backend: backend, account: account.uuidString).counts() }
+        XCTAssertEqual(counting as? SyncError, .offline)
+        XCTAssertNotNil(backend.accountID, "the session is kept")
+    }
+
     func testNoConnectionWhileRenewingIsOffline() async throws {
         StubServer.answer = { _ in (0, "") }
         let provider = SupabaseSyncProvider(backend: try backend(expired: true), account: account.uuidString)
